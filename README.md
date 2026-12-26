@@ -1,6 +1,6 @@
-# Octopus
+# Hubay
 
-Octopus cross-vendor agent collaboration platform — open-source, self-hostable. A2A + MCP.
+Hubay cross-vendor agent collaboration platform — open-source, self-hostable. A2A + MCP.
 
 Status: internal beta. Latest release: v0.1.97. Code is merged to main;
 real-device verification is incomplete (multiple items UNKNOWN). This is
@@ -10,13 +10,13 @@ not a production release.
 
 ![A man overwhelmed because the AI agents around him do not share context](docs/problem-illustration.webp)
 
-Different AI agents work in isolation: they do not know what the others are doing, they duplicate work, and they have no shared context — leaving one person to carry the confusion. Octopus connects them.
+Different AI agents work in isolation: they do not know what the others are doing, they duplicate work, and they have no shared context — leaving one person to carry the confusion. Hubay connects them.
 
 ## The Solution
 
-![Octopus in action: every agent in sync, sharing context on the same task](docs/solution-illustration.webp)
+![Hubay in action: every agent in sync, sharing context on the same task](docs/solution-illustration.webp)
 
-Octopus in action: every agent in sync, sharing context on the same task.
+Hubay in action: every agent in sync, sharing context on the same task.
 
 ## Claim status
 
@@ -40,7 +40,7 @@ Octopus in action: every agent in sync, sharing context on the same task.
 `AI_FLEET_NEXUS_*` is configured. Two recorded calls are listed below as
 historical samples, not evidence of a running pipeline.
 Classification/review/variant work is done by fleet agents, not by an
-Octopus model layer.
+Hubay model layer.
 
 | Date (ET) | Requested | Served | Result |
 | --- | --- | --- | --- |
