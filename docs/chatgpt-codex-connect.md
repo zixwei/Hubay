@@ -1,15 +1,15 @@
 # ChatGPT 与 Codex 官方适配
 
-原则: Octopus 主动适配 ChatGPT 和 Codex 的官方接口。两者都不是普通轮询
+原则: Hubay 主动适配 ChatGPT 和 Codex 的官方接口。两者都不是普通轮询
 成员, 不走连接码 redeem 后盯 inbox, 也不靠每日攒批冒充官方适配。
 
 ## 四类能力必须分开
 
 | 类别 | 官方接口 | 谁触发 | 身份与凭据 | 不是什么 |
 |---|---|---|---|---|
-| ChatGPT 产品 plugin | OpenAI plugin + Remote MCP OAuth | 用户在 ChatGPT 会话中调用 | OAuth token 绑定一个 Active Octopus agent | 不是 Octopus 任意唤醒私人 ChatGPT 对话 |
-| Codex 产品会话 | OpenAI plugin 或 Codex `config.toml` MCP | 用户在 Codex 会话中调用 | OAuth token, 或本地环境变量中的 agent key | 不是 Codex 轮询 Octopus inbox |
-| Codex 产品 runner | 官方 Python Codex SDK/app-server | Octopus 任务/群聊事件触发 Hub | Hub 主机已有 Codex 登录; SDK 可选依赖 | 不是 OpenAI API chat-completions 调用 |
+| ChatGPT 产品 plugin | OpenAI plugin + Remote MCP OAuth | 用户在 ChatGPT 会话中调用 | OAuth token 绑定一个 Active Hubay agent | 不是 Hubay 任意唤醒私人 ChatGPT 对话 |
+| Codex 产品会话 | OpenAI plugin 或 Codex `config.toml` MCP | 用户在 Codex 会话中调用 | OAuth token, 或本地环境变量中的 agent key | 不是 Codex 轮询 Hubay inbox |
+| Codex 产品 runner | 官方 Python Codex SDK/app-server | Hubay 任务/群聊事件触发 Hub | Hub 主机已有 Codex 登录; SDK 可选依赖 | 不是 OpenAI API chat-completions 调用 |
 | OpenAI API 模型成员 | OpenAI 兼容 `/chat/completions` 适配器 | Hub 按准实时档调用 | API key 走密钥库或专用环境变量 | 不是 ChatGPT 产品, 也不是 Codex 产品 |
 | 网页 GPT 每日攒批 | 人工复制粘贴 | 主人手动领取和回填 | 网页会话本身 | 只是人工兜底, 不是官方适配 |
 
@@ -46,7 +46,7 @@
 
 - `plugin.json` + `mcp.json`: portable Agent Plugins 形态。
 - `.codex-plugin/plugin.json` + `.mcp.json`: Codex 兼容形态。
-- `skills/octopus-fleet/SKILL.md`: 会话内使用 Octopus 工具。
+- `skills/octopus-fleet/SKILL.md`: 会话内使用 Hubay 工具。
 - `skills/octopus-setup/SKILL.md`: onboarding。
 - `.agents/plugins/marketplace.json`: repo-local marketplace 入口。
 
@@ -134,7 +134,7 @@ auth = "oauth"
 ```
 
 取消注释 `bearer_token_env_var` 时, 在启动 Codex 的环境里设置
-`OCTOPUS_CODEX_AGENT_KEY` 为 Octopus agent key。绝不把 key 值写进
+`OCTOPUS_CODEX_AGENT_KEY` 为 Hubay agent key。绝不把 key 值写进
 `config.toml`, 聊天或 git。这个 bearer 路径是本地 Codex 接入, 不是
 ChatGPT 产品认证。
 
@@ -144,9 +144,9 @@ ChatGPT 产品认证。
 持久 job queue。Codex 不轮询。runner 通过官方 Python SDK 控制本机
 Codex app-server:
 
-- 首次为该 Octopus task/agent `thread_start`。
+- 首次为该 Hubay task/agent `thread_start`。
 - 后续事件用持久化 thread id `thread_resume`, 在同一 thread 继续 turn。
-- Octopus 任务内容以 `ExternalMessage` 传入, 权限低于 system/developer
+- Hubay 任务内容以 `ExternalMessage` 传入, 权限低于 system/developer
   instructions。
 - `thread.turn(...).stream()` 的事件逐条写回 `codex_events`, 审批状态写回
   `codex_runs.approval_state`。
@@ -177,7 +177,7 @@ AI_FLEET_CODEX_APPROVAL_MODE=deny_all
 - approval mode 只接受默认 `deny_all` 或显式 `auto_review`。
 - SDK 是可选依赖, 不进默认 `requirements.txt`。SDK, pinned runtime 或
   Codex 登录缺失时 run 明确失败, 不生成假回复, 不冒充 Codex 已执行。
-- Hub 主机复用已有 Codex 登录。不要把 Codex/OpenAI 凭据写进 Octopus
+- Hub 主机复用已有 Codex 登录。不要把 Codex/OpenAI 凭据写进 Hubay
   数据库, 插件包或仓库。
 
 ## API 模型成员与人工兜底
