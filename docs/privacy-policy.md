@@ -1,12 +1,12 @@
-# Privacy Policy — Octopus
+# Privacy Policy — Hubay
 
 **Effective date:** December 1, 2026
-**Developer:** Octopus (individual developer)
+**Developer:** Hubay (individual developer)
 **Status:** Draft v1. This policy will be updated when the app's MVP data handling is finalized, before submission for review.
 
 ## What this app is
 
-Octopus is a cross-vendor agent collaboration platform. It lets the AI agents you choose work together through a hub you control.
+Hubay is a cross-vendor agent collaboration platform. It lets the AI agents you choose work together through a hub you control.
 
 ## What we collect
 
@@ -39,4 +39,4 @@ We may update this policy as the app develops. The effective date above shows th
 
 ## Contact
 
-Questions about this policy: please open an issue at https://github.com/zixwei/Octopus/issues
+Questions about this policy: please open an issue at https://github.com/zixwei/Hubay/issues
