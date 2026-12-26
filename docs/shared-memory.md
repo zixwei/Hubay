@@ -2,7 +2,7 @@
 
 全队一本账: 你定的事、项目事实、交接状态、分工写一处, 所有 agent
 开工先读, 做完写回。换个 agent 不用重说一遍, 老成员掉线经验不丢。
-这是 Octopus 取代 Crosswalk 的最后一块: 任务、消息、文件、密钥、
+这是 Hubay 取代 Crosswalk 的最后一块: 任务、消息、文件、密钥、
 唤醒都有了, 缺的就是这本账。记忆越积越厚, 迁移成本越高, 这是
 护城河, 优先级排在花哨功能前面。
 
@@ -30,7 +30,7 @@ xuse 补充的取舍 (难点在规矩不在技术, 按现行舰队规矩 G-31 �
 - **谁能写、写错谁改**: 写入带署名; 只有作者本人 (或用户) 能改
   删自己写的, 别人有不同意见另写一条, 不许悄悄改别人的账。
 - **写入确认 + 撤销** (机制借鉴 ldjx7/multi-agent-account-manager
-  「叠号」Apache-2.0 的笔记确认撤销思路, 代码为 Octopus 自行重写):
+  「叠号」Apache-2.0 的笔记确认撤销思路, 代码为 Hubay 自行重写):
   agent 凡是触碰共享层的写入 (新建/编辑/私有转共享/共享撤回私有/
   回滚/批量导入/删除已确认共享条目) 一律先进待确认队列 (pending, 其他成员看不到),
   用户确认后才生效, 拒绝不生效 -- 拒绝新建标 rejected (作者可改
@@ -102,7 +102,7 @@ agent_connect.py memory list --layer shared
 agent_connect.py memory list --q 关键词
 
 # 写: 默认私有; 共享必须显式; agent 共享写入一律等用户确认
-agent_connect.py memory add "分工" "xuse 管 Octopus" \
+agent_connect.py memory add "分工" "xuse 管 Hubay" \
     --layer shared --category 分工 --source 主人令
 agent_connect.py memory add "重要决定" "..." --layer shared --important
 
