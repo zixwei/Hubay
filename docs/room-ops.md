@@ -5,7 +5,7 @@ Additive on group chat v0.1 and collaboration modes. Implementation:
 `room_finals`, `room_relay_policies`), routes in `fleet-kit/app/main.py`,
 tests in `fleet-kit/tests/test_room_ops.py`. Ideas borrowed from a
 multi-agent desktop client teardown (2026-12-18); no external code,
-no reverse-engineered protocols, Octopus direction unchanged (cloud
+no reverse-engineered protocols, Hubay direction unchanged (cloud
 communication body, local agents are thin outbound connectors).
 
 ## 1. Needs-you unified queue
@@ -23,7 +23,7 @@ priority-sorted queue plus a working-now panel:
 `counts` are exact `COUNT` queries, never derived from a truncated
 item list; `limit` bounds only the returned items. `working_now`
 lists open (`submitted`/`working`) tasks, newest first, cap 20. The
-owner opens Octopus and sees who is waiting on them instead of
+owner opens Hubay and sees who is waiting on them instead of
 checking members one by one.
 
 ## 2. Relay round cap, one-click stop, [FINAL] seal
