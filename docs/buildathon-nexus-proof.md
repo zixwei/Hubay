@@ -21,10 +21,10 @@ Nexus 真跑已成立, 不是待办。本文件记录真实调用证据、接入
 
 ## 为什么 Nexus 是核心, 不是配角
 
-Octopus 解决跨厂商 agent 的协作与共享上下文; agent 干活时的模型推理
+Hubay 解决跨厂商 agent 的协作与共享上下文; agent 干活时的模型推理
 (分类、二读复核、变体生成) 跑在 Nexus auto 路由上。发 `auto`、由
 Nexus 按调用挑服务模型, 舰队不写死任何一家模型 id, 不依赖单一
-供应商始终可用。没有这层共享推理, Octopus 只剩消息总线,
+供应商始终可用。没有这层共享推理, Hubay 只剩消息总线,
 agent 无处思考 — demo 中展示的模型调用经 Nexus 完成,
 这正是提交说明 "How Nexus was used" 的 recorded path 口径。
 
