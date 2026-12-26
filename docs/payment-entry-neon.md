@@ -4,7 +4,7 @@ Owner rulings: 2026-12-20 payment architecture; 2026-12-23 start now,
 merge after muse acceptance; live US Stripe bound, NO real collection
 yet; PayPal personal account untouched, separate Business account +
 Live app created, credentials owner-held until the Hub vault entry
-lands. Octopus/Skillpedia are internal codenames: rename + trademark
+lands. Hubay/Skillpedia are internal codenames: rename + trademark
 check before commercial launch, this PR does not open charging.
 
 ## Channels
