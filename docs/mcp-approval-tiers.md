@@ -69,4 +69,4 @@ bound target hash only, never the payload text.
 
 Design note: this borrows only the policy-table idea (three tiers +
 emergency stop + blacklist) from multi-agent account-manager style
-systems; the implementation is original Octopus code.
+systems; the implementation is original Hubay code.
