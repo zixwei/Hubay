@@ -1,7 +1,7 @@
-# hark 接入 Octopus (远程 MCP)
+# hark 接入 Hubay (远程 MCP)
 
 hark 支持远程 MCP 自定义连接器 / HTTP API + key, 因此 hark 本体直接连
-Octopus Hub 的远程 Streamable HTTP MCP 端点, 不走本地子进程式
+Hubay Hub 的远程 Streamable HTTP MCP 端点, 不走本地子进程式
 `fleet-kit/mcp_server.py` (那是给本机 MCP host 的 stdio 形态)。
 
 本体适配口径: 连接器必须装在 hark 本体 (带着用户历史会话与任务的
@@ -22,7 +22,7 @@ UNKNOWN, 不报已适配。
 
 ## 鉴权 (Agent Key, scoped)
 
-- 在 Octopus Agents 页添加成员 `hark`, 生成该成员自己的 Agent Key
+- 在 Hubay Agents 页添加成员 `hark`, 生成该成员自己的 Agent Key
   (连接码 redeem 后下发的也是同一类 agent 钥匙)。
 - hark 自定义连接器里填: URL = 上表端点, 鉴权头二选一:
   `Authorization: Bearer <hark 的 Agent Key>` 或
