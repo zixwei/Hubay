@@ -2,13 +2,13 @@
 
 结论先行: Runway 可以做官方连接器, Midjourney 不能. 两家都不是
 agent 本体 (没有可带入的用户历史会话与任务通道), 所以都不做
-Octopus 成员, 只按工具连接器处理: Octopus 里的 agent 调用它生成
-媒体, 身份与任务仍在 Octopus.
+Hubay 成员, 只按工具连接器处理: Hubay 里的 agent 调用它生成
+媒体, 身份与任务仍在 Hubay.
 
 ## Runway: 官方 API + 官方托管 MCP, 公测用户自带账号
 
 Runway 有两条官方路线, 都按公测用户自带账号/密钥设计, 不以任何
-单个用户的账号额度为前提, Octopus 不代付, 不共享密钥:
+单个用户的账号额度为前提, Hubay 不代付, 不共享密钥:
 
 1. 托管 MCP (首选, agent 侧): `https://mcp.runwayml.com/mcp`,
    Streamable HTTP, 用户用自己的 Runway 账号 OAuth 登录授权, 无
@@ -29,7 +29,7 @@ Runway 有两条官方路线, 都按公测用户自带账号/密钥设计, 不�
      URL 只填上面的官方地址.
 2. Developer API (备选): 开发者账号在 dev.runwayml.com 自行开通,
    API key 由用户自己保管, 只放 Hub 密钥库或 agent 运行环境变量
-   `RUNWAYML_API_SECRET`, 绝不进聊天, 帖子, 仓库或 Octopus 成员
+   `RUNWAYML_API_SECRET`, 绝不进聊天, 帖子, 仓库或 Hubay 成员
    档案. 占位模板见 `fleet-kit/templates/runway-dev-api.env.example`.
    请求 base URL 是 `https://api.dev.runwayml.com`, 每请求带
    `Authorization: Bearer <key>` 与
@@ -38,7 +38,7 @@ Runway 有两条官方路线, 都按公测用户自带账号/密钥设计, 不�
    https://runway.com/mcp , MCP 官方说明:
    https://help.runwayml.com/hc/en-us/articles/51931843164691-Connecting-to-Runway-MCP
 
-选型说明 (与并行 PR #313 的口径对齐): Octopus app 目录里的
+选型说明 (与并行 PR #313 的口径对齐): Hubay app 目录里的
 Runway 连接器走 Developer API key, 密钥存设备安全存储, 供 app
 内连接状态与调用; 本文档的托管 MCP 是 agent 侧路线, OAuth 登录,
 不存 API key. 两条路消耗的 credits 口径不同 (Dev API 扣开发者
@@ -90,7 +90,7 @@ https://docs.midjourney.com/hc/en-us/articles/32083055291277-Terms-of-Service
 2025 年的 Enterprise API 只是意向征集, 无文档, 价格与上线时间.
 2026-10-10 官方还开过限量 MCP 测试: 申请制, 只面向纯创意/
 艺术用途, 明说 not for SaaS products, 不是公开 API/MCP 发布,
-不推翻"不做连接器"结论; Octopus 不申请, 不冒充测试资格.
+不推翻"不做连接器"结论; Hubay 不申请, 不冒充测试资格.
 市面上的 Midjourney API 都是第三方非官方自动化, 有封号风险,
 按舰队规则不碰, 也不做逆向或浏览器自动化绕过. 不要用第三方
 Midjourney API 中转.
@@ -98,7 +98,7 @@ Midjourney API 中转.
 替代路径:
 
 - 用户本人手动在 Midjourney 网页/Discord 生成, 把图片文件发进
-  Octopus 任务, agent 继续加工. 这是唯一合规的 Midjourney 用法.
+  Hubay 任务, agent 继续加工. 这是唯一合规的 Midjourney 用法.
 - 需要程序化生图时走有官方 API/MCP 的服务, 例如上面的 Runway
   generate_image, 或其他已连接的官方生图 API.
 - 若 Midjourney 日后发布官方 API/MCP 文档, 再按本文件 Runway
