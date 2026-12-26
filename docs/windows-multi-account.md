@@ -7,7 +7,7 @@
 ## 目录布局
 
 ```text
-%APPDATA%\Octopus\accounts\<profile-id>\
+%APPDATA%\Hubay\accounts\<profile-id>\
   hub\        该账号的内嵌 Hub 数据 (密钥 / 数据库 / 日志 / hub.json)
   webview2\   该账号的 WebView2 UserDataFolder (预留, 见下)
   session\    该账号的会话文件
@@ -30,7 +30,7 @@
   与当前会话档案不一致或切换进行中时凭据一律不给, API / SSE /
   身份绑定全部经凭据取 Hub, 新账号流量落不到上一个账号的
   Hub; 档案变化时绑定同步标记重置, 在新 Hub 上重新绑定。
-- 从 `Octopus` 本身到账号 `hub` 目录逐组件检查符号链接 /
+- 从 `Hubay` 本身到账号 `hub` 目录逐组件检查符号链接 /
   junction, hub 目录内部文件 (`hub-keys.env` / `fleet.db` /
   `hub.json` / `hub.lock` / `logs` 等) 是链接同样拒绝建目录、
   认领与 Hub 启动 (fail-closed); Python 启动器再以
@@ -42,8 +42,8 @@
 
 ## 旧版数据认领
 
-旧版单账号数据在 `%APPDATA%\Octopus\hub`。首次认领尝试时把
-属主档案写进 `%APPDATA%\Octopus\legacy-hub-owner` 标记 (属主
+旧版单账号数据在 `%APPDATA%\Hubay\hub`。首次认领尝试时把
+属主档案写进 `%APPDATA%\Hubay\legacy-hub-owner` 标记 (属主
 = 旧版身份的档案, 旧身份真不存在时为 `local`; 旧身份存在但
 不合法或读取失败时属主未知, 认领推迟且不写标记, 绝不默认
 `local` 错归; 远程模式首启也先记录), 之后不可重归属。属主启动前整目录搬到
@@ -68,7 +68,7 @@
 - 长路径 (M1): 未做 `\\?\` 前缀处理。典型 APPDATA 路径远
   低于 260 字符; 极长用户名下 hub 日志路径可能超限, Windows
   长路径 opt-in 状态为真机待验项, 接受此边界。
-- 降级分叉 (M3): 旧版本会重建 `%APPDATA%\Octopus\hub`; 再
+- 降级分叉 (M3): 旧版本会重建 `%APPDATA%\Hubay\hub`; 再
   升级时目标已有数据则不合并, 降级期数据保留在旧目录不删
   不并, 归属标记防其被别的账号认领。接受此边界。
 - 账号目录在切换时建齐 (含 `webview2\` 等预留目录, M2);
