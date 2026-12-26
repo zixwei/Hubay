@@ -1,10 +1,10 @@
-# Skillpedia 接入 Octopus (第一片 #wh7dgs + 内嵌页 0.1.19 + 切片 2+3 agent 命令 0.1.22 + 作者生态第 3 件星标/风险/一键装)
+# Skillpedia 接入 Hubay (第一片 #wh7dgs + 内嵌页 0.1.19 + 切片 2+3 agent 命令 0.1.22 + 作者生态第 3 件星标/风险/一键装)
 
 Hub 侧 Python 核心: 一处配置 -> 索引解析 -> 搜/取全文缓存 -> agent 统一接口。
 
 ## 内嵌页 (0.1.19, 主人 2026-12-12 定: 内嵌, 不是丝滑接入)
 
-Octopus 程序内左侧导航「技能库」就是 Skillpedia: 按关键词 / 分类搜技能,
+Hubay 程序内左侧导航「技能库」就是 Skillpedia: 按关键词 / 分类搜技能,
 结果列表点开直接在程序里看全文, 不跳网站、不打开浏览器。数据只走下面
 已有的 Hub 端点 (`GET /skills/status|search|{slug}`, `X-API-Key` 由
 客户端自动带), agent 侧接口 (MCP `search_skills` / `get_skill`) 不动。
@@ -39,7 +39,7 @@ MCP 工具: `search_skills(query, category, limit)`、`get_skill(slug)`、
 
 - 星标是声誉信号, 不是安全信号: 星多只说明受欢迎, 不能替代风险
   分级与全文核对。搜索/全文/安装响应一律带 `stars_notice` 写明这句,
-  Octopus 列表与安装确认框并排显示星标和风险。
+  Hubay 列表与安装确认框并排显示星标和风险。
 - 现行线上索引还没有星标字段时 `stars=null` (未知), 界面显示
   「星标: 暂无数据」, 绝不编造 0。索引加上 `stars`/`star_count`/
   `stargazers_count` 任一字段后 Hub 自动透出, 无需改配置; 畸形值
@@ -50,7 +50,7 @@ MCP 工具: `search_skills(query, category, limit)`、`get_skill(slug)`、
   (`dangerous_skill_blocked`, 回风险与星标), 星标再多也不放行;
   主人在确认框勾选「我看过风险」后以 `acknowledge_risk=true` 重试
   才落记录, 且确认记入安装记录与审计。
-- 一键装打通: Octopus 详情页「一键装到全舰队」-> Hub 记
+- 一键装打通: Hubay 详情页「一键装到全舰队」-> Hub 记
   (tenant, agent, slug) 安装记录 (含 risk/stars/sha256 快照, 一处
   配置全舰队生效) -> 各 agent 本体 `agent_connect.py skills-sync`
   拉自己那份清单, 走既有 skills-install 路径 (slug 白名单、符号
@@ -58,7 +58,7 @@ MCP 工具: `search_skills(query, category, limit)`、`get_skill(slug)`、
   `custom-skills/<slug>/SKILL.md`; sha256 未变的跳过。本地缺失/
   过期时 sync 先比对当前索引与主人批准的快照: 内容 sha256 变了、
   或当前 risk 升为危险/畸形且快照未确认, 一律拦截不装并报错,
-  主人在 Octopus 重新安装批准新版后才落盘, 不静默更新。Hub 不替
+  主人在 Hubay 重新安装批准新版后才落盘, 不静默更新。Hub 不替
   agent 写本机文件, 也不执行技能内容。
 
 ## Agent 命令行 (切片 2+3, 0.1.22)
