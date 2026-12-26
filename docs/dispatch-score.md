@@ -78,7 +78,7 @@ only, coordinator approves before dispatch.
 ## Quota sync + smart account switching
 
 Idea borrowed (not code) from multi-agent account managers: prefer
-the account with the most quota left. Octopus only syncs snapshots
+the account with the most quota left. Hubay only syncs snapshots
 the tenant obtained through an official/authorized interface; it
 never calls a provider, never reverse-engineers a private interface,
 and never accepts credentials (secret-shaped fields are rejected).
