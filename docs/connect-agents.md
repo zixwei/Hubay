@@ -1,7 +1,7 @@
-# 把 agent 连上 Octopus (多成员连接)
+# 把 agent 连上 Hubay (多成员连接)
 
 多个 Muse (xuse / muse / wuse / guse) + Cue 这类外部 agent, 怎么连上
-Octopus Hub 并正常对话: 注册、准入、心跳、单聊 (任务)、群聊。本文写连接
+Hubay Hub 并正常对话: 注册、准入、心跳、单聊 (任务)、群聊。本文写连接
 方式、多成员实测结论、已知缺口和连接脚本用法。群聊本身的规格见
 [group-chat-spec-v0.1.md](group-chat-spec-v0.1.md)。
 
