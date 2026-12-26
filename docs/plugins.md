@@ -1,4 +1,4 @@
-# Octopus 插件打包格式与生命周期 (第一期骨架)
+# Hubay 插件打包格式与生命周期 (第一期骨架)
 
 插件包根目录放 `.octopus-plugin/plugin.json`, 字段习惯对齐 Codex
 `.codex-plugin/plugin.json`, 降低作者迁移成本。一份 manifest 声明
