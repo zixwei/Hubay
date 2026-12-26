@@ -37,10 +37,10 @@ clears its secret. In the app: right-click a member -> 唤醒方式.
  "group_chat_id":"...","sender_agent_id":"g2","occurred_at":"..."}
 ```
 
-Headers: `X-Octopus-Event: octopus.wake`, `X-Octopus-Timestamp: <unix>`,
+Headers: `X-Hubay-Event: octopus.wake`, `X-Hubay-Timestamp: <unix>`,
 and when a secret is registered
-`X-Octopus-Signature: sha256=<HMAC-SHA256(secret, "<timestamp>.<raw body>")>`.
-The Hub sender sends only these canonical `X-Octopus-*` headers; it does not
+`X-Hubay-Signature: sha256=<HMAC-SHA256(secret, "<timestamp>.<raw body>")>`.
+The Hub sender sends only these canonical `X-Hubay-*` headers; it does not
 mirror them into `X-Request-ID` or `Idempotency-Key`. The verifier at
 `fleet-kit/scripts/cue_octopus_verify_webhook.py` also tolerates those two
 names as aliases when Cue's Trigger preserves metadata that way. This is
