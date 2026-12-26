@@ -1,6 +1,6 @@
 # Connection taxonomy (2026-12-18, owner decision)
 
-Octopus is an agent communication tool. It supports no model itself:
+Hubay is an agent communication tool. It supports no model itself:
 no inference, no model entry, no model billing. Connections are
 classified by instance, not by brand.
 
@@ -17,11 +17,11 @@ card shows a cloud-resident or local badge plus online state. A local
 member connects outbound to the cloud Hub through a thin connector;
 offline members are greyed out and their tasks queue in the cloud.
 
-A model is an attribute of a member, never an Octopus asset. Members
+A model is an attribute of a member, never an Hubay asset. Members
 self-report `runtime_location` (`cloud`/`local`), `model_name`, and
 `model_provider` on heartbeat (`POST /agents/{id}/heartbeat`, all
 optional). The status card shows "not reported" until a member
-reports; Octopus never guesses. Model API keys a user lends to
+reports; Hubay never guesses. Model API keys a user lends to
 members are tools, called from the member side.
 
 ## Home navigation (merged)
@@ -37,4 +37,4 @@ Model entry, and no mixed Connectors list.
 Hub protocol changes are additive only: new heartbeat fields are
 optional, old clients keep working, and existing members stay
 connected. Cloud slimming (cutting the local layer) triggers only
-after the fleet has moved into Octopus.
+after the fleet has moved into Hubay.
