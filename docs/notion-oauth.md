@@ -24,7 +24,7 @@
 
 1. 打开 Notion 开发者后台 (app.notion.com/developers/connections,
    或 notion.so/my-integrations), 新建 Public 连接 (公开连接),
-   名称填 Octopus, 安装范围选 Any workspace。
+   名称填 Hubay, 安装范围选 Any workspace。
 2. Redirect URI 填 exactly: `http://localhost:53682/callback`
 3. Capabilities 按需勾 (读/写页面与数据库), 保存。
 4. 把 OAuth client ID 和 client secret 放进 GitHub 仓库 Secrets:
