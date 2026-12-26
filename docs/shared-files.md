@@ -1,6 +1,6 @@
 # 共享文件库 (Shared Files)
 
-一个租户一个库。程序端 (Octopus「文件」页) 用租户 key, 每个 Active
+一个租户一个库。程序端 (Hubay「文件」页) 用租户 key, 每个 Active
 agent 用自己的 agent key, 两边共用同一个库: 你在程序里上传的文件
 agent 能下载, agent 上传的文件你在程序里能看到、下载、删除。
 别的租户的文件 id 一律 404 (不泄露存在)。
