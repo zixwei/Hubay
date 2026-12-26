@@ -52,11 +52,11 @@ SHA-256 校验才进安装包 (`flutter-app/windows/build_hub_payload.ps1`)。
 
 ## 主人使用步骤 (大白话)
 
-1. 打开 Octopus, 进设置, 打开「远程连接」开关, 等状态变「已连接」。
+1. 打开 Hubay, 进设置, 打开「远程连接」开关, 等状态变「已连接」。
 2. 点「生成连接码」, 名字可填可不填, 不用选厂商, 点生成。留空时 agent 连上后自报名字和产品, 界面自动显示 (如 xuse · Muse); 预填的名字优先。
 3. 把那串连接码发给那个 agent (15 分钟内, 只能用一次)。
 4. 每个 agent 重复 2-3 步。连上的 agent 会出现在 Agents 列表里。
-5. 不用了关掉开关, 或直接关 Octopus, 隧道随之断开。
+5. 不用了关掉开关, 或直接关 Hubay, 隧道随之断开。
 
 ## agent 侧
 
@@ -107,7 +107,7 @@ serveo serveo.net:443 只固定 ED25519 指纹
 SHA256:GnmVK+70U6GqbupoV+gg7LnHHUsW1IjrK0cLqvDJxIk (与 serveo 官方文档
 公布一致, 443 与 22 端口同一把主机钥匙, 固定条目写 [serveo.net]:443),
 RSA 条目已删不留第二把钥匙 (wuse 清单 R1),
-均为 2026-12-12 实测。每次连接把固定条目覆写到 %APPDATA%\Octopus\
+均为 2026-12-12 实测。每次连接把固定条目覆写到 %APPDATA%\Hubay\
 tunnel_known_hosts 并开 StrictHostKeyChecking=yes, 指纹不符直接拒绝
 连接并报错; 只转发 Hub 本机端口。ssh 参数硬化: -F none 不读用户
 ~/.ssh/config, IdentitiesOnly=yes + PubkeyAuthentication=no 不向
