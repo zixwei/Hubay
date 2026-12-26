@@ -1,7 +1,7 @@
 {
-  "notes": "0.1.99: agent sort modes manual/status/connected with persistence (#449, drag handle + long-press drag) + bootstrap ETag and caller-split traffic accounting (#450). Reconnect cloud Hub after update.",
-  "version": "0.1.99",
-  "windows_sha256": "83b395194ed15ccbeebe4f4dacea1e92f0e0b2a294afb4d941443d596499c376",
+  "notes": "0.1.100: audit A1-A7 UI cleanup (#453: back/cancel/Esc on connect page, identity rows + Chinese task status, user-language server copy, coming-soon section collapsible, neutral placeholders, payment/Google-login gating, sheet close buttons) + sort dropdown and compact main card. Action after update: reconnect cloud Hub.",
+  "version": "0.1.100",
+  "windows_sha256": "ce89c7909797bd14bdbc2f6180acba51d7688d916bd6332d62665c4c91f53446",
   "windows_size_mb": 52.5,
-  "windows_url": "https://github.com/zixwei/Octopus/releases/download/v0.1.99/octopus-setup-0.1.99.exe"
+  "windows_url": "https://github.com/zixwei/Hubay/releases/download/v0.1.100/octopus-setup-0.1.100.exe"
 }
