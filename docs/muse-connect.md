@@ -1,11 +1,11 @@
-# Muse 连接 Octopus
+# Muse 连接 Hubay
 
 Agents 页「可连接的 agent」目录里有 Muse 入口, 与其他 agent
-同等展示、不置顶 (Octopus 连接的是各类 agent, 不是只连 Muse)。
+同等展示、不置顶 (Hubay 连接的是各类 agent, 不是只连 Muse)。
 本体判定:
 `body-guide-unverified` — 有本体连接引导 (连接码交给 Muse 本体
 redeem), 但产品是自报的, Hub 没有握手验证 redeem 者真是主人的
-Muse 本体; Muse 里的历史会话/任务还没有同步进 Octopus, 会话
+Muse 本体; Muse 里的历史会话/任务还没有同步进 Hubay, 会话
 恢复与权限审计也未接。补齐并真机验证前, 不称已适配本体。
 
 ## 主人侧 (桌面端, 一键)
@@ -26,7 +26,7 @@ Muse 本体; Muse 里的历史会话/任务还没有同步进 Octopus, 会话
 5. 弹窗等候态自动确认: 它 redeem 并 heartbeat 后, 弹窗自动
    显示「已确认连上」。15 分钟没连上提示连接码过期, 重新生成。
    给已在线成员重连时旧 heartbeat 也会刷新 last_seen, 可能
-   提前确认, 那种情况以它在 Octopus 里回话为准。
+   提前确认, 那种情况以它在 Hubay 里回话为准。
 
 连接码仍是 15 分钟一次性 (Hub 口径不变), 指令包不延长、
 不复用连接码。设置页与批准页生成连接码同样给完整指令包。
