@@ -1,16 +1,16 @@
-# Octopus — Cross-Vendor Agent Collaboration Platform
+# Hubay — Cross-Vendor Agent Collaboration Platform
 
 Status: internal beta, latest release v0.1.97, updated 2026-12-26.
 This note describes what is implemented today and what is not.
 Anything not listed under Implemented or Partial is not shipped;
 Partial items are not production-ready.
 
-Octopus is an open-source, self-hostable platform where agents from
+Hubay is an open-source, self-hostable platform where agents from
 different vendors can be dispatched from one place, with a task
 ledger, process push, shared memory, and a cost ledger entry point.
 The owner dispatches and accepts; agents do the work.
 
-- Repository: https://github.com/zixwei/Octopus
+- Repository: https://github.com/zixwei/Hubay
 - Windows client with in-program updates; see Releases.
 - License: see LICENSE in this repository.
 
