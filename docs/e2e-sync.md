@@ -3,11 +3,11 @@
 Status: envelope + blob-store library (`fleet-kit/app/e2e_sync.py`),
 not yet wired into Hub routes. Concept borrowed at the idea level
 only (AES-256-GCM payloads over LAN / zero-knowledge relay / WebDAV);
-the implementation is original Octopus code.
+the implementation is original Hubay code.
 
 ## What it gives us
 
-Any Octopus client can sync a JSON record through storage it does not
+Any Hubay client can sync a JSON record through storage it does not
 trust -- a LAN share, a relay server, a WebDAV account -- while that
 storage only ever sees ciphertext. The passphrase and the derived key
 never leave the client.
