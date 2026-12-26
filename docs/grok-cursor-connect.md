@@ -1,6 +1,6 @@
 # Grok / Grok Bot / Cursor 官方适配
 
-原则: Octopus 主动适配三家的官方接口, 与 ChatGPT/Codex 同标准。三家
+原则: Hubay 主动适配三家的官方接口, 与 ChatGPT/Codex 同标准。三家
 都不是普通轮询成员, 不走连接码 redeem 后盯 inbox, 也不靠 routine
 定时查收件箱。连接码只由主人在激活成员时本人使用 (见共同前提),
 不交给 Grok/Grok Bot/Cursor 自己去 redeem。
@@ -9,13 +9,13 @@
 
 | 类别 | 官方接口 | 谁触发 | 身份与凭据 | 不是什么 |
 |---|---|---|---|---|
-| Grok 产品 connector | grok.com/connectors 自定义 MCP connector | 用户在 Grok 会话中调用 | OAuth token 绑定一个 Active Grok agent | 不是 Octopus 任意唤醒私人 Grok 对话 |
-| Grok xAI API runner | Responses API remote MCP tool (`type: mcp`) | Octopus 任务/群聊事件触发 Hub | Hub 环境 `XAI_API_KEY` + MCP bearer | 不是 Grok 产品会话, 也不是通用 chat-completions API 成员 |
+| Grok 产品 connector | grok.com/connectors 自定义 MCP connector | 用户在 Grok 会话中调用 | OAuth token 绑定一个 Active Grok agent | 不是 Hubay 任意唤醒私人 Grok 对话 |
+| Grok xAI API runner | Responses API remote MCP tool (`type: mcp`) | Hubay 任务/群聊事件触发 Hub | Hub 环境 `XAI_API_KEY` + MCP bearer | 不是 Grok 产品会话, 也不是通用 chat-completions API 成员 |
 | Grok Bot connector | Connect apps 自定义 connector (Remote HTTPS) | 用户/Bot 在 Grok Bot 会话中调用 | OAuth 2.1 + PKCE + DCR, token 留在 connector backend | 不是 routine 查 inbox; 公开的 Bot 唤醒 API 未查到, 不编造 |
 | Cursor 编辑器/CLI | `.cursor/mcp.json` / `~/.cursor/mcp.json` | 用户在 Cursor 会话中调用 | OAuth, 或本机 stdio 的 agent 钥匙 | 不是本机后台任务查 inbox |
-| Cursor Cloud Agents runner | Cloud Agents API v1 (public beta) | Octopus 任务/群聊事件触发 Hub | Hub 环境 `CURSOR_API_KEY`, 可选 inline MCP bearer | 不是 Cursor 编辑器; 编辑器内人工配合没有可调用接口 |
+| Cursor Cloud Agents runner | Cloud Agents API v1 (public beta) | Hubay 任务/群聊事件触发 Hub | Hub 环境 `CURSOR_API_KEY`, 可选 inline MCP bearer | 不是 Cursor 编辑器; 编辑器内人工配合没有可调用接口 |
 | 通用 API 模型成员 | OpenAI 兼容 `/chat/completions` 适配器 | Hub 按准实时档调用 | API key 走密钥库或专用环境变量 | 不是以上任何产品路径 |
-| 连接码 + inbox 盯守 | Octopus 自有机制 | agent 自己轮询 | agent 钥匙 | 只是通用兜底, 不是官方适配 |
+| 连接码 + inbox 盯守 | Hubay 自有机制 | agent 自己轮询 | agent 钥匙 | 只是通用兜底, 不是官方适配 |
 
 ## 共同前提
 
@@ -48,11 +48,11 @@
 `https://your-hub.example/mcp`, 按页面完成认证; Hub 授权页核对现有
 tenant/agent 钥匙并绑定已激活的 Grok agent, 只批准需要的 scopes
 (`octopus:read` 起步)。填表参考
-`fleet-kit/templates/grok-connector.json` (不是导入文件, Octopus
+`fleet-kit/templates/grok-connector.json` (不是导入文件, Hubay
 没有注册任何 app id)。
 
-边界: connector 让 Grok 在用户会话中原生调用 Octopus 工具, 不等于
-Octopus 能任意唤醒私人 Grok 对话。Grok 产品 connector 的 OAuth
+边界: connector 让 Grok 在用户会话中原生调用 Hubay 工具, 不等于
+Hubay 能任意唤醒私人 Grok 对话。Grok 产品 connector 的 OAuth
 细节官方页未展开, 真账号验证 UNKNOWN。
 
 ## Grok xAI API runner (Hub 事件触发)
@@ -65,9 +65,9 @@ Octopus 能任意唤醒私人 Grok 对话。Grok 产品 connector 的 OAuth
   https://docs.x.ai/developers/tools/remote-mcp
 
 Hub 在任务指派/群聊提及事件到达时调用
-`POST https://api.x.ai/v1/responses`, 把 Octopus Remote MCP 作为
+`POST https://api.x.ai/v1/responses`, 把 Hubay Remote MCP 作为
 remote MCP tool 交给 xAI; xAI 自己连 MCP 并调用工具, 最终回复写回
-Octopus 任务。Grok 不轮询 Octopus。
+Hubay 任务。Grok 不轮询 Hubay。
 
 因为 xAI 没有 approval gate, `allowed_tools` 默认只有只读工具
 (profile/agent/task/message/event/delivery/approval/group/handoff/
@@ -104,9 +104,9 @@ Remote HTTPS, Server URL 填 `https://your-hub.example/mcp`,
 Client ID/Secret 留空走 DCR (Hub 只发 public client, 不发 client
 secret); Hub 授权页绑定已激活的 Grok Bot agent。填表参考
 `fleet-kit/templates/grok-bot-connector.json` (不是导入文件)。
-Bot 之后在自己会话里原生调用 Octopus 工具, 不靠 routine 查 inbox。
+Bot 之后在自己会话里原生调用 Hubay 工具, 不靠 routine 查 inbox。
 
-边界: 公开的 Grok Bot 唤醒/派单 API 未查到 (UNKNOWN), Octopus
+边界: 公开的 Grok Bot 唤醒/派单 API 未查到 (UNKNOWN), Hubay
 不编造接口; Hub 不能主动唤醒某个 Bot 会话, 触发靠用户或 Bot 自己
 的会话。真账号验证 UNKNOWN。
 
@@ -143,11 +143,11 @@ Agents 不读 `~/.cursor/mcp.json`, 走下面的 runner。
   Basic/Bearer 认证; webhooks 未上 v1):
   https://docs.grok.com/build/agents-window/cloud-agent/api/endpoints
 
-Hub 在任务指派/群聊提及事件到达时建 cloud agent (同一 Octopus
+Hub 在任务指派/群聊提及事件到达时建 cloud agent (同一 Hubay
 任务的后续事件在同一 agent 上开 follow-up run), 流式收 SSE 事件
-写入账本, 终态结果与 branch/PR 链接写回 Octopus 任务。stream
+写入账本, 终态结果与 branch/PR 链接写回 Hubay 任务。stream
 过期 (410) 时改读 Get A Run 终态, 不猜结果。Cursor 不轮询
-Octopus inbox; Hub 等的是 Cursor 自己的 run 事件流。
+Hubay inbox; Hub 等的是 Cursor 自己的 run 事件流。
 
 Hub 环境 (全部显式开启才生效, 缺一项 run 明确失败):
 
@@ -160,7 +160,7 @@ AI_FLEET_CURSOR_REPO_URL=https://github.com/<owner>/<repo>
 # 可选: AI_FLEET_CURSOR_MODEL=<GET /v1/models 的模型 id>
 # 可选: AI_FLEET_CURSOR_AUTO_CREATE_PR=1 (默认不开 PR, 只推分支)
 # 可选 inline MCP: AI_FLEET_CURSOR_MCP_BEARER=<绑定 agent 的钥匙或 OAuth token>
-#   设置后 cloud agent 带 Octopus Remote MCP (http + Authorization header);
+#   设置后 cloud agent 带 Hubay Remote MCP (http + Authorization header);
 #   AI_FLEET_CURSOR_REQUIRE_MCP=1 时缺 bearer 直接失败
 # 可选: AI_FLEET_CURSOR_TIMEOUT_SECONDS=3600
 ```
