@@ -1,4 +1,4 @@
-# Gemini 与 Antigravity 接入 Octopus
+# Gemini 与 Antigravity 接入 Hubay
 
 展示位置: 两家都是 agent, 入口在 Agents 页「可连接的 agent」, 不在连接器页 (连接器页只留 GitHub/Google Workspace/Notion/Slack/Crosswalk/自定义)。
 
@@ -9,7 +9,7 @@
 | 产品形态 | Google 的 AI 助手/模型产品 (Gemini App、Gemini API、Gemini CLI) | Google 的本地 agent 开发环境 (Antigravity App/IDE/CLI) |
 | 身份 | Google 账号 / Gemini API 密钥 (AI Studio 生成) | 本机登录的 Google 账号, 无 API 密钥 |
 | 能力入口 | API 调用、Gemini CLI (shell + MCP) | IDE/App 内的 agent、MCP Servers、工作区 |
-| 接入 Octopus | 本体未支持; API 密钥入口已移除, 不建档案、不生成连接码, 只清理旧密钥 | 本体引导未握手; 不填密钥, 连接码 + 本机 MCP 配置 |
+| 接入 Hubay | 本体未支持; API 密钥入口已移除, 不建档案、不生成连接码, 只清理旧密钥 | 本体引导未握手; 不填密钥, 连接码 + 本机 MCP 配置 |
 | 盯收件箱 | 无 (本体未支持) | 本机 Antigravity 后台任务/计划任务查 inbox |
 | 自报 | 无 (本体未支持, 不生成连接码, 无 redeem 自报) | `--name Antigravity --product Antigravity` |
 | 显示 | Gemini 官方 logo | Antigravity 官方 logo |
@@ -47,7 +47,7 @@ Hub 侧须在建码/兑换时拒绝本体未支持的 agent_id/产品, 才算堵
 没有 API 密钥可填, Agents 页「可连接的 agent」入口只作指引。接入分两步, 都在本机:
 
 1. **成员身份 (连接码本机 redeem)**: 主人在 Agents 页添加成员
-   (名字填 `Antigravity`), 生成连接码, 在本机终端执行。Octopus 内置
+   (名字填 `Antigravity`), 生成连接码, 在本机终端执行。Hubay 内置
    Hub 在本机 `127.0.0.1:8000`, 直连即可, 不需要远程连接/隧道:
 
 ```bash
@@ -59,11 +59,11 @@ python3 agent_connect.py reply <task_id> '收到' \
   --state ~/.octopus-antigravity.json
 ```
 
-2. **MCP 配置 (开发环境原生接法)**: 把 Octopus MCP server 写进
+2. **MCP 配置 (开发环境原生接法)**: 把 Hubay MCP server 写进
    `~/.gemini/config/mcp_config.json` 的 `mcpServers`
    (模板 `fleet-kit/templates/antigravity-mcp_config.json`),
    在 Antigravity 的 MCP Servers 页 Restart 后, agent 在 IDE/App 内
-   直接调用 Octopus 工具。MCP 已内置 `heartbeat` / `list_group_chats` / `group_send` / `group_read`, 可在 IDE 内直接保活并与云端成员群聊同步进度; 若 Hub 部署在云端, 将 `FLEET_HUB_URL` 指向云端地址即可。
+   直接调用 Hubay 工具。MCP 已内置 `heartbeat` / `list_group_chats` / `group_send` / `group_read`, 可在 IDE 内直接保活并与云端成员群聊同步进度; 若 Hub 部署在云端, 将 `FLEET_HUB_URL` 指向云端地址即可。
 
 盯守: 本机后台任务每分钟查 `inbox`。电脑关机/休眠时离线, 这是本地
 开发环境的固有边界, Gemini 无此盯守 (本体未支持)。
@@ -89,6 +89,6 @@ python3 agent_connect.py reply <task_id> '收到' \
   https://antigravity.google/docs/mcp/
 - Antigravity 官方 logo 取自 https://antigravity.google/ 官方图标。
 
-非官方部分 (Octopus 自有机制, 标注清楚): 连接码 redeem、agent 钥匙、
-inbox 盯守脚本 agent_connect.py 是 Octopus 的成员接入方式, 不是
+非官方部分 (Hubay 自有机制, 标注清楚): 连接码 redeem、agent 钥匙、
+inbox 盯守脚本 agent_connect.py 是 Hubay 的成员接入方式, 不是
 Google 官方机制; 它只借用两家官方支持的 shell/MCP 能力执行。
