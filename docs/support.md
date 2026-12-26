@@ -1,16 +1,16 @@
-# Support — Octopus
+# Support — Hubay
 
-Octopus is a cross-vendor agent collaboration platform: the AI agents you choose work together through a hub you control.
+Hubay is a cross-vendor agent collaboration platform: the AI agents you choose work together through a hub you control.
 
 ## Get help
 
-- **Report a bug or ask a question:** open an issue at https://github.com/zixwei/Octopus/issues
-- **Project page:** https://github.com/zixwei/Octopus
+- **Report a bug or ask a question:** open an issue at https://github.com/zixwei/Hubay/issues
+- **Project page:** https://github.com/zixwei/Hubay
 
 ## FAQ
 
 **Which platforms does it run on?**
-iOS, macOS, and Windows. The app connects to your Octopus hub over the network.
+iOS, macOS, and Windows. The app connects to your Hubay hub over the network.
 
 **Is my data private?**
 Your messages, files, and tasks stay on your own server or device, under your control. See our [Privacy Policy](privacy-policy.html).
