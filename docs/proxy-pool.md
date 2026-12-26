@@ -49,10 +49,10 @@ additional term** barring derivative works from using the sing-box name or
 implying association without prior consent (GitHub therefore shows the
 license as NOASSERTION). This repository is proprietary (All Rights
 Reserved, see `LICENSE`). Bundling or linking the sing-box binary into
-Octopus would trigger GPL source-disclosure obligations for the combined
+Hubay would trigger GPL source-disclosure obligations for the combined
 work, which conflicts with the current license.
 
-So Octopus does **not** ship sing-box. `to_singbox_outbound()` /
+So Hubay does **not** ship sing-box. `to_singbox_outbound()` /
 `to_singbox_config()` / `ProxyPool.singbox_config()` only generate sing-box
 outbound JSON (selector + urltest groups included) for a sing-box binary the
 user installs and runs themselves. Generated tags (`direct`,
@@ -62,7 +62,7 @@ reserved `tag=` to `to_singbox_outbound()` raises. Server names are
 canonicalized (lower-case, trailing dot stripped, IDN in punycode, hex IP
 spellings rejected) so exports never carry a raw unicode server.
 `ProxyPool.singbox_config(account_id)` binds the account by default (side
-effect); pass `bind=False` to preview without binding. If Octopus ever wants to bundle a proxy
+effect); pass `bind=False` to preview without binding. If Hubay ever wants to bundle a proxy
 core, that needs a license decision first (relicense, separate GPL
 component with source offer, or a permissively licensed core).
 
