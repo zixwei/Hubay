@@ -1,4 +1,4 @@
-# Cue Octopus webhook 验签器
+# Cue Hubay webhook 验签器
 
 仓库内脚本 `fleet-kit/scripts/cue_octopus_verify_webhook.py` 是 Cue 当前生产验签器的版本化副本。它只读取 stdin 和固定位置的 secret 文件，不访问网络、不读取 Hub 任务、不 ACK，也不输出请求正文、header、任务 ID 或 secret。
 
@@ -6,8 +6,8 @@
 
 Hub 对 `timestamp + "." + raw_body` 计算 HMAC-SHA256，并发送：
 
-- 原始头 `X-Octopus-Timestamp` 与 `X-Octopus-Signature`；
-- Hub 发送端只发送上述 `X-Octopus-*` 原始头，不会镜像到别名头。验签器另外容忍 `X-Request-ID` 与 `Idempotency-Key` 作为 Cue Trigger 保留元数据时的别名；这是验签器侧兼容，不代表 Hub 会发送这些别名。
+- 原始头 `X-Hubay-Timestamp` 与 `X-Hubay-Signature`；
+- Hub 发送端只发送上述 `X-Hubay-*` 原始头，不会镜像到别名头。验签器另外容忍 `X-Request-ID` 与 `Idempotency-Key` 作为 Cue Trigger 保留元数据时的别名；这是验签器侧兼容，不代表 Hub 会发送这些别名。
 
 验签器分别将原始头与别名视为同一字段集合。每组必须恰有一个值；原始头和别名同时出现即拒绝。Header 名大小写不敏感；数组值只接受单元素数组。Body 按 UTF-8 原字节验签，不解析后再序列化。签名必须是 `sha256=` 加 64 位小写十六进制。时间戳必须为十进制 Unix 秒，允许偏差为 ±300 秒（边界包含在内）。
 
