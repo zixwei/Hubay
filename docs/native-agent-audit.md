@@ -10,7 +10,7 @@ base_url/key/model 的 chat-completions 聊天窗口是 API 模型成员,
 
 | 产品 | 本体通道 (代码证据) | 历史/任务同步 | 会话恢复 | 权限审计 | Hub 主动唤醒 | 判定 |
 |---|---|---|---|---|---|---|
-| ChatGPT | 官方 plugin + Remote MCP OAuth 2.1 (DCR+PKCE): `plugins/octopus/`, `fleet-kit/app/oauth_mcp.py`, `fleet-kit/app/remote_mcp.py` | MCP 工具读 task/message/event/handoff/blackboard, agent 范围过滤 | OAuth refresh 轮换; 会话本身在 ChatGPT 侧, Octopus 不恢复私人对话 | scope 分级 (read/write/dispatch); 本次补 token 签发/撤销审计 | 无官方唤醒 API: 未支持, 只能会话内调用 | 本体 (会话内); 主动派单未支持 |
+| ChatGPT | 官方 plugin + Remote MCP OAuth 2.1 (DCR+PKCE): `plugins/octopus/`, `fleet-kit/app/oauth_mcp.py`, `fleet-kit/app/remote_mcp.py` | MCP 工具读 task/message/event/handoff/blackboard, agent 范围过滤 | OAuth refresh 轮换; 会话本身在 ChatGPT 侧, Hubay 不恢复私人对话 | scope 分级 (read/write/dispatch); 本次补 token 签发/撤销审计 | 无官方唤醒 API: 未支持, 只能会话内调用 | 本体 (会话内); 主动派单未支持 |
 | Codex | plugin/MCP + 官方 Python SDK/app-server runner: `fleet-kit/app/codex_runner.py` | 同上 + run/event 账本回写任务 | `thread_start`/`thread_resume` 持久 thread 映射 | sandbox read_only 默认, approval deny_all 默认, approval_state 入账; OAuth 审计同上 | 有, runner 显式开启才生效 | 本体; 真机 UNKNOWN |
 | Grok | 产品 custom MCP connector (OAuth) + xAI Responses remote-MCP runner: `fleet-kit/app/vendor_runners.py` | 同上 + vendor run/event 账本 | connector 会话在 Grok 侧; runner 每任务一 external thread | runner 工具 allowlist 默认只读, 写工具显式 opt-in, send_task 永不暴露 | 有, 但 runner 是 xAI API 执行, 不是 Grok 产品会话 | 本体 connector + API runner (已分开标注); 真机 UNKNOWN |
 | Grok Bot | Connect apps 自定义 connector (Remote HTTPS, OAuth 2.1+PKCE+DCR) | 同上 (Bot 会话内调用 MCP) | token 留 connector backend; Bot 会话在 xAI 侧 | scope 分级; OAuth 审计同上 | 公开唤醒/派单 API 未查到: 未支持 | 本体 (会话内); 主动派单未支持 |
