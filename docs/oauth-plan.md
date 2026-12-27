@@ -131,7 +131,8 @@ Slack/Zoom/Discord/Telegram/WhatsApp 不入 A类 (本轮不做).
    实测前标 UNKNOWN
 
 ## 4. 风险与 UNKNOWN
-- Google 未验证 app refresh_token 7 天过期 (testing 状态),
+- Google 未验证 app: test user 上限 100 人, refresh_token
+  7 天过期 (testing 状态),
   consent screen 验证+敏感 scope (gmail.readonly 属 restricted)
   审核属注册侧事项, 决定上线节奏
 - 三家 Google 共用 client 时同意屏幕 scope 并集展示, 用户
@@ -169,14 +170,35 @@ docs/connectors-youtube.md 或并入 connectors-mail 同级,
   只在 Hub 后端 env/envelope, 永不下发客户端/安装包/日志/
   审计原文; 客户端只调 Hub get_token. 存量本机令牌不上传,
   切换重绑+删旧包. (落点: 第2节通用护栏, 第3节关键设计)
+  扫描断言 (B-C1): CI 对新安装包/CI artifacts/oauth_config.json
+  做内容扫描并断言不含 client_secret 与 refresh_token
+  (字段名与已知 secret 值双扫, 命中即 CI 失败阻断发版),
+  不是仅靠"不注入"约定; 扫描结果随发版证据留档.
 - C2 回调 state/PKCE: state 256-bit 只存 hash, 10 分钟,
   一次性原子消费, 绑 tenant+session+provider+redirect_uri+
   PKCE verifier hash; callback 不记 code/token/state,
   /oauth/* no-store/no-referrer. 新逻辑 provider 继承不削弱.
+  redirect_uri allowlist 逐字匹配 (B-C2): 只接受预登记
+  allowlist 中的 redirect_uri, 全字符串逐字相等才放行,
+  不做前缀/子域/通配匹配, 不匹配直接拒绝且不回显 code.
+  Google 三家 PKCE 用 S256 (code_challenge_method=S256,
+  不用 plain); Notion 无 PKCE, 只靠 state + Hub 后端
+  client_secret 换 token, 文档/代码不宣称 Notion 支持 PKCE.
+  反向代理回调日志脱敏: /oauth/*/callback 的 query string
+  (code/state) 在代理与应用日志中一律脱敏/不记录,
+  只记 provider/结果码/耗时.
 - C3 refresh 轮换撤销: refresh 只 Hub 后端单飞, journal
   先写后调, token_version CAS, 旧 refresh 永不重放,
   轮换后旧 token 失效; disconnect 先 revoke (如有) 再删行
   +tombstone; needs_reauth/lost 回状态重绑不自动重放.
+  Replay 检测 (B-C3): 已轮换/已消费的旧 refresh token
+  再次出现 (replay) 触发整链撤销: 该 binding 全链 token
+  立即撤销+删 envelope+标 needs_reauth+审计告警,
+  不只拒本次请求. 断开验收含实测: 支持 revoke 的 provider
+  断开后须实测旧 access/refresh token 已失效 (调 provider
+  接口确认被拒) 才算断开完成, 不只 revoke 调用+删行+
+  tombstone; 不支持 revoke 的 provider 明示 UNKNOWN 并
+  以删 envelope+到期为准.
 - C4 provider scope 分开: google_workspace/gmail/youtube
   逻辑 provider 独立 binding/envelope/refresh/断开, scope
   集不并集, 断开一家不误伤另两家; granted scope 回读校验,
@@ -184,12 +206,41 @@ docs/connectors-youtube.md 或并入 connectors-mail 同级,
 - C5 填密钥保留备选: paste_token 备路保留 (只读
   scope_policy, 24h TTL), OAuth 为主路不删备选; 备路令牌
   同样只 Hub envelope, 不下发.
+  未配置态 (B-C5): Hub env 未配该 provider client 时,
+  客户端连接按钮灰显不可点, 文案明示"未配置: 管理员尚未
+  配置 <provider> OAuth, 暂不可连接", 不得可点后报错冒充
+  可用. 粘贴令牌备路不得呈现为已连接: paste_token 状态
+  单独标识"手动令牌 (24h 到期)", 不与 OAuth 已连接同
+  图标/同文案, 不计入已连接数.
 - C6 scope 最小化: 默认只读起步 (drive/calendar/gmail/
   youtube readonly, Notion 用户选页), 写 scope 升级单独
   scope_policy 且必须重授权; 不预申请未用 scope.
+  每 scope 用途 (B-C6):
+  openid=身份主体 sub; email=账号标识展示;
+  profile=名称/头像展示; drive.readonly=只读列/读 Drive 文件;
+  calendar.readonly=只读读日历事件;
+  gmail.readonly=只读搜/读邮件; youtube.readonly=只读读
+  频道/播放列表; Notion 无 scope, 用户选页即授权范围.
+  无对应功能的 scope 不申请, 新增 scope 先补本表用途.
+  注册清单字段 (每 provider 一行, 注册侧维护):
+  provider / client 类型 (web/confidential) / redirect_uri
+  allowlist / 申请 scope 集 / 审核状态 (未提交/testing/
+  已验证) / test user 名单上限与已用数 / secret 轮换日期.
+  Google 未验证 app 上限明示: testing 状态 test user
+  上限 100 人, 且 refresh_token 7 天过期 (见第4节);
+  超上限/需长效 refresh 必须走 consent screen 验证
+  (gmail.readonly 为 restricted scope 另需审核), 未验证
+  前不得宣称可规模化上线.
 - C7 审计: 授权/refresh/轮换/撤销/断开/失败全审计,
   只记 tenant/provider/account/action/result, 不记
   code/token/state/secret 原文; 审计失败不挡断开删除.
+  Secret 切换审计 (B-C7): client_secret 切换/轮换本身
+  入审计 (provider/新旧 key version/操作者/时间, 不记
+  secret 原文). 切换窗口 72h: 窗口内新旧 secret 双读
+  兼容存量 binding, 窗口结束旧 secret 立即作废;
+  窗口外禁止回滚到旧 secret, 回滚需求只能新发 secret
+  再走一轮 72h 窗口. (与 docs/oauth-hub-plan.md 72h
+  切换口径一致, 本节为验收依据不只指针引用.)
 - C8 文档 7 处对照: 第5节清单逐处改口径与代码同 PR,
   对照表为验收依据: connectors-mail, google-login
   连接器段, notion-oauth, connectors-batch1-comms 例外注,
