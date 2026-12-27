@@ -16,9 +16,9 @@ const Map<String, String> VENDOR_LOGOS = <String, String>{
   'claude': 'assets/vendor/logo-claude.png',
   'gemini': 'assets/vendor/logo-gemini.png',
   'chatgpt': 'assets/vendor/logo-chatgpt.png',
-  // Codex 与 ChatGPT 同属 OpenAI 产品线; 仓库尚无可核实的 Codex 独立
-  // 官方图, 先复用现有 OpenAI 产品标, 不伪造独立 logo 文件。
-  'codex': 'assets/vendor/logo-chatgpt.png',
+  // Codex 官方 logo (云朵 >_ 紫蓝渐变, 非 OpenAI/ChatGPT 通用标):
+  // lobehub/lobe-icons codex-color.svg 渲染 512px (官方 artwork 复刻)。
+  'codex': 'assets/vendor/logo-codex.png',
   'grok': 'assets/vendor/logo-grok.png',
   // Grok Bot 官方 mark 是圆脸双眼, 与 Grok 黑洞标不同 (x.ai/bot)。
   'grok-bot': 'assets/vendor/logo-grok-bot.png',

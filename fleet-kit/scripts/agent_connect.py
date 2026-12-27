@@ -44,7 +44,9 @@ Commands:
                                      (failure never rolls back redeem);
                                      --watch then stays in watch --loop
   heartbeat [--attempt T#k]          POST /agents/{id}/heartbeat; with
-                                     --attempt also fleet heartbeat (renews lease)
+                                     --attempt also fleet heartbeat (renews lease);
+                                     --busy-owner syncs main-chat busy (generic
+                                     label, no content), --status idle ends it
   board                              GET /fleet/board (nine-state task cards)
   claim <task_id> [--lease-minutes N]  认领 (default lease 60, max 240; conflict = 409)
   handoff <task_id> <to> --goal G --acceptance A --next N [--done D] [--blocker B]
@@ -474,13 +476,23 @@ def _post_redeem_self_check(hub, agent_id, agent_key, state_path) -> None:
 def cmd_heartbeat(args) -> int:
     agent = urllib.parse.quote(AGENT_ID, safe="")
     status, data = request("POST", f"/agents/{agent}/heartbeat")
-    if status != 200 or not getattr(args, "attempt", None):
+    if status != 200:
+        return emit(status, data)
+    # --busy-owner: main-chat dispatch syncs busy to Hubay with the
+    # generic label only (no content); --status idle ends it. A plain
+    # heartbeat with no status/progress/attempt stays presence-only.
+    progress = args.progress or ""
+    hb_status = args.status
+    if getattr(args, "busy_owner", False):
+        hb_status = "working"
+        progress = "处理主人任务"
+    if not getattr(args, "attempt", None) and not hb_status and not progress:
         return emit(status, data)
     # Fleet heartbeat renews the lease held by this attempt (G-35/G-36).
     return emit(*request("POST", "/fleet/heartbeat", {
-        "status": args.status or "working",
+        "status": hb_status or "working",
         "attempt_id": args.attempt,
-        "progress": args.progress or "",
+        "progress": progress,
     }))
 
 
@@ -1774,6 +1786,9 @@ def main(argv=None) -> int:
     p.add_argument("--status", default=None,
                    help="fleet agent status: working/blocked/idle/done")
     p.add_argument("--progress", default=None, help="one-line progress")
+    p.add_argument("--busy-owner", action="store_true",
+                   help="main-chat busy sync: working + generic owner-task "
+                        "label, no content; end with --status idle")
     p.set_defaults(fn=cmd_heartbeat)
     sub.add_parser("board", parents=[common],
                    help="fleet board: nine-state task cards").set_defaults(fn=cmd_board)

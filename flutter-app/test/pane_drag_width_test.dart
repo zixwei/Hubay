@@ -3,6 +3,9 @@ import 'package:octopus/core/vendor_logos.dart';
 import 'package:octopus/pages/agents_page.dart';
 
 void main() {
+  test('左右缝隙收窄到正常分隔 (主人 2026-12-27)', () {
+    expect(kPaneGap, lessThanOrEqualTo(8));
+  });
   group('clampPaneWidth (三栏间隙拖动调宽)', () {
     test('正常范围内原样', () {
       expect(

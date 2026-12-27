@@ -43,7 +43,8 @@ void main() {
           status: 'Active',
           presenceState: 'online',
           heartbeatStatus: hb,
-          heartbeatAt: now);
+          heartbeatAt: now,
+          heartbeatProgress: '处理主人任务');
       expect(deriveAgentState(a, const [], const []), AgentState.running);
     }
     // Stale heartbeat must not fake busy.
@@ -122,7 +123,8 @@ void main() {
         status: 'Active',
         presenceState: 'online',
         heartbeatStatus: hb,
-        heartbeatAt: at);
+        heartbeatAt: at,
+        heartbeatProgress: '处理主人任务');
     // at=null (含 Hub 空值/解析失败转 null) 不判忙。
     expect(deriveAgentState(hbAgent(null), const [], const [], now: now),
         AgentState.idle);
@@ -252,7 +254,8 @@ void main() {
         status: 'Active',
         presenceState: 'online',
         heartbeatStatus: 'blocked',
-        heartbeatAt: now);
+        heartbeatAt: now,
+        heartbeatAttemptId: 'T-9#1');
     expect(hasFreshHeartbeat(freshBlocked, now: now), isTrue);
     // 心跳不新鲜且无租约 -> idle, 不冒充忙。
     final staleOnly = Agent(
@@ -289,6 +292,101 @@ void main() {
     });
     expect(parsed.runtimeLocation, 'cloud');
     expect(parsed.modelName, 'Muse Spark');
+  });
+
+  group('在线真实性 (主人 2026-12-27): 运行中带任务+心跳, 超时降级', () {
+    final now = DateTime.utc(2026, 12, 27, 12);
+    Agent mk({
+      String hb = '',
+      DateTime? at,
+      String progress = '',
+      String presence = 'online',
+    }) =>
+        Agent(
+          agentId: 'muse',
+          name: 'muse',
+          status: 'Active',
+          presenceState: presence,
+          heartbeatStatus: hb,
+          heartbeatAt: at,
+          heartbeatProgress: progress,
+        );
+    final task =
+        TaskItem(taskId: 't1', agentId: 'muse', title: 'x', status: 'working');
+
+    test('自报 working 不带当前任务不判运行', () {
+      expect(
+          deriveAgentState(mk(hb: 'working', at: now), const [], const [],
+              now: now),
+          AgentState.idle);
+    });
+    test('主聊忙碌通用标签判运行, 结束 idle 自动空闲', () {
+      expect(
+          deriveAgentState(mk(hb: 'working', at: now, progress: '处理主人任务'),
+              const [], const [],
+              now: now),
+          AgentState.running);
+      expect(
+          deriveAgentState(mk(hb: 'idle', at: now), const [], const [],
+              now: now),
+          AgentState.idle);
+      // 忙碌心跳超时降空闲, 不假运行。
+      expect(
+          deriveAgentState(
+              mk(
+                  hb: 'working',
+                  at: now.subtract(const Duration(minutes: 36)),
+                  progress: '处理主人任务'),
+              const [],
+              const [],
+              now: now),
+          AgentState.idle);
+    });
+    test('旧 working 任务 + 过期 working 心跳降空闲 (presence 在线也不假运行)', () {
+      final a = mk(
+          hb: 'working',
+          at: now.subtract(const Duration(hours: 3)),
+          progress: '旧任务');
+      expect(deriveAgentState(a, [task], const [], now: now), AgentState.idle);
+    });
+    test('旧 working 任务 + 新鲜 idle 心跳降空闲', () {
+      expect(
+          deriveAgentState(mk(hb: 'idle', at: now), [task], const [], now: now),
+          AgentState.idle);
+    });
+    test('working 任务 + 新鲜心跳判运行; 离线胜过一切', () {
+      expect(
+          deriveAgentState(
+              mk(hb: 'working', at: now, progress: 'x'), [task], const [],
+              now: now),
+          AgentState.running);
+      expect(
+          deriveAgentState(
+              mk(hb: 'working', at: now, progress: 'x', presence: 'offline'),
+              [task],
+              const [],
+              now: now),
+          AgentState.offline);
+    });
+    test('最后心跳文案与当前任务标签', () {
+      final a = mk(
+          hb: 'working',
+          at: now.subtract(const Duration(minutes: 5)),
+          progress: '处理主人任务');
+      expect(currentTaskLabel(a), '处理主人任务');
+      expect(lastHeartbeatLabel(a, now: now), '心跳 5 分钟前');
+      expect(lastHeartbeatLabel(mk(), now: now), '');
+    });
+    test('heartbeat progress/attempt 解析', () {
+      final a = Agent.fromJson(<String, dynamic>{
+        'agent_id': 'muse',
+        'status': 'Active',
+        'heartbeat_progress': '处理主人任务',
+        'heartbeat_attempt_id': 'T-1#2',
+      });
+      expect(a.heartbeatProgress, '处理主人任务');
+      expect(a.heartbeatAttemptId, 'T-1#2');
+    });
   });
 
   test('status light colors: idle green, running yellow, offline red', () {

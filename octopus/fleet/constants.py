@@ -25,6 +25,10 @@ PAYMENT_KEYWORDS = ("花钱", "付款", "绑卡", "订阅", "下单", "支付", 
 R01_KEYWORDS = ("合 main", "合并到 main", "merge main", "对外发布",
                 "公开发帖", "删数据", "删除数据", "delete data",
                 "force-push", "force push")
+# Generic main-chat busy label: owner dispatched in the member's own
+# chat, Hubay shows busy with this exact label only, never content.
+# Working heartbeat without an attempt is allowed only with it.
+OWNER_TASK_PROGRESS = "处理主人任务"
 LEAD_ROLE = "lead"
 USER_ROLE = "user"
 OWNER_ROLE = "owner"

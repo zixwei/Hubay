@@ -26,7 +26,7 @@ void main() {
     expect(vendorKey('Codex'), 'codex');
     expect(vendorKey('OpenAI Codex'), 'codex');
     expect(vendorKey('Codex CLI'), 'codex');
-    expect(VENDOR_LOGOS['codex'], 'assets/vendor/logo-chatgpt.png');
+    expect(VENDOR_LOGOS['codex'], 'assets/vendor/logo-codex.png');
     expect(kVendorChoices.map((MapEntry<String, String> e) => e.key),
         containsAll(<String>['chatgpt', 'codex']));
     expect(vendorKey('unknown'), isNull);

@@ -286,7 +286,7 @@ void main() {
     expect(find.byKey(const Key('agent-sort-current')), findsOneWidget);
   });
 
-  group('拖动手柄与整卡长按 (主人 2026-12-26)', () {
+  group('整卡即拖 (主人 2026-12-27: 不只手柄/长按)', () {
     Widget harness({
       required bool manual,
       required void Function(int, int) onReorder,
@@ -314,7 +314,7 @@ void main() {
                   itemCount: names.length,
                   onReorder: onReorder,
                   itemBuilder: (BuildContext context, int i) =>
-                      ReorderableDelayedDragStartListener(
+                      ReorderableDragStartListener(
                     key: ValueKey<String>(names[i]),
                     index: i,
                     child: row(i),
@@ -343,7 +343,7 @@ void main() {
       expect(icon.size, greaterThanOrEqualTo(22));
     });
 
-    testWidgets('整卡长按拖触发 reorder', (WidgetTester tester) async {
+    testWidgets('整卡直接拖触发 reorder (不等长按)', (WidgetTester tester) async {
       final List<List<int>> moves = <List<int>>[];
       await tester.pumpWidget(harness(
         manual: true,
@@ -352,7 +352,6 @@ void main() {
       ));
       final TestGesture gesture =
           await tester.startGesture(tester.getCenter(find.text('a')));
-      await tester.pump(const Duration(milliseconds: 600));
       await gesture.moveBy(const Offset(0, 130));
       await tester.pump();
       await gesture.up();
@@ -375,7 +374,7 @@ void main() {
       expect(moves, isEmpty);
     });
 
-    testWidgets('非手动模式无手柄, 长按不 reorder', (WidgetTester tester) async {
+    testWidgets('非手动模式无手柄, 拖不 reorder', (WidgetTester tester) async {
       final List<List<int>> moves = <List<int>>[];
       await tester.pumpWidget(harness(
         manual: false,

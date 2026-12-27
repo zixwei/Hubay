@@ -533,6 +533,35 @@ def test_idle_heartbeat_needs_no_attempt_and_never_goes_overdue(client, clock):
     assert row["status"] == "idle" and row["overdue"] is False
 
 
+def test_owner_task_busy_heartbeat_generic_label_only(client, clock):
+    # Main-chat busy sync: working without attempt only with the exact
+    # generic label (no content); other progress / blocked need attempt.
+    ok = client.post("/fleet/heartbeat",
+                     json={"status": "working", "progress": "处理主人任务"},
+                     headers=RESEARCHER)
+    assert ok.status_code == 200, ok.text
+    row = next(h for h in _board(client)["heartbeats"] if h["role"] == "researcher")
+    assert row["status"] == "working" and row["progress"] == "处理主人任务"
+    assert row["attempt_id"] is None and row["lease_expires"] is None
+    # Agents row carries current task + heartbeat for truthful running.
+    agents = client.get("/agents", headers=ADMIN).json()
+    rows = agents["agents"] if isinstance(agents, dict) else agents
+    me = next(a for a in rows if a["agent_id"] == "researcher")
+    assert me["heartbeat_status"] == "working"
+    assert me["heartbeat_progress"] == "处理主人任务"
+    assert me["heartbeat_at"]
+    for body in ({"status": "working", "progress": "secret content"},
+                 {"status": "working"},
+                 {"status": "blocked", "progress": "处理主人任务"}):
+        r = client.post("/fleet/heartbeat", json=body, headers=RESEARCHER)
+        assert r.status_code == 409, (body, r.text)
+    # End: idle auto-clears busy.
+    assert client.post("/fleet/heartbeat", json={"status": "idle"},
+                       headers=RESEARCHER).status_code == 200
+    row = next(h for h in _board(client)["heartbeats"] if h["role"] == "researcher")
+    assert row["status"] == "idle"
+
+
 def test_create_task_acceptance_and_user_reviewer(client):
     r = client.post("/fleet/tasks", json={
         "task_id": "T-099", "title": "acceptance probe",
