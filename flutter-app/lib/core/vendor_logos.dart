@@ -27,6 +27,8 @@ const Map<String, String> VENDOR_LOGOS = <String, String>{
   'manus': 'assets/vendor/logo-manus.png',
   'cursor': 'assets/vendor/logo-cursor.png',
   'perplexity': 'assets/vendor/logo-perplexity.png',
+  // 官方 logo: deepseek-ai/DeepSeek-LLM images/logo.svg 鲸鱼图标渲染。
+  'deepseek': 'assets/vendor/logo-deepseek.png',
 };
 
 /// 产品自报名别名 -> vendor 键 (agent redeem 时 product 写法不一)。
@@ -52,6 +54,8 @@ const Map<String, String> kVendorAliases = <String, String>{
   'anthropic claude': 'claude',
   'openai chatgpt': 'chatgpt',
   'chat gpt': 'chatgpt',
+  'deepseek harness': 'deepseek',
+  'dsh': 'deepseek',
   'openai codex': 'codex',
   'codex cli': 'codex',
 };
@@ -70,6 +74,7 @@ List<MapEntry<String, String>> get kVendorChoices => <MapEntry<String, String>>[
   MapEntry<String, String>('manus', 'Manus'),
   MapEntry<String, String>('cursor', 'Cursor'),
   MapEntry<String, String>('perplexity', 'Perplexity'),
+  MapEntry<String, String>('deepseek', 'DeepSeek'),
   MapEntry<String, String>('other', tr('其他')),
 ];
 

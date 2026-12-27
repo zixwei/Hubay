@@ -243,6 +243,15 @@ List<ConnectableAgentDef> get connectableAgentCatalog =>
         tr('填进 Octopus。详细判定见 docs/connectable-agents.md。'),
   ),
   ConnectableAgentDef(
+    id: 'deepseek',
+    name: 'DeepSeek',
+    vendorLabel: 'DeepSeek',
+    form: tr('本体引导未握手: DeepSeek Harness (dsh) 本地 agent + 官方 MCP client, chat/API 非本体'),
+    docPath: 'docs/deepseek-connect.md',
+    bodyStatus: 'body-guide-unverified',
+    guide: tr('DeepSeek 分三面, 只有一面是 agent 本体: (1) chat.deepseek.com 与手机 App 没有自定义 MCP connector 入口 (2026-12 核), 不能把 Octopus 工具接进去, 历史会话也带不进来; (2) DeepSeek API (api.deepseek.com) 是 OpenAI 兼容的模型接口, 填 API 密钥只是多一个模型聊天窗口, 不是本体, 密钥不要填进 Octopus; (3) DeepSeek Harness (dsh) 是 DeepSeek 官方开源的本地 agent (developer preview, 会有兼容性破坏变更), 官方 MCP client 插件 @deepseek-ai/dsh-mcp-client 支持 stdio 与 streamable-http, 只桥接 tools。\n\n本体连接引导: 点下方「添加成员」生成连接码, 交给本机 dsh 会话本体凭连接码 redeem 自报 DeepSeek 产品, 连上即 Active; 再按 docs/deepseek-connect.md 在 dsh 配置里加 streamable-http MCP 入口指向 Hub 的 /mcp 地址, dsh 在会话中调用 Octopus 工具。dsh 跑在你自己电脑上, 关机/休眠即离线, Hub 够不着它。\n\n如实标注: 连接码 redeem 的产品是自报的, Hub 没有握手验证 redeem 者真是你的 dsh 会话, 也不绑定 chat.deepseek.com 账号身份; DeepSeek 历史会话/任务没有同步进 Octopus, 会话恢复与权限审计未接, 真账号实测 UNKNOWN, 补齐前不称已适配本体。'),
+  ),
+  ConnectableAgentDef(
     id: 'claude',
     name: 'Claude',
     vendorLabel: 'Anthropic',
