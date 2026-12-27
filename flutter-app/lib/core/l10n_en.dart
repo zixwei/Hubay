@@ -2657,4 +2657,7 @@ const Map<String, String> kEnglishStrings = <String, String>{
   '需要补充什么?': 'What info is needed?',
   '需要重新授权': 'Reauthorization required',
   '需要重新授权, 点重新授权继续': 'Reauthorization required; click Reauthorize to continue',
+  'Hub 会把全部密钥用当前主密钥重新加密。': 'Hub will re-encrypt all secrets with the current master key.',
+  '轮换完成: {0} 条, 失败 {1} 条。': 'Rotation done: {0} secrets, {1} failed.',
+  '删掉后成员取不到, 无法恢复。': 'After deletion members lose access and it cannot be restored.',
 };
