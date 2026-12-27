@@ -1,6 +1,5 @@
 """Audit S3 secret lifecycle: metadata/tags, enabled, per-member
-temporary grants, per-secret audit + last_accessed, rotation over
-history/trash.
+temporary grants, per-secret audit + last_accessed, rotation.
 
 The router under test (app/routers/audit_s3_secrets.py) is mounted
 onto the real app here the way main.py will include it; existing
@@ -102,7 +101,8 @@ def _iso(**delta):
 def test_metadata_patch_note_tags(client):
     meta = _put(client)
     assert meta["note"] == "" and meta["tags"] == []
-    assert meta["enabled"] is True and meta["version"] == 1
+    assert meta["enabled"] is True
+    assert "version" not in meta and "deleted_at" not in meta
 
     r = client.patch("/secrets/demo-key/metadata", headers=TENANT,
                      json={"note": "groq prod", "tags": ["ai", " prod "]})
@@ -257,19 +257,25 @@ def test_secret_audit_and_last_accessed(client):
                       headers=XUSE).status_code == 403
 
 
-# 1. rotation covers trash + history (UI entry calls this) -----------
+# 1. rotation + hard delete (UI entry calls this) -------------------
 
-def test_rotate_covers_versions_and_trash(client):
+def test_rotate_and_hard_delete(client):
     _put(client)
-    _put(client, value=FAKE2, agent_ids=None)
-    _put(client, name="trashed-key", value=FAKE3, agent_ids=())
-    client.delete("/secrets/trashed-key", headers=TENANT)
+    _put(client, value=FAKE2, agent_ids=None)  # overwrite, no archive
+    _put(client, name="gone-key", value=FAKE3, agent_ids=())
+    assert client.delete("/secrets/gone-key",
+                         headers=TENANT).status_code == 200
+    # Hard delete: gone from the list, name reusable at once.
+    names = [m["name"] for m in
+             client.get("/secrets", headers=TENANT).json()]
+    assert names == ["demo-key"]
+    _put(client, name="gone-key", value=FAKE3, agent_ids=())
+    assert client.delete("/secrets/gone-key",
+                         headers=TENANT).status_code == 200
 
     r = client.post("/secrets/rotate", headers=CURRENT)
     assert r.status_code == 200, r.text
-    assert r.json()["failed"] == []
-    assert r.json()["rotated"] == 2  # active + trashed
-    assert r.json()["versions_rotated"] == 1
+    assert r.json() == {"rotated": 1, "failed": []}
 
 # Stock-DB migration: old secrets shape gains the new columns -------
 
@@ -310,11 +316,10 @@ def test_stock_db_migration_adds_columns(tmp_path, monkeypatch):
 
     rows = db.list_secrets("tenant-a")
     assert len(rows) == 1
-    assert rows[0]["enabled"] == 1 and rows[0]["deleted_at"] is None
-    assert rows[0]["version"] == 1 and rows[0]["note"] == ""
+    assert rows[0]["enabled"] == 1 and rows[0]["note"] == ""
+    assert "deleted_at" not in rows[0] and "version" not in rows[0]
     assert db.list_secret_grants_detailed("tenant-a", "old-key") == [{
         "agent_id": "xuse",
         "granted_at": "2026-01-01T00:00:00+00:00",
         "expires_at": None,
     }]
-    assert db.list_secret_versions("tenant-a", "old-key") == []
