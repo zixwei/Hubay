@@ -165,12 +165,20 @@ jobs:
               if (-not $knownByProvider[$name]) { throw "connector secret not configured for $name; scan must not pass vacuously (explicit skip is a failure)" }
             }
             $knownAll = @($knownByProvider.Values)
-            $cfgBytes = [IO.File]::ReadAllBytes("flutter-app/assets/oauth_config.json")
+            [byte[]]$cfgBytes = [IO.File]::ReadAllBytes("flutter-app/assets/oauth_config.json")
+            if ($null -eq $cfgBytes) { $cfgBytes = [byte[]]::new(0) }
             # B-C1 r3: UTF16 at both byte alignments (offset
             # 0 and offset 1), LE and BE; a secret embedded
             # at an odd offset must not slip the scan.
-            $cfgShifted = if ($cfgBytes.Length -gt 1) { [byte[]]($cfgBytes[1..($cfgBytes.Length - 1)]) } else { [byte[]]@() }
-            $utf16 = [Text.Encoding]::Unicode.GetString($cfgBytes) + [Text.Encoding]::BigEndianUnicode.GetString($cfgBytes) + [Text.Encoding]::Unicode.GetString($cfgShifted) + [Text.Encoding]::BigEndianUnicode.GetString($cfgShifted)
+            # Offset-1 view via the GetString index/count
+            # overload, never a shifted byte[] variable:
+            # [byte[]]@() assigned through an if-expression
+            # enumerates to $null in PowerShell, and
+            # GetString($null) throws on empty/small files.
+            $utf16 = [Text.Encoding]::Unicode.GetString($cfgBytes) + [Text.Encoding]::BigEndianUnicode.GetString($cfgBytes)
+            if ($cfgBytes.Length -gt 1) {
+              $utf16 += [Text.Encoding]::Unicode.GetString($cfgBytes, 1, $cfgBytes.Length - 1) + [Text.Encoding]::BigEndianUnicode.GetString($cfgBytes, 1, $cfgBytes.Length - 1)
+            }
             foreach ($known in $knownAll) {
               if ($utf16.Contains($known)) { throw "known connector secret value (UTF16) in oauth_config.json" }
               if ($known -and $raw.Contains($known)) { throw "known connector secret value in oauth_config.json" }
@@ -226,10 +234,19 @@ jobs:
           $known = @($knownByProvider.Values)
           $bad = @()
           Get-ChildItem -Recurse -File flutter-app/build/windows/x64/runner/Release | ForEach-Object {
-            $bytes = [IO.File]::ReadAllBytes($_.FullName)
+            [byte[]]$bytes = [IO.File]::ReadAllBytes($_.FullName)
+            if ($null -eq $bytes) { $bytes = [byte[]]::new(0) }
             # UTF16 both alignments (offset 0 and 1), LE+BE.
-            $shifted = if ($bytes.Length -gt 1) { [byte[]]($bytes[1..($bytes.Length - 1)]) } else { [byte[]]@() }
-            $text = [Text.Encoding]::ASCII.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::BigEndianUnicode.GetString($bytes) + [Text.Encoding]::Unicode.GetString($shifted) + [Text.Encoding]::BigEndianUnicode.GetString($shifted)
+            # Offset-1 view via the GetString index/count
+            # overload, never a shifted byte[] variable:
+            # [byte[]]@() assigned through an if-expression
+            # enumerates to $null in PowerShell, and
+            # GetString($null) throws on the empty/small
+            # files in the Release tree.
+            $text = [Text.Encoding]::ASCII.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::BigEndianUnicode.GetString($bytes)
+            if ($bytes.Length -gt 1) {
+              $text += [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1) + [Text.Encoding]::BigEndianUnicode.GetString($bytes, 1, $bytes.Length - 1)
+            }
             foreach ($k in $known) { if ($text.Contains($k)) { $bad += $_.FullName } }
             if ($text.Contains("refresh_token") -and $_.Name -eq "oauth_config.json") { $bad += $_.FullName }
           }
