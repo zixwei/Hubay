@@ -321,42 +321,10 @@ def emergency_stop_env_active() -> bool:
 
 
 def emergency_stop_state() -> dict:
-    """Effective stop state: env (operator, host-only) OR the DB switch
-    the tenant flips from the UI (auto-expires at expires_at). The DB
-    read is lazy + fail-safe so policy checks before init_db, or on a
-    pre-migration DB, degrade to the env flag alone."""
+    """Effective stop state: the operator env flag only. There is no
+    DB/UI switch; flipping it needs host access + restart/redeploy."""
     env_active = emergency_stop_env_active()
-    db_row = None
-    try:
-        from app import storage as _db
-
-        db_row = _db.get_emergency_stop_state()
-    except Exception:
-        db_row = None
-    db_active = False
-    expires_at = None
-    if db_row and db_row.get("active"):
-        expires_at = db_row.get("expires_at")
-        if expires_at:
-            try:
-                exp = datetime.fromisoformat(str(expires_at))
-                if exp.tzinfo is None:
-                    exp = exp.replace(tzinfo=timezone.utc)
-                db_active = datetime.now(timezone.utc) < exp
-            except ValueError:
-                db_active = True  # unparseable expiry: fail closed
-        else:
-            db_active = True
-    return {
-        "active": bool(env_active or db_active),
-        "env_active": env_active,
-        "db_active": db_active,
-        "set_by": (db_row or {}).get("set_by", ""),
-        "reason": (db_row or {}).get("reason", ""),
-        "set_at": (db_row or {}).get("set_at"),
-        "expires_at": expires_at if db_active else None,
-        "auto_expires": bool(db_active and expires_at),
-    }
+    return {"active": env_active, "env_active": env_active}
 
 
 def emergency_stop_active() -> bool:
