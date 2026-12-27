@@ -432,7 +432,7 @@ Future<void> main() async {
       settings: const InitializationSettings(
         // 暂定: appUserModelId / guid 需与 MSIX/安装器身份一致, 待 xuse 核定。
         windows: WindowsInitializationSettings(
-          appName: 'Octopus',
+          appName: 'Hubay',
           appUserModelId: 'AgentFleet.Desktop',
           guid: '6f1c2a8e-3b4d-4e5f-9a7b-1c2d3e4f5a6b',
         ),
@@ -454,7 +454,7 @@ Future<void> main() async {
     backgroundColor: AppColors.darkBackground,
     size: savedBounds?.rect.size ?? kDefaultWindowSize,
     minimumSize: kMinimumWindowSize,
-    title: 'Octopus',
+    title: 'Hubay',
     center: savedBounds == null,
     // 不用 TitleBarStyle.hidden: window_manager 插件在 hidden 模式下
     // 故意保留左右下各 8px 非客户区边框 (给缩放用), DWM 按 Windows
@@ -508,7 +508,7 @@ class AgentFleetApp extends StatelessWidget {
       builder: (BuildContext context, Map<String, dynamic> prefs, _) {
         final String theme = prefs['theme'] as String? ?? 'dark';
         return MaterialApp(
-          title: 'Octopus',
+          title: 'Hubay',
           debugShowCheckedModeBanner: false,
           // 仅适配简体中文与英文: 显式传 zh-Hans-CN 给 Skia/DirectWrite 排版器,
           // 防止 Windows 非中文区域下共享汉字落到日文或繁体字形。
@@ -1010,7 +1010,7 @@ class _EmbeddedHubStartingPage extends StatelessWidget {
                   const SizedBox(height: 20),
                   const CircularProgressIndicator(),
                   const SizedBox(height: 16),
-                  Text(tr('正在启动 Octopus…'), style: Theme.of(context).textTheme.titleMedium),
+                  Text(tr('正在启动 Hubay…'), style: Theme.of(context).textTheme.titleMedium),
                   const SizedBox(height: 4),
                   Text(tr('首次启动需要多等几秒')),
                 ],
@@ -1353,7 +1353,7 @@ class _MainShellState extends ConsumerState<MainShell> {
     _NavEntry(label: tr('存储'), icon: Icons.folder_copy_outlined),
     // 合并版导航 (2026-12-18 用户定): 主页只剩 6 个入口。队员
     // 名单管理并入工作台, 连接器改名工具 (工具不会回复, 只能被
-    // 队员调用), 不设模型入口 (Octopus 不支持任何模型, 模型是
+    // 队员调用), 不设模型入口 (Hubay 不支持任何模型, 模型是
     // 队员属性), 搜索走顶栏, 记忆在资源页签里。
     _NavEntry(label: tr('连接器'), icon: Icons.electrical_services_outlined),
   ];
@@ -3343,7 +3343,7 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(tr('允许云上的 agent 连进来')),
-            subtitle: Text(tr('打开后生成连接码发给 agent, 它就能连上这台电脑里的 Octopus。电脑关机或休眠就会断开。')),
+            subtitle: Text(tr('打开后生成连接码发给 agent, 它就能连上这台电脑里的 Hubay。电脑关机或休眠就会断开。')),
             value: on,
             onChanged: (bool v) async {
               await updatePref('remoteTunnel', v);
@@ -3622,7 +3622,7 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                         key: const Key('org-name-field'),
                         controller: _displayName,
                         decoration: InputDecoration(
-                          hintText: tr('例如 Fleet, 显示在顶栏 Octopus 旁'),
+                          hintText: tr('例如 Fleet, 显示在顶栏 Hubay 旁'),
                           floatingLabelBehavior:
                               FloatingLabelBehavior.never,
                         ),
@@ -3720,8 +3720,8 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                     ]),
                     ListenableBuilder(
                       listenable: widget.updates,
-                      builder: (BuildContext context, _) => _group(tr('软件更新'), <Widget>[
-                        Text(trf('当前版本: v{0}', <Object?>[kAppVersion])),
+                      builder: (BuildContext context, _) => _group(tr('关于 Hubay'), <Widget>[
+                        Text(trf('Hubay 当前版本: v{0}', <Object?>[kAppVersion])),
                         Text(_updateStateText(widget.updates)),
                         if ((widget.updates.available?.notes ?? '').isNotEmpty)
                           Text(trf('新版本说明: {0}', <Object?>[widget.updates.available!.notes])),

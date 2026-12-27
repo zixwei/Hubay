@@ -97,8 +97,8 @@ class GoogleOAuthConfig {
   }
 
   /// Google Workspace 连接器专用客户端 (同一项目 octopus-517503 的
-  /// Octopus Workspace 桌面客户端), 配置在 oauth_config.json 的
-  /// google_workspace 段, 与 Octopus 本体登录客户端分开。
+  /// Hubay Workspace 桌面客户端), 配置在 oauth_config.json 的
+  /// google_workspace 段, 与 Hubay 本体登录客户端分开。
   static Future<GoogleOAuthConfig> loadWorkspaceFromAssets(
       {AssetBundle? bundle}) async {
     try {
@@ -269,12 +269,12 @@ class LoopbackReceiver {
   String _resultPage(bool ok) {
     final String title = ok ? tr('登录完成') : tr('登录未完成');
     final String body = ok
-        ? tr('可以关闭此页面, 返回 Octopus。')
+        ? tr('可以关闭此页面, 返回 Hubay。')
         : _providerName == 'Google'
-            ? tr('没有拿到授权, 请回到 Octopus 重试或选择"跳过, 先本地使用"。')
-            : tr('没有拿到授权, 请回到 Octopus 重试。');
+            ? tr('没有拿到授权, 请回到 Hubay 重试或选择"跳过, 先本地使用"。')
+            : tr('没有拿到授权, 请回到 Hubay 重试。');
     return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
-        '<title>Octopus · $title</title></head>' +
+        '<title>Hubay · $title</title></head>' +
         '<body style="font-family:sans-serif;text-align:center;padding-top:15vh">' +
         '<h2>$title</h2><p>$body</p></body></html>';
   }
@@ -607,7 +607,7 @@ class GoogleDesktopSignIn implements GoogleSignInFlow {
 
 // --- Google Workspace 连接器一键登录 -------------------------------------------
 //
-// 与 Octopus 本体登录的区别: 这里要长期用 Drive/Gmail/Calendar 只读权限,
+// 与 Hubay 本体登录的区别: 这里要长期用 Drive/Gmail/Calendar 只读权限,
 // 所以申请 offline access 拿 refresh_token, 令牌包只存本机安全存储
 // (连接器账号密钥位), 绝不发给 Hub。access_token 过期用 refresh_token
 // 续期, 不用用户重新登录。

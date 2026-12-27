@@ -39,13 +39,13 @@ Widget _host({String? sseLabel, String? orgName, ThemeData? theme}) {
 }
 
 void main() {
-  testWidgets('顶栏: 左 logo+Octopus+页标题, 右 SSE+窗口按钮同线常显',
+  testWidgets('顶栏: 左 logo+Hubay+页标题, 右 SSE+窗口按钮同线常显',
       (WidgetTester tester) async {
     await tester.pumpWidget(_host(sseLabel: '已连接'));
 
     expect(find.byKey(const Key('app-top-bar')), findsOneWidget);
     expect(find.byType(Image), findsOneWidget);
-    expect(find.text('Octopus'), findsOneWidget);
+    expect(find.text('Hubay'), findsOneWidget);
     expect(find.text('任务'), findsOneWidget);
     expect(find.byKey(const Key('sse-status-pill')), findsOneWidget);
     expect(find.text('SSE 已连接'), findsOneWidget);
@@ -57,7 +57,7 @@ void main() {
       tester.getSize(find.byKey(const Key('app-top-bar'))).height,
       WindowControls.height,
     );
-    final double brandY = tester.getCenter(find.text('Octopus')).dy;
+    final double brandY = tester.getCenter(find.text('Hubay')).dy;
     final double pillY =
         tester.getCenter(find.byKey(const Key('sse-status-pill'))).dy;
     final double closeY = tester.getCenter(find.bySemanticsLabel('关闭')).dy;
@@ -66,7 +66,7 @@ void main() {
 
     // 顺序: 品牌在左, SSE 在窗口按钮左侧且不重叠。
     expect(
-      tester.getRect(find.text('Octopus')).right,
+      tester.getRect(find.text('Hubay')).right,
       lessThan(tester.getRect(find.byKey(const Key('sse-status-pill'))).left),
     );
     expect(
@@ -80,7 +80,7 @@ void main() {
     await tester.pumpWidget(_host());
     expect(find.byType(DragToMoveArea), findsOneWidget);
     expect(find.byKey(const Key('sse-status-pill')), findsNothing);
-    expect(find.text('Octopus'), findsOneWidget);
+    expect(find.text('Hubay'), findsOneWidget);
     expect(find.bySemanticsLabel('关闭'), findsOneWidget);
   });
 
@@ -88,15 +88,15 @@ void main() {
     await tester.pumpWidget(_host(orgName: 'Fleet'));
     expect(find.byKey(const Key('org-name')), findsOneWidget);
     expect(find.text('Fleet'), findsOneWidget);
-    // 顺序: Octopus -> 组织名 -> 页标题。
-    expect(tester.getRect(find.text('Octopus')).right,
+    // 顺序: Hubay -> 组织名 -> 页标题。
+    expect(tester.getRect(find.text('Hubay')).right,
         lessThan(tester.getRect(find.text('Fleet')).left));
     expect(tester.getRect(find.text('Fleet')).right,
         lessThan(tester.getRect(find.text('任务')).left));
 
     await tester.pumpWidget(_host(orgName: '  '));
     expect(find.byKey(const Key('org-name')), findsNothing);
-    expect(find.text('Octopus'), findsOneWidget);
+    expect(find.text('Hubay'), findsOneWidget);
   });
 
   testWidgets('PageHeader: 标题/副标题/操作统一排布',

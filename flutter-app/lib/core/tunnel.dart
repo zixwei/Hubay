@@ -85,7 +85,7 @@ String tunnelProviderLabel(TunnelProvider provider) => switch (provider) {
 ///   2026-12-12 以固定条目实连 443 校验通过), 指纹
 ///   SHA256:GnmVK+70U6GqbupoV+gg7LnHHUsW1IjrK0cLqvDJxIk (与 serveo.net/docs
 ///   官方公布一致); RSA 条目已删 (wuse 清单 R1), 不给第二把钥匙留口子
-/// 连接时把固定条目写入 Octopus 自己的 known_hosts 并开
+/// 连接时把固定条目写入 Hubay 自己的 known_hosts 并开
 /// StrictHostKeyChecking=yes: 对方钥匙与固定指纹不符 (含中间人换钥匙)
 /// ssh 直接拒绝连接。对方正常轮换钥匙时需更新这里的固定条目发新版,
 /// 不自动接受新钥匙。
@@ -128,7 +128,7 @@ String? hostKeyFailureReason(String line) {
       line.contains('Host key verification failed') ||
       line.contains('you have requested strict checking')) {
     return tr('SSH 主机钥匙与固定指纹不符, 已拒绝连接 (防中间人换钥匙)。') +
-        tr('若对方确已轮换钥匙, 需更新 Octopus 固定指纹后再连');
+        tr('若对方确已轮换钥匙, 需更新 Hubay 固定指纹后再连');
   }
   return null;
 }
@@ -304,7 +304,7 @@ class TunnelController extends ChangeNotifier {
     return hubUrl == null ? null : Uri.tryParse(hubUrl)?.port;
   }
 
-  /// 每次连接前把固定主机钥匙条目覆写进 Octopus 自己的 known_hosts
+  /// 每次连接前把固定主机钥匙条目覆写进 Hubay 自己的 known_hosts
   /// (旧版 accept-new 记录的条目一并清掉)。写不进去返回 null,
   /// 调用方拒绝连接, 绝不退回盲信。
   String? _writePinnedKnownHosts() {

@@ -14,9 +14,9 @@ import 'unicode_fold.dart';
 /// - 连上后 heartbeat 报在线, 盯 inbox 收任务/私聊/群聊, 用 reply 回复。
 /// - Agents 页按自报产品显示官方 logo (别名识别见 vendor_logos.dart)。
 ///
-/// 连接码 redeem / agent 钥匙 / inbox 盯守是 Octopus 自有机制, 不是各
+/// 连接码 redeem / agent 钥匙 / inbox 盯守是 Hubay 自有机制, 不是各
 /// 厂商官方机制; 官方部分只借各家公开的 shell / MCP / API / 任务通道。
-/// 例外: ChatGPT 与 Codex 由 Octopus 主动适配 OpenAI 官方 plugin/MCP/
+/// 例外: ChatGPT 与 Codex 由 Hubay 主动适配 OpenAI 官方 plugin/MCP/
 /// SDK 接口, 不是普通轮询成员, 不靠连接码 redeem 后盯 inbox。
 /// Grok / Grok Bot / Cursor 同标准: 官方 connector/MCP/API 适配,
 /// 不是普通轮询成员。
@@ -96,7 +96,7 @@ List<ConnectableAgentDef> get connectableAgentCatalog =>
     docPath: 'docs/gemini-antigravity-connect.md',
     hasLegacyApiKeyCleanup: true,
     bodyStatus: 'unsupported',
-    guide: tr('Gemini 本体未支持。Octopus 没有官方通道把你 Gemini App ') +
+    guide: tr('Gemini 本体未支持。Hubay 没有官方通道把你 Gemini App ') +
         tr('里的历史会话、任务和 Google 身份带进来, 也做不到会话恢复、') +
         tr('任务同步和权限审计, 所以这里不称「已连接 Gemini agent」。\n\n') +
         tr('两条旧路都不是本体, 已降级标注: (1) Gemini API 密钥 / ') +
@@ -122,12 +122,12 @@ List<ConnectableAgentDef> get connectableAgentCatalog =>
         tr('本体连接引导: 点下方「添加成员」生成连接码, 按 ') +
         tr('docs/gemini-antigravity-connect.md 的 Antigravity 一节, 在 ') +
         tr('Antigravity 本机工作区里配官方 MCP Servers (mcp_config.json), ') +
-        tr('由 Antigravity 会话本身调用 Octopus 工具并盯收件箱, 连上即 ') +
+        tr('由 Antigravity 会话本身调用 Hubay 工具并盯收件箱, 连上即 ') +
         tr('Active。电脑关机/休眠时离线, 是本地开发环境的固有边界。\n\n') +
         tr('如实标注: 连接码 redeem 的产品是自报的, Hub 没有握手验证 ') +
         tr('redeem 者真是你的 Antigravity 会话; 在普通终端里 redeem ') +
         tr('不算本体连接。你的 Antigravity 历史会话/任务还没有同步进 ') +
-        tr('Octopus, 会话恢复与权限审计也未接, 补齐前不称已适配本体。'),
+        tr('Hubay, 会话恢复与权限审计也未接, 补齐前不称已适配本体。'),
   ),
   ConnectableAgentDef(
     id: 'manus',
@@ -143,7 +143,7 @@ List<ConnectableAgentDef> get connectableAgentCatalog =>
         tr('Active, 再按 docs/cue-connect.md 用官方 Connectors / ') +
         tr('Custom MCP 盯收件箱回复。\n\n') +
         tr('如实标注: Hub 没有握手绑定你的 Manus 账号/任务 id, 产品是') +
-        tr('自报的; Manus 里的历史任务还没有同步进 Octopus, 会话恢复') +
+        tr('自报的; Manus 里的历史任务还没有同步进 Hubay, 会话恢复') +
         tr('与权限审计也未接, 补齐并真机验证前不称已适配本体。'),
   ),
   ConnectableAgentDef(
@@ -172,11 +172,11 @@ List<ConnectableAgentDef> get connectableAgentCatalog =>
     docPath: 'docs/grok-cursor-connect.md',
     nativeOnly: true,
     guide: tr('Grok 是 xAI 的 AI 助手/模型产品, 不是普通轮询成员, 不走连接码 ') +
-        tr('redeem 后盯 inbox。Octopus 主动适配 xAI 官方接口: 产品侧在 ') +
+        tr('redeem 后盯 inbox。Hubay 主动适配 xAI 官方接口: 产品侧在 ') +
         tr('grok.com/connectors 新建 Custom MCP connector, Server URL 填 ') +
         tr('Hub 的 /mcp 地址, OAuth 绑定一个已激活的 Grok agent, Grok 在 ') +
-        tr('会话中原生调用 Octopus 工具。执行侧由 Hub 在任务/群聊事件到达 ') +
-        tr('时调用 xAI Responses API remote MCP tool, xAI 自己连 Octopus ') +
+        tr('会话中原生调用 Hubay 工具。执行侧由 Hub 在任务/群聊事件到达 ') +
+        tr('时调用 xAI Responses API remote MCP tool, xAI 自己连 Hubay ') +
         tr('MCP; 因 xAI 没有 approval gate, 工具 allowlist 默认只读。\n\n') +
         tr('先在 Agents 页添加一个产品为 Grok 的成员并确认 Active (激活由 ') +
         tr('主人本人完成, 连接码不交给 Grok)。XAI_API_KEY 与 MCP bearer ') +
@@ -192,11 +192,11 @@ List<ConnectableAgentDef> get connectableAgentCatalog =>
     docPath: 'docs/grok-cursor-connect.md',
     nativeOnly: true,
     guide: tr('Grok Bot 是 xAI 的云端 AI 队友产品, 不是普通轮询成员, 不走 ') +
-        tr('连接码 redeem 后 routine 查 inbox。Octopus 主动适配官方 ') +
+        tr('连接码 redeem 后 routine 查 inbox。Hubay 主动适配官方 ') +
         tr('connector: 在 Grok Bot 的 Connect apps 里 Add a custom ') +
         tr('connector, Type 选 Remote HTTPS, Server URL 填 Hub 的 /mcp ') +
         tr('地址, Client ID/Secret 留空走 DCR, OAuth 绑定一个已激活的 ') +
-        tr('Grok Bot agent; Bot 之后在自己会话里原生调用 Octopus 工具, ') +
+        tr('Grok Bot agent; Bot 之后在自己会话里原生调用 Hubay 工具, ') +
         tr('token 留在 connector backend。\n\n') +
         tr('先在 Agents 页添加一个产品为 Grok Bot 的成员并确认 Active ') +
         tr('(激活由主人本人完成, 连接码不交给 Bot)。公开的 Grok Bot ') +
@@ -212,12 +212,12 @@ List<ConnectableAgentDef> get connectableAgentCatalog =>
     docPath: 'docs/grok-cursor-connect.md',
     nativeOnly: true,
     guide: tr('Cursor 是 AI 代码编辑器, 不是普通轮询成员, 不走连接码 redeem ') +
-        tr('后本机后台查 inbox。Octopus 主动适配官方接口: 编辑器侧把 ') +
-        tr('Octopus MCP 写进 .cursor/mcp.json (或全局 ~/.cursor/mcp.json), ') +
+        tr('后本机后台查 inbox。Hubay 主动适配官方接口: 编辑器侧把 ') +
+        tr('Hubay MCP 写进 .cursor/mcp.json (或全局 ~/.cursor/mcp.json), ') +
         tr('远程走 OAuth 绑定一个已激活的 Cursor agent, 本地可用 stdio ') +
         tr('模板。执行侧由 Hub 在任务/群聊事件到达时调用 Cloud Agents ') +
         tr('API v1 建云端 agent, 流式收事件, 结果与 branch/PR 链接写回 ') +
-        tr('Octopus。\n\n') +
+        tr('Hubay。\n\n') +
         tr('先在 Agents 页添加一个产品为 Cursor 的成员并确认 Active ') +
         tr('(激活由主人本人完成, 连接码不交给 Cursor)。CURSOR_API_KEY ') +
         tr('只放 Hub 环境。电脑关机时编辑器路径离线; 编辑器内人工配合 ') +
@@ -230,7 +230,7 @@ List<ConnectableAgentDef> get connectableAgentCatalog =>
     form: tr('本体未支持: API 模型/远程 MCP 不是 Perplexity 本体'),
     docPath: 'docs/connectable-agents.md',
     bodyStatus: 'unsupported',
-    guide: tr('Perplexity 本体未支持。Octopus 没有官方通道把你 ') +
+    guide: tr('Perplexity 本体未支持。Hubay 没有官方通道把你 ') +
         tr('Perplexity 账号里的历史会话、任务和身份带进来, 也做不到') +
         tr('会话恢复、任务同步和权限审计, 所以这里不称「已连接 ') +
         tr('Perplexity agent」。\n\n') +
@@ -240,7 +240,7 @@ List<ConnectableAgentDef> get connectableAgentCatalog =>
         tr('环境 redeem 只是通用成员兜底, 产品是自报的, Hub 不验证它') +
         tr('真是 Perplexity 本体, 连上 Active 也不带历史会话/任务。\n\n') +
         tr('这里不建成员档案、不生成连接码。Perplexity API 密钥不要') +
-        tr('填进 Octopus。详细判定见 docs/connectable-agents.md。'),
+        tr('填进 Hubay。详细判定见 docs/connectable-agents.md。'),
   ),
   ConnectableAgentDef(
     id: 'claude',
@@ -263,27 +263,27 @@ List<ConnectableAgentDef> get connectableAgentCatalog =>
         tr('私聊与群聊同模板)。本地接入直连本机 Hub; 云端会话需 Hub ') +
         tr('可达 (隧道/云 Hub), 本机 state 文件云端拿不到, 钥匙存云端会话') +
         tr('自己的环境。\n\n') +
-        tr('Claude 账号登录/Anthropic API 密钥与 Octopus 连接码是两回事, ') +
+        tr('Claude 账号登录/Anthropic API 密钥与 Hubay 连接码是两回事, ') +
         tr('不要混填: 账号与密钥只放 Claude 自己的登录/运行环境, 不填进 ') +
-        tr('Octopus。电脑关机/休眠时本地形态离线, 是本地工具的固有边界。') +
+        tr('Hubay。电脑关机/休眠时本地形态离线, 是本地工具的固有边界。') +
         tr('详细步骤与官方出处见 docs/connectable-agents.md。'),
   ),
   ConnectableAgentDef(
     id: 'chatgpt',
     name: 'ChatGPT',
     vendorLabel: 'OpenAI',
-    form: tr('OpenAI ChatGPT 产品: 官方 plugin + OAuth MCP, 会话内调用 Octopus'),
+    form: tr('OpenAI ChatGPT 产品: 官方 plugin + OAuth MCP, 会话内调用 Hubay'),
     docPath: 'docs/chatgpt-codex-connect.md',
     nativeOnly: true,
     guide: tr('ChatGPT 是 OpenAI 的产品会话, 不是普通轮询成员, 不走连接码 ') +
-        tr('redeem 后盯 inbox。Octopus 主动适配 OpenAI 官方 plugin 与 MCP: ') +
+        tr('redeem 后盯 inbox。Hubay 主动适配 OpenAI 官方 plugin 与 MCP: ') +
         tr('先在 Agents 页添加一个产品为 ChatGPT 的成员并确认 Active, 再按 ') +
         tr('docs/chatgpt-codex-connect.md 配置 Hub 公开 HTTPS 地址, 安装 ') +
         tr('plugins/octopus 插件包, 在 ChatGPT 会话中通过 OAuth 授权。授权页') +
         tr('只在 Hub 本站核对现有 tenant/agent 钥匙并绑定该 Active 成员, ') +
-        tr('ChatGPT 只拿到可撤销的 OAuth token, 拿不到 Octopus 钥匙。\n\n') +
-        tr('边界: plugin 让 ChatGPT 在用户会话中调用 Octopus 工具, 不等于 ') +
-        tr('Octopus 能任意唤醒私人 ChatGPT 对话。OpenAI API 模型成员与网页 ') +
+        tr('ChatGPT 只拿到可撤销的 OAuth token, 拿不到 Hubay 钥匙。\n\n') +
+        tr('边界: plugin 让 ChatGPT 在用户会话中调用 Hubay 工具, 不等于 ') +
+        tr('Hubay 能任意唤醒私人 ChatGPT 对话。OpenAI API 模型成员与网页 ') +
         tr('GPT 每日攒批是另外两类, 后者只是人工兜底, 不是官方适配。'),
   ),
   ConnectableAgentDef(
@@ -299,7 +299,7 @@ List<ConnectableAgentDef> get connectableAgentCatalog =>
         tr('plugins/octopus, 或把 Streamable HTTP MCP 写进 Codex config.toml, ') +
         tr('密钥只走 bearer_token_env_var 环境变量。执行侧由 Hub 在任务/群聊') +
         tr('事件到达时触发官方 Python Codex SDK/app-server runner, 启动, ') +
-        tr('继续或恢复 thread, 并把流式事件, 审批状态和最终回复写回 Octopus。\n\n') +
+        tr('继续或恢复 thread, 并把流式事件, 审批状态和最终回复写回 Hubay。\n\n') +
         tr('runner 必须显式启用并配置 workspace, 默认 read_only + deny_all; ') +
         tr('SDK 或 Codex 登录缺失时明确报错, 不冒充已执行。OpenAI API 模型') +
         tr('成员不是 Codex 产品 runner。'),
@@ -322,7 +322,7 @@ List<ConnectableAgentDef> get connectableAgentCatalog =>
         tr('回复 (私聊与群聊同模板)。\n\n') +
         tr('如实标注: 连接码 redeem 的产品是自报的, Hub 没有握手') +
         tr('验证 redeem 者真是你的 Muse 本体; Muse 里的历史会话/') +
-        tr('任务还没有同步进 Octopus, 会话恢复与权限审计也未接, ') +
+        tr('任务还没有同步进 Hubay, 会话恢复与权限审计也未接, ') +
         tr('补齐并真机验证前不称已适配本体。连接码 15 分钟内有效, ') +
         tr('只能用一次; 钥匙只存它自己的 state 文件, 不要发到聊天') +
         tr('或日志。详细步骤见 docs/muse-connect.md。'),

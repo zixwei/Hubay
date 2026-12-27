@@ -10,7 +10,7 @@ import '../widgets/app_top_bar.dart';
 import '../widgets/markdown_view.dart';
 import '../core/l10n.dart';
 
-/// Skillpedia 技能库, 内嵌在 Octopus 里 (主人 2026-12-12: 不是丝滑接入,
+/// Skillpedia 技能库, 内嵌在 Hubay 里 (主人 2026-12-12: 不是丝滑接入,
 /// 是内嵌)。搜技能、看列表、点开看全文全在本页完成, 不跳网站;
 /// 数据走 Hub 已有 GET /skills/status|search|{slug} (X-API-Key 自动带)。
 class SkillpediaPage extends ConsumerStatefulWidget {
@@ -253,7 +253,7 @@ class _SkillpediaPageState extends ConsumerState<SkillpediaPage> {
         children: <Widget>[
           PageHeader(
             title: 'Skillpedia',
-            subtitle: tr('不用跳网站, 在 Octopus 里直接搜技能、看星标和风险、点开看全文、一键装到全舰队。'),
+            subtitle: tr('不用跳网站, 在 Hubay 里直接搜技能、看星标和风险、点开看全文、一键装到全舰队。'),
             actions: <Widget>[
               IconButton(
                 tooltip: tr('刷新清单'),
@@ -288,7 +288,7 @@ class _SkillpediaPageState extends ConsumerState<SkillpediaPage> {
                 : (bool? value) => _setAutoRecommend(value ?? false),
             title: Text(tr('自动推荐技能')),
             subtitle: Text(tr(
-                '勾选后, 你在 Octopus 发指令时平台会自动搜索技能并推荐给被指令的 agent; 危险技能会带警告标注, 安装仍要你确认风险。不勾选则不自动推荐。')),
+                '勾选后, 你在 Hubay 发指令时平台会自动搜索技能并推荐给被指令的 agent; 危险技能会带警告标注, 安装仍要你确认风险。不勾选则不自动推荐。')),
           ),
           if (_refreshNote != null) ...<Widget>[
             const SizedBox(height: AppSpacing.xs),

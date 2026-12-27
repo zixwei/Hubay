@@ -84,7 +84,7 @@ jobs:
       - name: Inject Google OAuth config
         # 桌面 OAuth 客户端配置不进 git (GitHub push protection 会拦),
         # 存在仓库 Secrets 里, 打包前生成 oauth_config.json 写进安装包。
-        # google 段 = Octopus 本体登录, google_workspace 段 = Workspace
+        # google 段 = Hubay 本体登录, google_workspace 段 = Workspace
         # 连接器一键登录 (同一项目 octopus-517503 两个桌面客户端),
         # notion 段 = Notion 公开连接 (docs/notion-oauth.md)。
         # 任一对 Secrets 缺失时 (如 fork 的 PR) 该段保持占位符, 对应
@@ -155,7 +155,7 @@ jobs:
         run: choco install innosetup -y
         shell: pwsh
       - name: Build Windows installer
-        # 把 Release 文件夹打成 octopus-setup-<version>.exe (脚本见
+        # 把 Release 文件夹打成 hubay-setup-<version>.exe (脚本见
         # flutter-app/windows/installer.iss, 输出到 flutter-app/build/installer/)。
         # ISCC 先用默认路径, 找不到再按 choco 实际安装位置查找; 找不到或编译
         # 失败都直接报错, 不静默跳过。
@@ -169,14 +169,14 @@ jobs:
           }
           Write-Host "Using ISCC: $iscc"
           $v = "${{ steps.version.outputs.version }}"
-          & $iscc "/DAppVersion=$v" "/DOutputBaseFilename=octopus-setup-$v" flutter-app\windows\installer.iss
+          & $iscc "/DAppVersion=$v" "/DOutputBaseFilename=hubay-setup-$v" flutter-app\windows\installer.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
       - name: Upload Windows installer
         # 程序内更新下载的就是这个安装器 (发 Release 时挂到 v<version> 上)。
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-setup
-          path: flutter-app/build/installer/octopus-setup-${{ steps.version.outputs.version }}.exe
+          path: flutter-app/build/installer/hubay-setup-${{ steps.version.outputs.version }}.exe
           if-no-files-found: error
       - name: Report installer size
         # 如实报告: 安装器字节数 / MB (与 update-manifest windows_size_mb 同口径,
@@ -185,7 +185,7 @@ jobs:
         shell: pwsh
         run: |
           $v = "${{ steps.version.outputs.version }}"
-          $exe = Get-Item "flutter-app/build/installer/octopus-setup-$v.exe"
+          $exe = Get-Item "flutter-app/build/installer/hubay-setup-$v.exe"
           $release = "flutter-app/build/windows/x64/runner/Release"
           $installed = (Get-ChildItem -Recurse -File $release | Measure-Object -Sum Length).Sum
           $hub = (Get-ChildItem -Recurse -File "$release/hub" | Measure-Object -Sum Length).Sum

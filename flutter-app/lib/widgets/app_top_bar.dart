@@ -8,7 +8,7 @@ import '../core/l10n.dart';
 /// 统一顶栏 (PR-A 顶栏重做): 全应用同一条 36px 顶栏, 不再各页各排。
 ///
 /// 布局固定为一行同线:
-/// - 左: (可选返回按钮) logo + Octopus + 分隔线 + 当前页标题;
+/// - 左: (可选返回按钮) logo + Hubay + 分隔线 + 当前页标题;
 /// - 中: 整段空白都是拖动区 (DragToMoveArea), 无边框窗口靠它拖动;
 /// - 右: SSE 状态胶囊常显 (主壳/任务详情传入真实状态时), 其后给
 ///   MaterialApp.builder 覆盖层的窗口按钮 (最小化/最大化/关闭) 留位,
@@ -80,7 +80,7 @@ class AppTopBar extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: AppSpacing.sm),
-                    Text('Octopus', style: theme.textTheme.labelMedium),
+                    Text('Hubay', style: theme.textTheme.labelMedium),
                     if (org.isNotEmpty) ...<Widget>[
                       const SizedBox(width: AppSpacing.md),
                       Container(

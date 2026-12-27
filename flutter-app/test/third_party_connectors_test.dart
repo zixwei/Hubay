@@ -392,7 +392,7 @@ void main() {
       expect(byId['gmail']!.googleScope, isNot(contains('drive')));
       expect(byId['gmail']!.logoAsset, 'assets/connectors/logo-gmail.png');
       expect(byId['gmail']!.keyHelp, contains('只申请 Gmail 只读'));
-      expect(byId['gmail']!.keyHelp, contains('agent 还不能经 Octopus 读邮件'));
+      expect(byId['gmail']!.keyHelp, contains('agent 还不能经 Hubay 读邮件'));
       for (final String agentId in <String>[
         'gemini',
         'antigravity',

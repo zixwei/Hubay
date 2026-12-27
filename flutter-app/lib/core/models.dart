@@ -116,7 +116,7 @@ class Agent {
   final bool nativeHubCanWake;
 
   /// 队员自报的运行位置 (Hub agents.runtime_location): 'cloud' =
-  /// 云端常驻, 'local' = 本地 agent; 空 = 未上报, 不猜。Octopus
+  /// 云端常驻, 'local' = 本地 agent; 空 = 未上报, 不猜。Hubay
   /// 不支持任何模型, 模型只是队员属性, 由队员心跳自报。
   final String runtimeLocation;
 
@@ -3339,7 +3339,7 @@ String fleetLeaseText(DateTime? expires, {DateTime? now}) {
   return trf('租约剩 {0} 小时 {1} 分', <Object?>[minutes ~/ 60, minutes % 60]);
 }
 
-/// Skillpedia 内嵌页 (主人 2026-12-12: 内嵌在 Octopus 里, 不跳网站)。
+/// Skillpedia 内嵌页 (主人 2026-12-12: 内嵌在 Hubay 里, 不跳网站)。
 /// 数据只走 Hub 已有端点 (GET /skills/status|search|{slug}, X-API-Key
 /// 由 ApiClient 自动带), agent 侧接口不动。字段形状以
 /// fleet-kit/app/skillpedia.py 的 _entry_view / _status / search /
@@ -3577,7 +3577,7 @@ String skillpediaErrorText(Object error) {
   if (error is ApiException) {
     final int? code = error.statusCode;
     if (code == 401 || code == 403) {
-      return tr('没权限看技能库。请先确认 Octopus 已经连上 Hub, 再点重试。');
+      return tr('没权限看技能库。请先确认 Hubay 已经连上 Hub, 再点重试。');
     }
     if (code == 404) {
       return tr('这个技能找不到了, 可能已经下架。回到列表重新搜一下。');
@@ -3595,7 +3595,7 @@ String skillpediaErrorText(Object error) {
       return tr('连不上 Hub, 技能库打不开。确认 Hub 在运行后点重试。');
     }
   }
-  return tr('技能库打开失败。点重试再试一次, 还不行就重启 Octopus。');
+  return tr('技能库打开失败。点重试再试一次, 还不行就重启 Hubay。');
 }
 
 /// 密钥库一条 (GET /secrets 行, docs/secret-vault.md): 只有名字、授权
@@ -3893,7 +3893,7 @@ String globalSearchErrorText(Object error) {
   if (error is ApiException) {
     final int? code = error.statusCode;
     if (code == 401 || code == 403) {
-      return tr('没权限搜索。请先确认 Octopus 已经连上 Hub, 再点重试。');
+      return tr('没权限搜索。请先确认 Hubay 已经连上 Hub, 再点重试。');
     }
     if (code != null && code >= 500) {
       return tr('Hub 暂时出问题, 不是你操作错了。等一会儿点重试。');
@@ -3905,7 +3905,7 @@ String globalSearchErrorText(Object error) {
       return tr('连不上 Hub, 搜不了。确认 Hub 在运行后点重试。');
     }
   }
-  return tr('搜索失败。点重试再试一次, 还不行就重启 Octopus。');
+  return tr('搜索失败。点重试再试一次, 还不行就重启 Hubay。');
 }
 
 /// 共享记忆库一条 (GET /memories 行, docs/shared-memory.md)。
