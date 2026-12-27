@@ -1,8 +1,8 @@
-; Octopus Windows installer (Inno Setup 6).
+; Hubay Windows installer (formerly Octopus; AppId and install/data dirs unchanged for lossless upgrade) (Inno Setup 6).
 ; All relative paths below are resolved against the directory of this
 ; .iss file (flutter-app/windows/).
 ; Compile:  ISCC.exe flutter-app\windows\installer.iss
-; Output:   flutter-app\build\installer\octopus-setup-<version>.exe
+; Output:   flutter-app\build\installer\hubay-setup-<version>.exe
 ; Per-user install into %LOCALAPPDATA%, no UAC prompt.
 ;
 ; Built-in Hub: the Release folder contains hub\ (embedded CPython + Hub code,
@@ -11,24 +11,24 @@
 ; %APPDATA%\Octopus\hub, never in {app}.
 
 ; 版本号唯一来源: pubspec.yaml 的 version。
-; CI 用 /DAppVersion=<version> /DOutputBaseFilename=octopus-setup-<version> 传入;
+; CI 用 /DAppVersion=<version> /DOutputBaseFilename=hubay-setup-<version> 传入;
 ; 不传时用下面的 #ifndef 默认值, 本地直接 ISCC 也能编。
 #ifndef AppVersion
   #define AppVersion "0.1.0"
 #endif
 #ifndef OutputBaseFilename
-  #define OutputBaseFilename "octopus-setup-0.1.0"
+  #define OutputBaseFilename "hubay-setup-0.1.0"
 #endif
 
 [Setup]
 ; AppId must stay constant across versions so updates install in place.
 AppId={{E54AA968-F2DB-4527-B17F-E579CC0E69CE}
-AppName=Octopus
+AppName=Hubay
 AppVersion={#AppVersion}
 VersionInfoVersion={#AppVersion}
-AppPublisher=Octopus
+AppPublisher=Hubay
 DefaultDirName={localappdata}\Octopus
-DefaultGroupName=Octopus
+DefaultGroupName=Hubay
 DisableProgramGroupPage=yes
 DisableDirPage=yes
 PrivilegesRequired=lowest
@@ -36,7 +36,7 @@ PrivilegesRequired=lowest
 ; 也不删内置 Hub 的数据目录 %APPDATA%\Octopus\hub (密钥、数据库、日志), 重装后沿用, 所以不加 [UninstallDelete]。
 ; {app}\hub 里的文件 (含预编译的 __pycache__) 都是安装器装的, 卸载时照常删除。
 Uninstallable=yes
-UninstallDisplayName=Octopus
+UninstallDisplayName=Hubay
 UninstallDisplayIcon={app}\agent_fleet.exe
 SetupIconFile=runner\resources\app_icon.ico
 OutputDir=..\build\installer
@@ -56,6 +56,10 @@ UsePreviousTasks=yes
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [InstallDelete]
+; 改名 Hubay: 删旧 Octopus 快捷方式与旧图标, 避免双图标 (数据/安装目录不变)。
+Type: files; Name: "{autoprograms}\Octopus.lnk"
+Type: files; Name: "{autodesktop}\Octopus.lnk"
+Type: files; Name: "{app}\octopus-icon-*.ico"
 Type: files; Name: "{app}\*.dll"
 ; 内置 Hub 整目录替换: 旧版本残留的包 / 模块不能被新 Hub 导入。
 Type: filesandordirs; Name: "{app}\hub"
@@ -64,15 +68,15 @@ Type: filesandordirs; Name: "{app}\hub"
 Source: "..\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; 图标单独一份带版本号的文件名: Windows 图标缓存按路径钉住旧图, 同路径换图不刷新;
 ; 每版新文件名迫使 Explorer/任务栏重新读图标。
-Source: "runner\resources\app_icon.ico"; DestDir: "{app}"; DestName: "octopus-icon-{#AppVersion}.ico"; Flags: ignoreversion
+Source: "runner\resources\app_icon.ico"; DestDir: "{app}"; DestName: "hubay-icon-{#AppVersion}.ico"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Octopus"; Filename: "{app}\agent_fleet.exe"; IconFilename: "{app}\octopus-icon-{#AppVersion}.ico"; AppUserModelID: "AgentFleet.Desktop"
-Name: "{autodesktop}\Octopus"; Filename: "{app}\agent_fleet.exe"; IconFilename: "{app}\octopus-icon-{#AppVersion}.ico"; AppUserModelID: "AgentFleet.Desktop"; Tasks: desktopicon
+Name: "{autoprograms}\Hubay"; Filename: "{app}\agent_fleet.exe"; IconFilename: "{app}\hubay-icon-{#AppVersion}.ico"; AppUserModelID: "AgentFleet.Desktop"
+Name: "{autodesktop}\Hubay"; Filename: "{app}\agent_fleet.exe"; IconFilename: "{app}\hubay-icon-{#AppVersion}.ico"; AppUserModelID: "AgentFleet.Desktop"; Tasks: desktopicon
 
 [Run]
 ; 静默更新 (/VERYSILENT) 也要在装完后自动重新打开应用, 所以不加 skipifsilent。
-Filename: "{app}\agent_fleet.exe"; Description: "Launch Octopus"; Flags: nowait postinstall
+Filename: "{app}\agent_fleet.exe"; Description: "Launch Hubay"; Flags: nowait postinstall
 
 [Code]
 const
@@ -129,7 +133,7 @@ begin
   if RegQueryStringValue(HKCU, UninstallKey, 'DisplayVersion', Installed) or
      RegQueryStringValue(HKLM, UninstallKey, 'DisplayVersion', Installed) then
     if CompareVersions(Installed, '{#AppVersion}') > 0 then begin
-      SuppressibleMsgBox('已安装更高版本的 Octopus (' + Installed + '), 本安装包版本为 {#AppVersion}, 不能降级安装。' +
+      SuppressibleMsgBox('已安装更高版本的 Hubay (' + Installed + '), 本安装包版本为 {#AppVersion}, 不能降级安装。' +
         '如需降级, 请先卸载当前版本。', mbError, MB_OK, IDOK);
       Result := False;
     end;

@@ -116,7 +116,7 @@ class _ProjectEditorDialogState extends State<_ProjectEditorDialog> {
                 autofocus: !isEdit,
                 decoration: InputDecoration(
                   labelText: tr('项目名称'),
-                  hintText: tr('例如：Octopus 更新维护、YPP 项目、X 项目'),
+                  hintText: tr('例如：Hubay 更新维护、YPP 项目、X 项目'),
                   errorText: _error,
                 ),
               ),

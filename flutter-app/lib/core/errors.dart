@@ -132,7 +132,7 @@ String? friendlyErrorMessage(String? raw) {
       return tr('这条密钥已经不在了, 刷新列表再看。');
     case 'secret_vault_unavailable':
     case 'secret_decrypt_failed':
-      return tr('密钥库暂时打不开, 不是你操作错了。重启 Octopus 后再试。');
+      return tr('密钥库暂时打不开, 不是你操作错了。重启 Hubay 后再试。');
     default:
       return null;
   }

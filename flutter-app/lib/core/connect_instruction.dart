@@ -24,9 +24,9 @@ String buildConnectInstructionPack({
       : ' --product ${_shellQuote(product.trim())}';
   final List<String> lines = <String>[
     if (trimmedName.isEmpty)
-      tr('请把你自己连到我的 Octopus。')
+      tr('请把你自己连到我的 Hubay。')
     else
-      trf('请把你自己连到我的 Octopus, 你在 Octopus 里的名字是 {0}。',
+      trf('请把你自己连到我的 Hubay, 你在 Hubay 里的名字是 {0}。',
           <Object?>[trimmedName]),
     tr('脚本来源: 仓库 zixwei/Hubay 的 fleet-kit/scripts/agent_connect.py') +
         tr(' (纯标准库; 本机没有就从 GitHub 下载这一个文件, ') +
@@ -47,11 +47,11 @@ String buildConnectInstructionPack({
     if (trimmedName.isEmpty)
       tr('连接码 15 分钟内有效, 只能用一次, 过期就让我重新生成。') +
           tr('钥匙只存 state 文件, 不要把钥匙或连接码发到聊天、日志') +
-          tr('或文件里。连上后回我一句: 已连上 Octopus。')
+          tr('或文件里。连上后回我一句: 已连上 Hubay。')
     else
       trf('连接码 15 分钟内有效, 只能用一次, 过期就让我重新生成。'
           '钥匙只存 state 文件, 不要把钥匙或连接码发到聊天、日志或'
-          '文件里。连上后回我一句: 已连上 Octopus, 我是 {0}。',
+          '文件里。连上后回我一句: 已连上 Hubay, 我是 {0}。',
           <Object?>[trimmedName]),
   ];
   return lines.join('\n');

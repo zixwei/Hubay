@@ -33,16 +33,16 @@ import 'l10n.dart';
 ///   校验域名与环境); PostgreSQL/MongoDB 手写 SCRAM-SHA-256
 ///   探活真连真认证 (见 data_pay_probes.dart), 不支持的形态
 ///   (mongodb+srv 等) 如实报错。全部只做连接与账号状态, agent
-///   还不能经 Octopus 读写这些服务的数据, 文案如实标注。
+///   还不能经 Hubay 读写这些服务的数据, 文案如实标注。
 /// - 邮箱连接器当前只做连接与账号状态: 令牌不发 Hub, agent 还不能
-///   经 Octopus 读邮件, 页面文案如实标注, 不冒充已打通。
+///   经 Hubay 读邮件, 页面文案如实标注, 不冒充已打通。
 /// - 通讯类 (Discord / Telegram / WhatsApp / Zoom / Microsoft 365 /
 ///   Outlook / Teams, Slack 已有) 只走官方 API / OAuth: Discord 与
 ///   Telegram 是官方 Bot API (连 Bot, 不是个人账号, 不碰 self-bot /
 ///   逆向协议), WhatsApp 是 Meta 官方 Cloud API (Business 平台,
 ///   不是个人 WhatsApp), Zoom 是官方 OAuth 访问令牌, Microsoft
 ///   三家是 Microsoft Graph 访问令牌。当前只做连接与账号状态,
-///   agent 还不能经 Octopus 收发消息, 文案如实标注。
+///   agent 还不能经 Hubay 收发消息, 文案如实标注。
 /// - 品牌 logo (2026-12-22 主人令补齐): 52 家全有官方 logo,
 ///   取自各家官方域名声明的站点图标文件/官方品牌 CDN, 不改色
 ///   不重绘, 来源逐家记 assets/connectors/SOURCES.md; azure/jira
@@ -396,7 +396,7 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
         tr('也可以粘贴 Google OAuth 访问令牌 (access token) 连接, ') +
         tr('有效期较短, 过期后重新粘贴。') +
         tr('令牌加密存入云端 Hub 密钥库, 本机只作缓存; ') +
-        tr('目前只做连接与账号状态, agent 还不能经 Octopus 读邮件。'),
+        tr('目前只做连接与账号状态, agent 还不能经 Hubay 读邮件。'),
   ),
   ThirdPartyConnectorDef(
     id: 'notion',
@@ -443,7 +443,7 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
         tr('在 discord.com/developers/applications 新建应用, 在 Bot 页复制 Bot Token 粘贴到这里, 并把 Bot 邀请进服务器。') +
         tr('不要粘贴个人账号 token。') +
         tr('令牌加密存入云端 Hub 密钥库, 本机只作缓存。') +
-        tr('目前只做连接与账号状态, agent 还不能经 Octopus 收发消息。'),
+        tr('目前只做连接与账号状态, agent 还不能经 Hubay 收发消息。'),
   ),
   ThirdPartyConnectorDef(
     id: 'telegram',
@@ -457,7 +457,7 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
         tr('在 Telegram 里找 @BotFather 用 /newbot 建 Bot, 复制它给的 Bot Token 粘贴到这里。') +
         tr('这是官方 Bot API, 连的是 Bot 不是个人账号。') +
         tr('令牌加密存入云端 Hub 密钥库, 本机只作缓存。') +
-        tr('目前只做连接与账号状态, agent 还不能经 Octopus 收发消息。'),
+        tr('目前只做连接与账号状态, agent 还不能经 Hubay 收发消息。'),
   ),
   ThirdPartyConnectorDef(
     id: 'whatsapp',
@@ -476,7 +476,7 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
         tr('走 Meta 官方 WhatsApp Cloud API (Business 平台), 不是个人 WhatsApp 账号。') +
         tr('在 Meta 开发者后台 WhatsApp > API Setup 拿到 Phone Number ID 和访问令牌 (建议系统用户长期令牌, 权限 whatsapp_business_messaging / whatsapp_business_management), 按 phone_number_id:access_token 格式粘贴。') +
         tr('令牌加密存入云端 Hub 密钥库, 本机只作缓存。') +
-        tr('目前只做连接与账号状态, agent 还不能经 Octopus 收发消息。'),
+        tr('目前只做连接与账号状态, agent 还不能经 Hubay 收发消息。'),
   ),
   ThirdPartyConnectorDef(
     id: 'zoom',
@@ -492,7 +492,7 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
         tr('应用需带读用户权限: Server-to-Server 用 user:read:admin, 用户级 OAuth 用 user:read:user。') +
         tr('访问令牌约 1 小时过期, 过期后重新粘贴; 官方 OAuth 一键登录需要先注册应用, 后续支持。') +
         tr('令牌加密存入云端 Hub 密钥库, 本机只作缓存。') +
-        tr('目前只做连接与账号状态, agent 还不能经 Octopus 收发消息。'),
+        tr('目前只做连接与账号状态, agent 还不能经 Hubay 收发消息。'),
   ),
   ThirdPartyConnectorDef(
     id: 'microsoft-365',
@@ -507,7 +507,7 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
         tr('粘贴 Microsoft Graph 访问令牌 (至少 User.Read), 可在 Microsoft Entra 应用或 Graph Explorer 里获取。') +
         tr('令牌会过期, 过期后重新粘贴; 官方 OAuth 一键登录需要先注册应用, 后续支持。') +
         tr('令牌加密存入云端 Hub 密钥库, 本机只作缓存。') +
-        tr('目前只做连接与账号状态, agent 还不能经 Octopus 收发消息。'),
+        tr('目前只做连接与账号状态, agent 还不能经 Hubay 收发消息。'),
   ),
   ThirdPartyConnectorDef(
     id: 'outlook',
@@ -523,7 +523,7 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
         tr('连接校验只探收件箱文件夹, 只证明 Mail.ReadBasic, 不证明能读邮件正文或附件。') +
         tr('令牌会过期, 过期后重新粘贴; 官方 OAuth 一键登录需要先注册应用, 后续支持。') +
         tr('令牌加密存入云端 Hub 密钥库, 本机只作缓存。') +
-        tr('目前只做连接与账号状态, agent 还不能经 Octopus 读邮件。'),
+        tr('目前只做连接与账号状态, agent 还不能经 Hubay 读邮件。'),
   ),
   ThirdPartyConnectorDef(
     id: 'microsoft-teams',
@@ -538,7 +538,7 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
         tr('粘贴带 Team.ReadBasic.All 和 User.Read 的 Microsoft Graph 访问令牌, 需要工作/学校账号。') +
         tr('令牌会过期, 过期后重新粘贴; 官方 OAuth 一键登录需要先注册应用, 后续支持。') +
         tr('令牌加密存入云端 Hub 密钥库, 本机只作缓存。') +
-        tr('目前只做连接与账号状态, agent 还不能经 Octopus 收发消息。'),
+        tr('目前只做连接与账号状态, agent 还不能经 Hubay 收发消息。'),
   ),
   ThirdPartyConnectorDef(
     id: 'openai-api',
@@ -676,7 +676,7 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
         tr('连接时会真连一次并完成 SCRAM-SHA-256 认证, 通了才保存; ') +
         tr('不会执行任何查询。建议用只读账号, 并加 ?sslmode=require。') +
         tr('连接串加密存入云端 Hub 密钥库, 本机只作缓存; ') +
-        tr('目前只做连接与账号状态, agent 还不能经 Octopus 查这个数据库。'),
+        tr('目前只做连接与账号状态, agent 还不能经 Hubay 查这个数据库。'),
   ),
   ThirdPartyConnectorDef(
     id: 'mongodb',
@@ -695,7 +695,7 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
         tr('并按需加 ?tls=true 与 authSource (探活只认 tls/ssl 与 authSource, ') +
         tr('其他连接选项会被忽略, 证书校验不会因此关闭)。建议用只读账号。') +
         tr('连接串加密存入云端 Hub 密钥库, 本机只作缓存; ') +
-        tr('目前只做连接与账号状态, agent 还不能经 Octopus 查这个数据库。'),
+        tr('目前只做连接与账号状态, agent 还不能经 Hubay 查这个数据库。'),
   ),
   ThirdPartyConnectorDef(
     id: 'supabase',
@@ -710,7 +710,7 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
         tr('Access Token (sbp_ 开头) 粘贴到这里, 用官方 Management API 校验。') +
         tr('项目的 anon / service_role 密钥不是这个, 不要粘贴那些。') +
         tr('令牌加密存入云端 Hub 密钥库, 本机只作缓存; ') +
-        tr('目前只做连接与账号状态, agent 还不能经 Octopus 读写 Supabase。'),
+        tr('目前只做连接与账号状态, agent 还不能经 Hubay 读写 Supabase。'),
   ),
   ThirdPartyConnectorDef(
     id: 'firebase',
@@ -727,7 +727,7 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
         tr('Management API 校验。有效期较短, 过期后重新粘贴; ') +
         tr('官方 OAuth 一键登录需要先注册应用, 后续支持。') +
         tr('令牌加密存入云端 Hub 密钥库, 本机只作缓存; ') +
-        tr('目前只做连接与账号状态, agent 还不能经 Octopus 读写 Firebase。'),
+        tr('目前只做连接与账号状态, agent 还不能经 Hubay 读写 Firebase。'),
   ),
   ThirdPartyConnectorDef(
     id: 'stripe',
@@ -743,7 +743,7 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
         tr('用官方接口校验账号。不要粘贴 pk_ 公开密钥 (校验不了), ') +
         tr('也尽量不要用 sk_ 全权密钥。') +
         tr('密钥加密存入云端 Hub 密钥库, 本机只作缓存; ') +
-        tr('目前只做连接与账号状态, agent 还不能经 Octopus 操作 Stripe。'),
+        tr('目前只做连接与账号状态, agent 还不能经 Hubay 操作 Stripe。'),
   ),
   ThirdPartyConnectorDef(
     id: 'shopify',
@@ -764,7 +764,7 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
         tr('Develop apps 里新建自定义应用, 只给需要的读权限后生成 ') +
         tr('Admin API access token。连接时校验域名并真连店铺接口。') +
         tr('令牌加密存入云端 Hub 密钥库, 本机只作缓存; ') +
-        tr('目前只做连接与账号状态, agent 还不能经 Octopus 操作 Shopify。'),
+        tr('目前只做连接与账号状态, agent 还不能经 Hubay 操作 Shopify。'),
   ),
   ThirdPartyConnectorDef(
     id: 'paypal',
@@ -785,7 +785,7 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
         tr('developer.paypal.com 的 Apps & Credentials 里创建应用后获取; ') +
         tr('连接时用官方 OAuth 接口换一次令牌校验, 不做任何交易。') +
         tr('凭据加密存入云端 Hub 密钥库, 本机只作缓存; ') +
-        tr('目前只做连接与账号状态, agent 还不能经 Octopus 操作 PayPal。'),
+        tr('目前只做连接与账号状态, agent 还不能经 Hubay 操作 PayPal。'),
   ),
   ThirdPartyConnectorDef(
     id: 'dropbox',

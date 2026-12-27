@@ -7,7 +7,7 @@ import '../widgets/app_top_bar.dart';
 export '../widgets/account_avatar.dart' show AccountAvatar;
 import '../core/l10n.dart';
 
-/// 首启登录页: Octopus logo、"使用 Google 登录"、"跳过, 先本地使用"。
+/// 首启登录页: Hubay logo、"使用 Google 登录"、"跳过, 先本地使用"。
 /// 内嵌 Hub 本地模式不登录也能用; 登录只为身份与订阅绑定。
 class LoginPage extends StatelessWidget {
   const LoginPage({super.key, required this.controller});
@@ -44,7 +44,7 @@ class LoginPage extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: AppSpacing.lg),
-                          Text(tr('欢迎使用 Octopus'),
+                          Text(tr('欢迎使用 Hubay'),
                               textAlign: TextAlign.center, style: text.titleLarge),
                           const SizedBox(height: AppSpacing.sm),
                           Text(

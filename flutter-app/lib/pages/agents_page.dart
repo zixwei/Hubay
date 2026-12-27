@@ -82,7 +82,7 @@ bool connectRegisterCountsAsDone(ApiException e) =>
 /// (redeem 后脚本自动 heartbeat 自检)。档案预建、旧连接的
 /// last_seen 早于本次生成码不算, 不拿状态显示冒充连上。边界:
 /// 给已在线成员重连时, 它旧连接的 heartbeat 也会刷新 last_seen,
-/// 可能提前确认; 那种情况以它在 Octopus 里回话为准。
+/// 可能提前确认; 那种情况以它在 Hubay 里回话为准。
 bool connectWaitConfirmed(Agent? agent, DateTime codeGeneratedAt) {
   if (agent == null) return false;
   if (agent.status.toLowerCase() != 'active') return false;
@@ -1029,7 +1029,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
   }
 
   /// "+" 菜单 (§5): 两项并排 "添加成员" (连接流程, 行为不变) / "创建群聊"。
-  /// 不新增 "创建 Agent" 文案 (原则 8: Octopus 不造 agent)。
+  /// 不新增 "创建 Agent" 文案 (原则 8: Hubay 不造 agent)。
   Future<void> _onAddMenu(String choice) async {
     if (choice == 'member') {
       await _openRegister();
@@ -1350,7 +1350,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
 
   /// 队员状态卡 (合并版): 名单管理并入工作台后, 点队员右键看
   /// 状态。运行位置与本体模型由队员心跳自报, 未报显示未上报,
-  /// Octopus 不猜也不推理。
+  /// Hubay 不猜也不推理。
   void _showMemberStatus(Agent agent) {
     final Iterable<TaskItem> doing = _tasks.where(
       (TaskItem t) => t.agentId == agent.agentId && t.status == 'working',
@@ -3850,7 +3850,7 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
     } catch (_) {
       // 非 ApiException (安全存储异常等) 以前直接抛掉, 界面毫无
       // 反应像卡死; 现在给人话错误, 按钮复位可重试。
-      if (mounted) setState(() => _error = tr('创建失败, 请再点一次; 还不行就重启 Octopus 再试'));
+      if (mounted) setState(() => _error = tr('创建失败, 请再点一次; 还不行就重启 Hubay 再试'));
       return false;
     } finally {
       if (mounted) setState(() => _busy = false);

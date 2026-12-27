@@ -447,7 +447,7 @@ class EmbeddedHubController extends ChangeNotifier {
       return;
     }
     if (!paths.payloadPresent) {
-      _fail(tr('未找到内置 Hub 组件, 请重新安装 Octopus。'));
+      _fail(tr('未找到内置 Hub 组件, 请重新安装 Hubay。'));
       return;
     }
     // F2: 启动前逐组件查链接 (Octopus/accounts 到账号 hub),
