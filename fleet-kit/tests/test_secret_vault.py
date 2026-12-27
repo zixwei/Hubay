@@ -773,3 +773,49 @@ def test_days_remaining_ceiling_boundary():
     assert fields["expired"] is True
     assert fields["days_remaining"] == 0
     assert fields["next_reminder_at"] is None
+
+
+def test_rename_secret_preserves_value_grants_expiry(client):
+    r = client.post("/secrets", headers=TENANT, json={
+        "name": "old-key", "value": FAKE, "agent_ids": ["xuse"],
+        "validity_days": 30})
+    assert r.status_code == 200, r.text
+    expires_at = r.json()["expires_at"]
+    r = client.put("/secrets/old-key/rename", headers=TENANT,
+                   json={"new_name": "new-key"})
+    assert r.status_code == 200, r.text
+    assert r.json()["name"] == "new-key"
+    assert r.json()["agent_ids"] == ["xuse"]
+    assert r.json()["expires_at"] == expires_at
+    assert FAKE not in r.text
+    names = [s["name"] for s in client.get("/secrets", headers=TENANT).json()]
+    assert names == ["new-key"]
+    got = client.get("/agent/secrets/new-key", headers=XUSE)
+    assert got.status_code == 200 and got.json()["value"] == FAKE
+    assert client.get("/agent/secrets/old-key",
+                      headers=XUSE).status_code == 403
+
+
+def test_rename_secret_refusals_change_nothing(client):
+    _put(client, name="old-key")
+    _put(client, name="taken-key", value="fake-other-value", agent_ids=())
+    # Onto an existing name: 409, both rows untouched.
+    r = client.put("/secrets/old-key/rename", headers=TENANT,
+                   json={"new_name": "taken-key"})
+    assert r.status_code == 409
+    assert r.json() == {"detail": "secret_name_exists"}
+    # Same name / invalid name / missing secret.
+    assert client.put("/secrets/old-key/rename", headers=TENANT,
+                      json={"new_name": "old-key"}).status_code == 400
+    assert client.put("/secrets/old-key/rename", headers=TENANT,
+                      json={"new_name": "bad name!"}).status_code == 400
+    assert client.put("/secrets/nope/rename", headers=TENANT,
+                      json={"new_name": "x-key"}).status_code == 404
+    # Agent keys cannot rename.
+    assert client.put("/secrets/old-key/rename", headers=XUSE,
+                      json={"new_name": "x-key"}).status_code == 403
+    names = sorted(
+        s["name"] for s in client.get("/secrets", headers=TENANT).json())
+    assert names == ["old-key", "taken-key"]
+    got = client.get("/agent/secrets/old-key", headers=XUSE)
+    assert got.status_code == 200 and got.json()["value"] == FAKE

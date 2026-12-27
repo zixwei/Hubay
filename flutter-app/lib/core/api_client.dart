@@ -661,6 +661,15 @@ class ApiClient {
     return SecretEntry.fromJson(data);
   }
 
+  /// 改名已保存密钥: 值/授权/有效期保留, Hub 重加密 (AAD 绑名字)。
+  Future<SecretEntry> renameSecret(String name, String newName) async {
+    final Map<String, dynamic> data = await put(
+      '/secrets/${_enc(name)}/rename',
+      data: <String, dynamic>{'new_name': newName},
+    );
+    return SecretEntry.fromJson(data);
+  }
+
   Future<void> deleteSecret(String name) async {
     await delete('/secrets/${_enc(name)}');
   }

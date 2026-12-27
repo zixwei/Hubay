@@ -569,6 +569,7 @@ COOKIE_WRITE_MATRIX = frozenset({
     ("DELETE", "/secrets/{name}"),
     ("PUT", "/secrets/{name}/expiry"),
     ("PUT", "/secrets/{name}/grants"),
+    ("PUT", "/secrets/{name}/rename"),
     ("PUT", "/skills/auto-recommend"),
     ("POST", "/skills/refresh"),
     ("DELETE", "/skills/{slug}/install"),

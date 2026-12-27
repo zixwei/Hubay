@@ -1839,6 +1839,8 @@ _VAULT_ERROR_STATUS = {
     "managed_secret": 400,
     "managed_secret_expiry": 400,
     "managed_secret_delete_protected": 409,
+    "managed_secret_rename_protected": 409,
+    "secret_name_exists": 409,
     "secret_vault_unavailable": 503,
     "secret_decrypt_failed": 503,
 }
@@ -2169,6 +2171,24 @@ class SecretExpiryIn(BaseModel):
     # explicit null clears it. Absent is refused, so a client bug
     # cannot silently clear a timer the owner set.
     validity_days: object = None
+
+
+class SecretRenameIn(BaseModel):
+    new_name: object = None
+
+
+@app.put("/secrets/{name}/rename")
+def rename_secret(name: str, body: SecretRenameIn,
+                  auth=Depends(require_tenant_auth)):
+    try:
+        meta = vault_service.rename_secret(
+            auth["tenant_id"], name, body.new_name)
+    except vault_service.VaultError as exc:
+        raise _vault_http(exc)
+    audit.record(auth["tenant_id"], "secret.rename", meta["name"],
+                 {"old_name": name,
+                  "principal": audit.principal(auth)})
+    return meta
 
 
 @app.put("/secrets/{name}/expiry")

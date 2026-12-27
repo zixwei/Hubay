@@ -1382,6 +1382,42 @@ def delete_secret(tenant_id: str, name: str) -> bool:
     return db.delete_secret(tenant_id, name)
 
 
+def rename_secret(tenant_id: str, name: str, new_name: str) -> dict:
+    """Rename a saved secret, preserving value, grants and expiry.
+
+    AAD binds tenant+name, so the value is decrypted under the old
+    name and re-encrypted under the new one; the row+grants move is
+    one storage transaction. Connector pair records and Hub-only
+    secrets are managed names and refuse rename (their names are
+    protocol, not labels). Renaming onto an existing name refuses
+    instead of overwriting it."""
+    if not valid_secret_name(name) or not valid_secret_name(new_name):
+        raise VaultError("invalid_secret_name")
+    if name == new_name:
+        raise VaultError("invalid_secret_name")
+    if (name in HUB_ONLY_SECRETS or new_name in HUB_ONLY_SECRETS
+            or _parse_connector_name(name) is not None
+            or _parse_connector_name(new_name) is not None):
+        raise VaultError("managed_secret_rename_protected")
+    row = db.get_secret(tenant_id, name)
+    if row is None:
+        raise VaultError("secret_not_found")
+    if db.get_secret(tenant_id, new_name) is not None:
+        raise VaultError("secret_name_exists")
+    value = _decrypt(
+        [current_master_key(), *_old_master_keys()], tenant_id, name, row)
+    nonce, ciphertext, kid = _encrypt(
+        current_master_key(), tenant_id, new_name, value)
+    status = db.rename_secret(
+        tenant_id, name, new_name, nonce, ciphertext, kid, now_iso())
+    if status == "not_found":
+        raise VaultError("secret_not_found")
+    if status == "exists":
+        raise VaultError("secret_name_exists")
+    new_row = db.get_secret(tenant_id, new_name)
+    return _metadata(new_row, db.list_secret_grants(tenant_id, new_name))
+
+
 def set_grants(tenant_id: str, name: str, agent_ids) -> dict:
     if not valid_secret_name(name):
         raise VaultError("invalid_secret_name")
