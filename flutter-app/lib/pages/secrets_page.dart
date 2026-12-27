@@ -51,7 +51,6 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
   List<SecretEntry> _secrets = const <SecretEntry>[];
   List<Agent> _agents = const <Agent>[];
   // 回收站 (软删) 列表; 旧 Hub 无此接口时为空, 不挡页面。
-  List<SecretEntry> _trash = const <SecretEntry>[];
   // 搜索 / 筛选 / 排序全在前端对已拉列表做, 不发请求。
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
@@ -98,25 +97,10 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
       final List<Agent> agents = await api.listAgents();
       final List<SecretExpiryReminder> reminders =
           await api.fetchSecretExpiryReminders();
-      List<SecretEntry> trash = const <SecretEntry>[];
-      try {
-        final Map<String, dynamic> data =
-            await api.get('/secrets/trash/list');
-        final Object? raw = data['secrets'];
-        if (raw is List) {
-          trash = raw
-              .whereType<Map<String, dynamic>>()
-              .map(SecretEntry.fromJson)
-              .toList();
-        }
-      } catch (_swE, _swSt) {
-        logSwallowed('secrets_page.dart', _swE, _swSt);
-      }
       if (!mounted || seq != _loadSeq) return;
       setState(() {
         _secrets = secrets;
         _agents = agents;
-        _trash = trash;
         if (reminders.isNotEmpty) _reminders = reminders;
         _loading = false;
         _error = null;
@@ -219,8 +203,10 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
       );
     }
     final List<SecretEntry> visible = _visibleSecrets;
-    return ListView(
-      children: <Widget>[
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
         _buildReminderBanner(theme),
         if (_reminders.isNotEmpty) const SizedBox(height: AppSpacing.md),
         _buildWakeSmtpCard(theme),
@@ -252,11 +238,8 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
             _buildSecretCard(theme, secret),
             const SizedBox(height: AppSpacing.sm),
           ],
-        if (_trash.isNotEmpty) ...<Widget>[
-          const SizedBox(height: AppSpacing.md),
-          _buildTrashSection(theme),
         ],
-      ],
+      ),
     );
   }
 
@@ -374,92 +357,6 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
         ),
       ],
     );
-  }
-
-  Widget _buildTrashSection(ThemeData theme) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Row(
-          children: <Widget>[
-            const Icon(Icons.delete_outline, size: 20),
-            const SizedBox(width: AppSpacing.sm),
-            Text(trf('回收站 ({0})', <Object?>[_trash.length]),
-                style: theme.textTheme.titleMedium),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.xs),
-        Text(tr('删掉的密钥先到回收站, 成员取不到; 恢复后授权不变, 彻底删除找不回来。'),
-            style: theme.textTheme.bodySmall),
-        const SizedBox(height: AppSpacing.sm),
-        for (final SecretEntry secret in _trash) ...<Widget>[
-          Card(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(AppRadius.md),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.md),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(secret.name,
-                            style: theme.textTheme.titleSmall,
-                            overflow: TextOverflow.ellipsis),
-                        if (secret.deletedAt != null)
-                          Text(
-                              trf('删除于 {0}', <Object?>[
-                                _formatTime(secret.deletedAt)
-                              ]),
-                              style: theme.textTheme.bodySmall),
-                      ],
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () => _restoreTrash(secret),
-                    child: Text(tr('恢复')),
-                  ),
-                  TextButton(
-                    onPressed: () => _confirmPurge(secret),
-                    child: Text(tr('彻底删除'),
-                        style: TextStyle(color: theme.colorScheme.error)),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-        ],
-      ],
-    );
-  }
-
-  /// 有效期输入解析: 空 = 没填 (null), 合法正整数 1-3650 = 天数,
-  /// 其余返回 -1 表示填错了。
-  static int? _parseValidityDays(String text) {
-    final String trimmed = text.trim();
-    if (trimmed.isEmpty) return null;
-    final int? days = int.tryParse(trimmed);
-    if (days == null || days < 1 || days > 3650) return -1;
-    return days;
-  }
-
-  String _expiryLabel(SecretEntry secret) {
-    // expired first: a malformed stored expires_at parses to null
-    // here while the Hub already refuses agent reads, so checking
-    // expiresAt first would wrongly say "never expires".
-    if (secret.expired) {
-      if (secret.expiresAt == null) {
-        return tr('已过期, 成员已取不到, 须填新有效期续期 (只更新值不恢复)。');
-      }
-      return trf('已过期 (到期 {0}), 成员已取不到, 须填新有效期续期 (只更新值不恢复)。',
-          <Object?>[_formatTime(secret.expiresAt)]);
-    }
-    if (secret.expiresAt == null) return tr('永不过期');
-    return trf('还剩 {0} 天到期 ({1}), 到期前 7/3/1 天各提醒一次。',
-        <Object?>[secret.daysRemaining ?? '', _formatTime(secret.expiresAt)]);
   }
 
   Widget _buildReminderBanner(ThemeData theme) {
@@ -1050,10 +947,6 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
                   child: Text(secret.enabled ? tr('停用') : tr('启用')),
                 ),
                 TextButton(
-                  onPressed: () => _openVersionsDialog(secret),
-                  child: Text(tr('历史')),
-                ),
-                TextButton(
                   onPressed: () => _openAuditDialog(secret),
                   child: Text(tr('审计')),
                 ),
@@ -1596,7 +1489,7 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
                       ? null
                       : () async {
                           final List<String> tags = tagsController.text
-                              .split(RegExp(r'[,，、]'))
+                              .split(RegExp(r'[,\uFF0C\u3001]'))
                               .map((String t) => t.trim())
                               .where((String t) => t.isNotEmpty)
                               .toList();
@@ -1802,112 +1695,6 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
     await _load(silent: true);
   }
 
-  Future<void> _openVersionsDialog(SecretEntry secret) async {
-    List<SecretVersion> versions = const <SecretVersion>[];
-    try {
-      final Map<String, dynamic> data = await ref
-          .read(apiClientProvider)
-          .get('/secrets/${_enc(secret.name)}/versions');
-      final Object? raw = data['versions'];
-      if (raw is List) {
-        versions = raw
-            .whereType<Map<String, dynamic>>()
-            .map(SecretVersion.fromJson)
-            .toList();
-      }
-    } catch (e) {
-      _showError(e);
-      return;
-    }
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          title: Text(trf('版本历史 {0}', <Object?>[secret.name])),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(tr('每次更新值都会留一版历史; 回滚会把旧值恢复为新版本, 当前值也留档, 可再回滚回来。')),
-                const SizedBox(height: AppSpacing.sm),
-                for (final SecretVersion version in versions)
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          version.current
-                              ? trf('v{0} · 当前 · {1}', <Object?>[
-                                  version.version,
-                                  _formatTime(version.createdAt),
-                                ])
-                              : trf('v{0} · {1}', <Object?>[
-                                  version.version,
-                                  _formatTime(version.createdAt),
-                                ]),
-                        ),
-                      ),
-                      if (!version.current)
-                        TextButton(
-                          onPressed: () async {
-                            Navigator.of(dialogContext).pop();
-                            await _confirmRollback(secret, version);
-                          },
-                          child: Text(tr('回滚到此版')),
-                        ),
-                    ],
-                  ),
-              ],
-            ),
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: Text(tr('关闭')),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  Future<void> _confirmRollback(
-      SecretEntry secret, SecretVersion version) async {
-    final bool? confirmed = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          title: Text(trf('回滚 {0} 到 v{1}?',
-              <Object?>[secret.name, version.version])),
-          content: Text(tr('被授权的成员下次取到的就是这一版的值; 授权名单不变。')),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(tr('取消')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: Text(tr('回滚')),
-            ),
-          ],
-        );
-      },
-    );
-    if (confirmed != true) return;
-    try {
-      await ref.read(apiClientProvider).post(
-            '/secrets/${_enc(secret.name)}/versions/${version.version}/rollback',
-            data: <String, dynamic>{},
-          );
-      _showMessage(trf('已回滚 {0} 到 v{1} 的值。',
-          <Object?>[secret.name, version.version]));
-      await _load();
-    } catch (e) {
-      _showError(e);
-    }
-  }
-
   String _auditActionLabel(String action) {
     return switch (action) {
       'secret.create' => tr('创建'),
@@ -1991,50 +1778,6 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
         );
       },
     );
-  }
-
-  Future<void> _restoreTrash(SecretEntry secret) async {
-    try {
-      await ref.read(apiClientProvider).post(
-            '/secrets/${_enc(secret.name)}/restore',
-            data: <String, dynamic>{},
-          );
-      _showMessage(trf('已恢复 {0}。', <Object?>[secret.name]));
-      await _load();
-    } catch (e) {
-      _showError(e);
-    }
-  }
-
-  Future<void> _confirmPurge(SecretEntry secret) async {
-    final bool? confirmed = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          title: Text(trf('彻底删除 {0}?', <Object?>[secret.name])),
-          content: Text(tr('连同授权和历史版本一起删掉, 找不回来。')),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(tr('取消')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: Text(tr('彻底删除')),
-            ),
-          ],
-        );
-      },
-    );
-    if (confirmed != true) return;
-    try {
-      await ref
-          .read(apiClientProvider)
-          .delete('/secrets/${_enc(secret.name)}/purge');
-      await _load();
-    } catch (e) {
-      _showError(e);
-    }
   }
 
   Future<void> _confirmDelete(SecretEntry secret) async {
