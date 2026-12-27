@@ -1190,6 +1190,100 @@ void main() {
       );
     });
 
+    test('legacy 单 key 残留: 检测可见, clearStoredResidue 清零', () async {
+      // 迁移删除后只剩 legacy 四键 (无索引/无账号): 残留必须
+      // 为真 (清理入口可见), 清理后四键清零且不再报残留。
+      final _MemorySecretStore secrets = _MemorySecretStore();
+      secrets.values['third_party_connector.github.key'] = 'legacy-key';
+      secrets.values['third_party_connector.github.label'] = 'old';
+      secrets.values['third_party_connector.github.connected_at'] =
+          '2026-01-01T00:00:00Z';
+      secrets.values['third_party_connector.github.base_url'] =
+          'https://example.com';
+      final ThirdPartyConnectorStore store =
+          ThirdPartyConnectorStore(secrets: secrets);
+      final ThirdPartyConnection conn =
+          await store.connectionFor(thirdPartyDefById('github')!);
+      expect(conn.connected, isFalse);
+      expect(conn.hasStoredResidue, isTrue);
+      await store.clearStoredResidue(thirdPartyDefById('github')!);
+      expect(
+        secrets.values.keys.where((String k) => k.contains('github')),
+        isEmpty,
+      );
+      final ThirdPartyConnection after =
+          await store.connectionFor(thirdPartyDefById('github')!);
+      expect(after.hasStoredResidue, isFalse);
+    });
+
+    test('legacy 残留与已连接账号并存: 清理只删 legacy 不动账号', () async {
+      final _MemorySecretStore secrets = _MemorySecretStore();
+      secrets.values['third_party_connector.github.accounts'] =
+          '[{"id":"acct-1","label":"a"}]';
+      secrets.values['third_party_connector.github.account.acct-1.key'] =
+          'k1';
+      secrets.values['third_party_connector.github.key'] = 'legacy-key';
+      final ThirdPartyConnectorStore store =
+          ThirdPartyConnectorStore(secrets: secrets);
+      final ThirdPartyConnection conn =
+          await store.connectionFor(thirdPartyDefById('github')!);
+      expect(conn.connected, isTrue);
+      expect(conn.hasStoredResidue, isTrue);
+      await store.clearStoredResidue(thirdPartyDefById('github')!);
+      expect(secrets.values['third_party_connector.github.key'], isNull);
+      expect(
+        secrets.values['third_party_connector.github.account.acct-1.key'],
+        'k1',
+      );
+      final ThirdPartyConnection after =
+          await store.connectionFor(thirdPartyDefById('github')!);
+      expect(after.connected, isTrue);
+      expect(after.hasStoredResidue, isFalse);
+    });
+
+    test('已移除六家存量键: listConnections purge 清零', () async {
+      // crosswalk + 模型 API 五家目录已删 (#475): 索引/账号密钥/
+      // legacy 四键存量必须在 list 时 purge, 不留孤儿密钥。
+      const List<String> removed = <String>[
+        'crosswalk',
+        'openai-api',
+        'anthropic-api',
+        'grok-api',
+        'perplexity-api',
+        'gemini',
+      ];
+      final _MemorySecretStore secrets = _MemorySecretStore();
+      for (final String id in removed) {
+        secrets.values['third_party_connector.$id.accounts'] =
+            '[{"id":"acct-1","label":"a"}]';
+        secrets.values['third_party_connector.$id.account.acct-1.key'] =
+            'k-$id';
+        secrets.values['third_party_connector.$id.account.orphan.key'] =
+            'orphan-$id';
+        secrets.values['third_party_connector.$id.key'] = 'legacy-$id';
+        secrets.values['third_party_connector.$id.label'] = 'old';
+        secrets.values['third_party_connector.$id.connected_at'] =
+            '2026-01-01T00:00:00Z';
+        secrets.values['third_party_connector.$id.base_url'] =
+            'https://example.com';
+      }
+      secrets.values['third_party_connector.github.key'] = 'keep-me';
+      final ThirdPartyConnectorStore store =
+          ThirdPartyConnectorStore(secrets: secrets);
+      await store.listConnections();
+      for (final String id in removed) {
+        expect(
+          secrets.values.keys.where(
+            (String k) => k.startsWith('third_party_connector.$id.'),
+          ),
+          isEmpty,
+          reason: id,
+        );
+      }
+      // 目录内家的 legacy 残留不被 purge 误清 (走可见清理入口)。
+      expect(secrets.values['third_party_connector.github.key'], 'keep-me');
+    });
+
     test('无任何记录: 无残留, 清理区不显示', () async {
       final ThirdPartyConnectorStore store =
           ThirdPartyConnectorStore(secrets: _MemorySecretStore());
