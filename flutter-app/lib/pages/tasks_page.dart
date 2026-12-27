@@ -911,10 +911,9 @@ class _TasksPageState extends ConsumerState<TasksPage> {
             ),
             const SizedBox(height: AppSpacing.md),
             // 人看三格置顶 (2026-12-22 主人定)。
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 220),
-              child: SingleChildScrollView(child: _buildThreeCells()),
-            ),
+            // 不设高度帽: 220 内滚会把点开的详情遮在折线下只露边。
+            // 三格每格最多 5 行, 自然高有限, 展开直接撑开。
+            _buildThreeCells(),
             const SizedBox(height: AppSpacing.sm),
             // agent 五视图默认折叠成入口行, 点开展开。
             InkWell(

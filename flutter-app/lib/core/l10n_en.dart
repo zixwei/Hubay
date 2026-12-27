@@ -1077,6 +1077,10 @@ const Map<String, String> kEnglishStrings = <String, String>{
   '已批准 {0} 项, 失败 {1} 项: {2}': 'Approved {0}, failed {1}: {2}',
   '始终允许': 'Always allow',
   '始终允许授权': 'Always-allow grants',
+  '批准并记规则: 以后同申请人同动作自动通过':
+      'Approve and save a rule: same requester and action auto-pass next time',
+  '这类高风险动作不能永远同意, 只能逐项批准':
+      'High-risk actions cannot be always allowed; approve each one',
   '{0} · {1}': '{0} · {1}',
   '另有 {0} 项须逐项审看, 不在一键批准内': '{0} more need individual review, not in approve-all',
   '始终允许列表没拉到, 可能不是最新': 'Always-allow list failed to load, may be stale',
@@ -1163,6 +1167,9 @@ const Map<String, String> kEnglishStrings = <String, String>{
   '收起输入': 'Collapse input',
   '改为连接远程 Hub (高级)': 'Connect to a remote Hub instead (Advanced)',
   '改名': 'Rename',
+  '改名 {0}': 'Rename {0}',
+  '新名字': 'New name',
+  '只改名字, 密钥内容、授权和有效期都不变。': 'Only the name changes; value, grants and expiry stay.',
   '改名失败, 请重试': 'Rename failed, please try again',
   '数据已发生冲突, 请刷新后重试': 'A data conflict has occurred. Please refresh and try again.',
   '数据缺口': 'Data gaps',

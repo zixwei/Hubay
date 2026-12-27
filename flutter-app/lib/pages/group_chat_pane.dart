@@ -1321,7 +1321,7 @@ class _GroupLocalSendBubble extends StatelessWidget {
     return Align(
       alignment: Alignment.centerRight,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
+        constraints: const BoxConstraints(maxWidth: AppLayout.bubbleMaxWidth),
         child: ChatBubbleRow(
           isOwn: true,
           child: Container(
@@ -1480,7 +1480,7 @@ class _GroupEntryView extends StatelessWidget {
       return Align(
         alignment: own ? Alignment.centerRight : Alignment.centerLeft,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
+          constraints: const BoxConstraints(maxWidth: AppLayout.bubbleMaxWidth),
           child: ChatBubbleRow(
             isOwn: own,
             teammateVendor: own ? null : vendorFor(entry.senderAgentId),
@@ -1534,7 +1534,7 @@ class _GroupEntryView extends StatelessWidget {
     return Align(
       alignment: Alignment.centerLeft,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
+        constraints: const BoxConstraints(maxWidth: AppLayout.bubbleMaxWidth),
         child: Padding(
           padding: const EdgeInsets.only(bottom: AppSpacing.sm),
           child: ChatBubbleRow(

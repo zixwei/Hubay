@@ -962,6 +962,10 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
               alignment: WrapAlignment.end,
               children: <Widget>[
                 TextButton(
+                  onPressed: () => _openRenameDialog(secret),
+                  child: Text(tr('改名')),
+                ),
+                TextButton(
                   onPressed: () => _openGrantsDialog(secret),
                   child: Text(tr('授权')),
                 ),
@@ -1808,6 +1812,99 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
         );
       },
     );
+  }
+
+  /// 改名已保存密钥 (muse 2026-12-27): 值/授权/有效期保留,
+  /// Hub 重加密; 新名已被占用时报错不覆盖。
+  Future<void> _openRenameDialog(SecretEntry secret) async {
+    final TextEditingController nameController =
+        TextEditingController(text: secret.name);
+    String? dialogError;
+    bool saving = false;
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return StatefulBuilder(
+          builder: (BuildContext context, StateSetter setDialogState) {
+            return AlertDialog(
+              title: Text(trf('改名 {0}', <Object?>[secret.name])),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  TextField(
+                    controller: nameController,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      labelText: tr('新名字'),
+                      hintText: tr('如 groq-api-key'),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(tr('只改名字, 密钥内容、授权和有效期都不变。')),
+                  if (dialogError != null) ...<Widget>[
+                    const SizedBox(height: AppSpacing.sm),
+                    Text(dialogError!,
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error)),
+                  ],
+                ],
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed:
+                      saving ? null : () => Navigator.of(dialogContext).pop(),
+                  child: Text(tr('取消')),
+                ),
+                FilledButton(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          final String newName =
+                              nameController.text.trim();
+                          if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
+                              .hasMatch(newName)) {
+                            setDialogState(() => dialogError =
+                                tr('名字不合法: 用字母或数字开头, 只用字母、数字、点、下划线、连字符 (如 test-key)。'));
+                            return;
+                          }
+                          if (newName == secret.name) {
+                            Navigator.of(dialogContext).pop();
+                            return;
+                          }
+                          setDialogState(() {
+                            saving = true;
+                            dialogError = null;
+                          });
+                          try {
+                            await ref
+                                .read(apiClientProvider)
+                                .renameSecret(secret.name, newName);
+                            if (dialogContext.mounted) {
+                              Navigator.of(dialogContext).pop();
+                            }
+                            await _load();
+                          } catch (e) {
+                            if (!dialogContext.mounted) return;
+                            setDialogState(() {
+                              saving = false;
+                              dialogError = e is ApiException
+                                  ? e.message
+                                  : tr('保存失败, 请稍后重试。');
+                            });
+                          }
+                        },
+                  child: Text(tr('保存')),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    unawaited(Future<void>.delayed(const Duration(milliseconds: 400), () {
+      nameController.dispose();
+    }));
   }
 
   Future<void> _confirmDelete(SecretEntry secret) async {

@@ -39,6 +39,11 @@ Widget _host({String? sseLabel, String? orgName, ThemeData? theme}) {
 }
 
 void main() {
+  test('顶栏压矮到 32 (主人 2026-12-27: 顶部栏太高大片空)', () {
+    expect(WindowControls.height, lessThanOrEqualTo(32));
+    expect(AppTopBar.height, WindowControls.height);
+  });
+
   testWidgets('顶栏: 左 logo+Hubay+页标题, 右 SSE+窗口按钮同线常显',
       (WidgetTester tester) async {
     await tester.pumpWidget(_host(sseLabel: '已连接'));

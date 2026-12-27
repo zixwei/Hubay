@@ -699,6 +699,30 @@ testWidgets('审批先渲染, 慢 /agents 不阻塞整页', (WidgetTester tester
     await tester.pump();
   });
 
+  // muse 2026-12-27 定版: 卡片三选项; 高风险始终允许置灰。
+  testWidgets('三选项: 高风险卡始终允许置灰, 同意拒绝可用',
+      (WidgetTester tester) async {
+    final _ScriptedClient client = _ScriptedClient();
+    await tester.pumpWidget(_wrap(client));
+    await tester.pump();
+    client.approvalCalls.single.complete(<Approval>[
+      _apOp('ap-1', 'pending', 'fleet.action_card'),
+    ]);
+    await tester.pump();
+    client.agentCalls.single.complete(<Agent>[]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('批准'), findsOneWidget);
+    expect(find.text('始终允许'), findsOneWidget);
+    expect(find.text('拒绝'), findsOneWidget);
+    final OutlinedButton always = tester.widget(
+        find.widgetWithText(OutlinedButton, '始终允许'));
+    expect(always.onPressed, isNull);
+    final OutlinedButton deny =
+        tester.widget(find.widgetWithText(OutlinedButton, '拒绝'));
+    expect(deny.onPressed, isNotNull);
+  });
+
   testWidgets('空列表: 无一键批准按钮', (WidgetTester tester) async {
     final _ScriptedClient client = _ScriptedClient();
     await tester.pumpWidget(_wrap(client));
@@ -891,9 +915,12 @@ testWidgets('审批先渲染, 慢 /agents 不阻塞整页', (WidgetTester tester
     client.agentCalls.single.complete(<Agent>[]);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('任务验收待审 (2)'), findsOneWidget);
+    // muse 2026-12-27 定版: 不能操作的待审不进权限页, 别人验收
+    // 的卡不显示 (任务页仍可见), 只显示能批/拒的主人卡。
+    expect(find.text('任务验收待审 (1)'), findsOneWidget);
     expect(find.text('一键验收 (1)'), findsOneWidget);
-    expect(find.text('等 antigravity 验收'), findsOneWidget);
+    expect(find.text('等 antigravity 验收'), findsNothing);
+    expect(find.text('别人验收的卡'), findsNothing);
     // 只有主人卡有验收按钮。
     expect(find.text('验收通过'), findsOneWidget);
 
@@ -907,6 +934,54 @@ testWidgets('审批先渲染, 慢 /agents 不阻塞整页', (WidgetTester tester
     await tester.pump(const Duration(milliseconds: 300));
     expect(client.reviewedTaskIds, <String>['cw-mine']);
     expect(find.textContaining('已验收 1 张'), findsOneWidget);
+  });
+
+  // muse 2026-12-27 定版: QA 卡过滤隐藏不删数据, 真实卡照常。
+  test('isQaReviewTask: QA 标记收, 真实工作卡不收', () {
+    FleetTask t(String id, String title) =>
+        FleetTask(taskId: id, title: title, status: 'in_review');
+    expect(isQaReviewTask(t('cw-1', 'QA卡: 验收流程')), isTrue);
+    expect(isQaReviewTask(t('cw-2', '[QA] smoke')), isTrue);
+    expect(isQaReviewTask(t('qa-card-3', '随便')), isTrue);
+    expect(isQaReviewTask(t('cw-4', '测试卡勿删')), isTrue);
+    expect(isQaReviewTask(t('cw-5', '补测试覆盖率')), isFalse);
+    expect(isQaReviewTask(t('cw-6', 'qatar 节点')), isFalse);
+    expect(isQaReviewTask(t('cw-7', '主人验收的卡')), isFalse);
+  });
+
+  testWidgets('权限页: QA 主人卡隐藏, 真实主人卡照常验收',
+      (WidgetTester tester) async {
+    final _ScriptedClient client = _ScriptedClient();
+    client.fleetBoard = const FleetBoard(tasks: <FleetTask>[
+      FleetTask(
+        taskId: 'cw-qa',
+        title: 'QA卡: 验收流程',
+        status: 'in_review',
+        dispatcher: 'wuse',
+        reviewer: 'user',
+        holder: 'xuse',
+      ),
+      FleetTask(
+        taskId: 'cw-real',
+        title: '真实主人卡',
+        status: 'in_review',
+        dispatcher: 'wuse',
+        reviewer: 'user',
+        holder: 'xuse',
+      ),
+    ]);
+    await tester.pumpWidget(_wrap(client));
+    await tester.pump();
+    client.approvalCalls.single.complete(<Approval>[]);
+    await tester.pump();
+    client.agentCalls.single.complete(<Agent>[]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('任务验收待审 (1)'), findsOneWidget);
+    expect(find.text('QA卡: 验收流程'), findsNothing);
+    expect(find.text('真实主人卡'), findsOneWidget);
+    expect(find.text('验收通过'), findsOneWidget);
+    expect(find.text('一键验收 (1)'), findsOneWidget);
   });
 
   // M3/M4/P3: ownerCanReview 谓词变体矩阵 (与 _can_close 同口径)。
@@ -1549,6 +1624,37 @@ testWidgets('审批先渲染, 慢 /agents 不阻塞整页', (WidgetTester tester
     client.reviewGate!.complete();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
+  });
+
+  // 卡片遮挡回归: 始终允许卡条数多时, 下方审批卡不能被挤到
+  // 只露边/溢出; 整页单滚动, 滚下去审批卡完整可见可点。
+  testWidgets('多授权卡不遮挡审批卡: 整页滚动可达', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final _ScriptedClient client = _ScriptedClient();
+    client.grants = List<ApprovalGrant>.generate(
+      30,
+      (int i) => ApprovalGrant(
+        grantId: 'g-$i',
+        requestedBy: 'muse$i',
+        operation: 'rest.send_task',
+      ),
+    );
+    await tester.pumpWidget(_wrap(client));
+    await tester.pump();
+    client.approvalCalls.single.complete(<Approval>[_ap('ap-1', 'pending')]);
+    await tester.pump();
+    client.agentCalls.single.complete(<Agent>[]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('approvals-scroll')), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('批准'), 300,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pump();
+    expect(find.text('批准'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
 }

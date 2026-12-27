@@ -7882,6 +7882,41 @@ def delete_secret(tenant_id, name):
         return cur.rowcount > 0
 
 
+def rename_secret(tenant_id, old_name, new_name, nonce, ciphertext,
+                  key_id, now_iso):
+    """Atomically move one secret row + its grants to a new name,
+    swapping in ciphertext re-encrypted under the new name (AAD
+    binds tenant+name, so the caller re-encrypts). Expiry timer,
+    reminder flags and created_at are preserved. Returns "ok",
+    "not_found" (old absent) or "exists" (new name taken); on any
+    refusal nothing changes."""
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        old = conn.execute(
+            "SELECT 1 FROM secrets WHERE tenant_id=? AND name=?",
+            (tenant_id, old_name)).fetchone()
+        if old is None:
+            conn.rollback()
+            return "not_found"
+        taken = conn.execute(
+            "SELECT 1 FROM secrets WHERE tenant_id=? AND name=?",
+            (tenant_id, new_name)).fetchone()
+        if taken is not None:
+            conn.rollback()
+            return "exists"
+        conn.execute(
+            "UPDATE secrets SET name=?, nonce=?, ciphertext=?,"
+            " key_id=?, updated_at=? WHERE tenant_id=? AND name=?",
+            (new_name, nonce, ciphertext, key_id, now_iso,
+             tenant_id, old_name))
+        conn.execute(
+            "UPDATE secret_grants SET name=?"
+            " WHERE tenant_id=? AND name=?",
+            (new_name, tenant_id, old_name))
+        conn.commit()
+        return "ok"
+
+
 def get_secret_vault_meta(tenant_id, key):
     """One secret_vault_meta value for a tenant, or None. Fast
     pre-check only (e.g. backfill done?): the authoritative check

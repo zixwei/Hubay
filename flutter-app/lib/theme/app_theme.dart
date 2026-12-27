@@ -115,6 +115,16 @@ class AppSpacing {
   static const double lg = x4;
 }
 
+/// 设计 token: 布局限宽。
+class AppLayout {
+  AppLayout._();
+
+  /// 聊天气泡最大宽 (主人 2026-12-27 截图: 1918 宽中栏约 1174,
+  /// 气泡写死 560 只占 48% 大片空): 放宽到 720, 窄栏时仍受
+  /// 栏宽约束不溢出。1:1 与群聊共用同一 token 防漂移。
+  static const double bubbleMaxWidth = 720;
+}
+
 /// 数字展示统一使用 tabular-nums, 避免数字跳动。
 class AppTextStyles {
   AppTextStyles._();
