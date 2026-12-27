@@ -1070,6 +1070,7 @@ const Map<String, String> kEnglishStrings = <String, String>{
   '已批准 {0} 项, 仍有 {1} 项待审需逐项处理': 'Approved {0} items, {1} still pending for individual review',
   '已批准 {0} 项, 失败 {1} 项: {2}': 'Approved {0}, failed {1}: {2}',
   '始终允许': 'Always allow',
+  '始终允许授权': 'Always-allow grants',
   '{0} · {1}': '{0} · {1}',
   '另有 {0} 项须逐项审看, 不在一键批准内': '{0} more need individual review, not in approve-all',
   '始终允许列表没拉到, 可能不是最新': 'Always-allow list failed to load, may be stale',
