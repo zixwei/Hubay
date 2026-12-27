@@ -48,7 +48,8 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.scrollUntilVisible(find.text('成本'), 200);
+    await tester.scrollUntilVisible(find.text('成本'), 200,
+        scrollable: find.byType(Scrollable).first);
     await tester.pump();
     expect(find.textContaining('暂无成本记录'), findsOneWidget);
     expect(tester.takeException(), isNull);

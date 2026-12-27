@@ -225,13 +225,16 @@ void main() {
     expect(find.textContaining('T-AP#1'), findsOneWidget);
     expect(find.text('投递结果'), findsOneWidget);
     // ListView 只建可见区: 滚到事件卡再断言下半页。
-    await tester.scrollUntilVisible(find.textContaining('事件全量'), 200);
+    await tester.scrollUntilVisible(find.textContaining('事件全量'), 200,
+        scrollable: find.byType(Scrollable).first);
     await tester.pump();
     expect(find.textContaining('事件全量'), findsOneWidget);
     expect(find.textContaining('技能选中'), findsWidgets);
     expect(find.textContaining('风险拦截'), findsOneWidget);
     expect(find.text('路由器'), findsWidgets);
-    await tester.scrollUntilVisible(find.text('Nexus 证明'), 200);
+    // 审计条目搜索框自带 Scrollable, 须指明滚页 ListView (首个)。
+    await tester.scrollUntilVisible(find.text('Nexus 证明'), 200,
+        scrollable: find.byType(Scrollable).first);
     await tester.pump();
     expect(find.text('成本三档'), findsNothing);
     expect(find.text('Nexus 证明'), findsOneWidget);

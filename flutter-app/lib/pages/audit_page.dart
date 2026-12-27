@@ -567,7 +567,8 @@ class _AuditPageState extends ConsumerState<AuditPage> {
     final Map<String, String> labels = <String, String>{
       'no_audit_entries': tr('暂无审计条目'),
       'no_deliveries': tr('暂无投递记录'),
-      'no_cost_entries': tr('暂无成本记录'),
+      // 成本卡已说「暂无成本记录…」, 缺口卡换说法免同页重复同一句。
+      'no_cost_entries': tr('成本条目缺失'),
       'no_results': tr('暂无结果事件'),
       'audit_entry_hash_mismatch': tr('有审计条目哈希对不上'),
       'nexus_not_configured': tr('Nexus 未配置 (coupon 待到)'),

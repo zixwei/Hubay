@@ -125,8 +125,10 @@ void main() {
     expect(client.createdBodies, isEmpty);
     expect(find.text('临时层要填任务编号 task_id'), findsOneWidget);
 
+    // 弹窗新增有效期字段后 .last 不再是 task_id, 按标签定位。
     await tester.enterText(
-        find.byType(TextField).last, 'T-123');
+        find.widgetWithText(TextField, '任务编号 task_id (临时层必填)'),
+        'T-123');
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(client.createdBodies, hasLength(1));
