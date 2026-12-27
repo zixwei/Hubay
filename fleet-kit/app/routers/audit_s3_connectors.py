@@ -1,22 +1,19 @@
-"""Audit S3: Hub connector missing operations (8 items).
+"""Audit S3: Hub connector missing operations (5 items).
 
-1 DELETE /connectors/{id}            5 GET /connectors/{id} (detail,
-2 PATCH  /connectors/{id} (edit)       incl. created_at; UI refresh)
-3 POST   /connectors/{id}/test       6 GET /connectors/{id}/history
-   (ssrf_guard probe, persists       7 POST /connectors/{id}/reauth
-   last_checked_at)                    (vault reference NAME only)
-4 GET    /connectors?q=&status=&     8 GET /connectors/export +
-   vendor=&api_type=&limit=&offset=    POST /connectors/import
+1 DELETE /connectors/{id}            4 GET /connectors?q=&status=&
+2 PATCH  /connectors/{id} (edit)       vendor=&api_type=&limit=&offset=
+3 POST   /connectors/{id}/test       5 GET /connectors/{id} (detail,
+   (ssrf_guard probe, persists         incl. created_at; UI refresh)
+   last_checked_at)
 
 Wiring (main session): include this router BEFORE the legacy
 GET /connectors and GET /connectors/{connector_id} routes in main.py
 (e.g. with the other include_router calls near the top), otherwise
-FastAPI matches the legacy routes first and /connectors/export is
-swallowed as a connector_id. Writes are tenant-auth only, like
-register/enable/disable; reads accept any key in the tenant.
+FastAPI matches the legacy routes first. Writes are tenant-auth only,
+like register/enable/disable; reads accept any key in the tenant.
 Cross-tenant ids are 404, never 403.
 """
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 
 from app import connectors as connector_service
@@ -53,31 +50,6 @@ def list_connectors(q: str = "", status: str = "", vendor: str = "",
     return _call(connector_service.search_connectors, auth["tenant_id"],
                  q=q, status=status, vendor=vendor, api_type=api_type,
                  limit=limit, offset=offset)
-
-
-# 8a: export. Declared before /connectors/{connector_id}.
-@router.get("/connectors/export")
-def export_connectors(auth=Depends(require_tenant_auth)):
-    bundle = connector_service.export_connectors(auth["tenant_id"])
-    _audit(auth, "connector.export", auth["tenant_id"],
-           {"count": len(bundle["connectors"])})
-    return bundle
-
-
-# 8b: import an export bundle (or {"connectors": [...], "mode": ...}).
-@router.post("/connectors/import")
-def import_connectors(body: dict = Body(...),
-                      auth=Depends(require_tenant_auth)):
-    items = body.get("connectors")
-    if items is None and isinstance(body.get("items"), list):
-        items = body["items"]
-    result = _call(connector_service.import_connectors,
-                   auth["tenant_id"], items,
-                   mode=str(body.get("mode") or "skip"))
-    _audit(auth, "connector.import", auth["tenant_id"], {
-        "created": result["created"], "updated": result["updated"],
-        "skipped": result["skipped"]})
-    return result
 
 
 # 5: detail (row carries created_at / updated_at / last_checked_at).
@@ -137,34 +109,3 @@ def test_connector(connector_id: str, auth=Depends(require_tenant_auth)):
     _audit(auth, "connector.test", connector_id,
            {"ok": result["ok"], "error": result["error"]})
     return result
-
-
-# 6: history (registered/status/updated/tested/reauth/imported/deleted).
-@router.get("/connectors/{connector_id}/history")
-def connector_history(connector_id: str,
-                      limit: int = Query(50, ge=1, le=200),
-                      offset: int = Query(0, ge=0),
-                      auth=Depends(require_api_key)):
-    return _call(connector_service.connector_history, auth["tenant_id"],
-                 connector_id, limit=limit, offset=offset)
-
-
-class ConnectorReauthIn(BaseModel):
-    # Only a secret-vault reference name is accepted; there is
-    # deliberately no field that could carry a secret value.
-    model_config = ConfigDict(extra="forbid")
-
-    vault_ref: str
-    auth_method: str | None = None
-
-
-# 7: reauth by vault reference name (entry must exist in the vault).
-@router.post("/connectors/{connector_id}/reauth")
-def reauth_connector(connector_id: str, body: ConnectorReauthIn,
-                     auth=Depends(require_tenant_auth)):
-    connector = _call(connector_service.reauth_connector,
-                      auth["tenant_id"], connector_id, body.vault_ref,
-                      auth_method=body.auth_method)
-    _audit(auth, "connector.reauth", connector_id,
-           {"vault_ref": connector["vault_ref"]})
-    return connector
