@@ -286,7 +286,12 @@ def test_b_c7_secret_switch_window(hub):
     later = now + 73 * 3600
     assert not oauth_hub.secret_accepted("gmail", "old-secret",
                                          later)
-    assert oauth_hub.secret_accepted("gmail", "new-secret", later)
+    # B-C7 r3: new_secret_hash acceptance expires with the
+    # window too; only the current Hub-env secret (gsec)
+    # stays accepted afterwards.
+    assert not oauth_hub.secret_accepted("gmail", "new-secret",
+                                         later)
+    assert oauth_hub.secret_accepted("gmail", "gsec", later)
     assert oauth_hub.rollback_secret("gmail", "old-secret",
                                      now=now)["rolled_back"]
     with pytest.raises(oauth_hub.OAuthError) as e:
@@ -512,3 +517,221 @@ def test_b_wire_client_hub_flow_no_local_secret():
         main = pathlib.Path("app/main.py")
     assert "/oauth/{provider}/secret-rollback" in \
         main.read_text(encoding="utf-8")
+
+
+# --- PR465 r3 blocker regression tests ---
+
+def test_b_c4c6_r3_notion_empty_scope_rule(hub, monkeypatch):
+    oauth_hub, state = hub
+    # Any granted scope at callback exceeds Notion's pinned
+    # empty ceiling; no binding is written.
+    state["scope"] = "read"
+    with pytest.raises(oauth_hub.OAuthError) as e:
+        _bind(hub, "notion")
+    assert e.value.code == "oauth_scope_exceeded"
+    assert oauth_hub.list_bindings("tenant-a") == []
+    # Empty/missing scope is the only pass (explicit rule).
+    state["scope"] = ""
+    _, _, result = _bind(hub, "notion")
+    assert result["account"] == "ws-1"
+    # Refresh carrying a scope is refused the same way.
+    monkeypatch.setattr(
+        oauth_hub, "transport",
+        lambda m, u, h, f: (200, {"access_token": "at-2",
+                                  "refresh_token": "rt-2",
+                                  "scope": "write"}))
+    with pytest.raises(oauth_hub.OAuthError) as e:
+        oauth_hub.refresh("tenant-a", "notion", "ws-1")
+    assert e.value.code == "oauth_scope_exceeded"
+    # Refresh with no scope field passes for Notion only.
+    monkeypatch.setattr(
+        oauth_hub, "transport",
+        lambda m, u, h, f: (200, {"access_token": "at-2",
+                                  "refresh_token": "rt-2"}))
+    assert oauth_hub.refresh(
+        "tenant-a", "notion", "ws-1")["token_version"] == 2
+
+
+def test_b_c4c6_r3_refresh_missing_scope_all_google(hub,
+                                                    monkeypatch):
+    oauth_hub, state = hub
+    cases = [
+        ("google_workspace",
+         "openid email profile "
+         "https://www.googleapis.com/auth/drive.readonly "
+         "https://www.googleapis.com/auth/calendar.readonly"),
+        ("gmail",
+         "openid email "
+         "https://www.googleapis.com/auth/gmail.readonly"),
+        ("youtube",
+         "openid email "
+         "https://www.googleapis.com/auth/youtube.readonly"),
+    ]
+    for provider, scope in cases:
+        state["scope"] = scope
+        state["refresh"] = f"rt-{provider}"
+        _bind(hub, provider)
+    monkeypatch.setattr(
+        oauth_hub, "transport",
+        lambda m, u, h, f: (200, {"access_token": "at-2",
+                                  "refresh_token": "rt-new"}))
+    accounts = {"google_workspace": "sub-1", "gmail": "sub-1",
+                "youtube": "youtube-channel:chan-9"}
+    for provider, _scope in cases:
+        with pytest.raises(oauth_hub.OAuthError) as e:
+            oauth_hub.refresh("tenant-a", provider,
+                              accounts[provider])
+        assert e.value.code == "oauth_scope_missing", provider
+
+
+def test_b_c7_r3_rollback_state_consumed_by_exchange(hub,
+                                                     monkeypatch):
+    oauth_hub, _ = hub
+    now = oauth_hub._now()
+    oauth_hub.begin_secret_switch("gmail", "old-s", "gsec", "op",
+                                  now=now)
+    result = oauth_hub.rollback_secret("gmail", "old-s", now=now)
+    assert result["rolled_back"] and result["rolled_back_at"]
+    # New secret refused after rollback; old accepted.
+    assert oauth_hub.secret_accepted("gmail", "old-s", now)
+    assert not oauth_hub.secret_accepted("gmail", "gsec", now)
+    # Rolled back but old secret not in Hub env: exchange
+    # refuses explicitly instead of using the new secret.
+    cfg = oauth_hub.provider_config("gmail")
+    assert cfg["secret_rolled_back"]
+    assert cfg["secret_rollback_unconfigured"]
+    with pytest.raises(oauth_hub.OAuthError) as e:
+        oauth_hub._exchange("gmail", cfg, {"grant_type": "x"})
+    assert e.value.code == "oauth_secret_rollback_not_configured"
+    # With the old secret in env, provider_config makes it
+    # active and the exchange presents it first.
+    monkeypatch.setenv("OCTOPUS_OAUTH_GOOGLE_CLIENT_SECRET_OLD",
+                       "old-s")
+    cfg = oauth_hub.provider_config("gmail")
+    assert cfg["client_secret"] == "old-s"
+    assert not cfg["secret_rollback_unconfigured"]
+    calls = []
+    monkeypatch.setattr(
+        oauth_hub, "transport",
+        lambda m, u, h, f: calls.append(f.get("client_secret"))
+        or (200, {"access_token": "at"}))
+    oauth_hub._exchange("gmail", cfg, {"grant_type": "x"})
+    assert calls == ["old-s"]
+
+
+def test_b_c7_r3_begin_switch_atomic_and_supersedes(hub):
+    oauth_hub, _ = hub
+    now = oauth_hub._now()
+    oauth_hub.begin_secret_switch("gmail", "old-s", "new-s", "op",
+                                  now=now)
+    # Concurrent-style second begin inside the window is
+    # refused by the in-transaction recheck, row unchanged.
+    with pytest.raises(oauth_hub.OAuthError) as e:
+        oauth_hub.begin_secret_switch(
+            "gmail", "new-s", "third-s", "op", now=now + 60)
+    assert e.value.code == "oauth_secret_switch_active"
+    row = oauth_hub._switch_row("gmail")
+    assert row[2] == oauth_hub._hash("new-s")
+    # After the window a new switch supersedes both hashes:
+    # the previous new secret is no longer accepted.
+    later = now + 73 * 3600
+    oauth_hub.begin_secret_switch(
+        "gmail", "new-s", "fourth-s", "op", now=later)
+    assert oauth_hub.secret_accepted("gmail", "fourth-s", later)
+    assert oauth_hub.secret_accepted("gmail", "new-s", later)
+    assert not oauth_hub.secret_accepted("gmail", "old-s", later)
+    assert not oauth_hub.secret_accepted(
+        "gmail", "fourth-s", later + 73 * 3600)
+
+
+def test_b_wire_r3_same_account_reauth_bumps_version(hub):
+    oauth_hub, _ = hub
+    _bind(hub, "google_workspace")
+    before = oauth_hub.list_bindings("tenant-a")[0]
+    assert before["token_version"] == 1 and before["updated_at"]
+    # Same tenant + same account reauth updates in place.
+    _bind(hub, "google_workspace")
+    rows = oauth_hub.list_bindings("tenant-a")
+    assert len(rows) == 1
+    assert rows[0]["token_version"] == 2
+    assert rows[0]["counts_as_connected"]
+    # Cross-tenant rebind still refused, one code.
+    with pytest.raises(oauth_hub.OAuthError) as e:
+        _bind(hub, "google_workspace", tenant="tenant-b")
+    assert e.value.code == "oauth_already_bound"
+    # Paste fallback still never overwrites an OAuth binding.
+    with pytest.raises(oauth_hub.OAuthError) as e:
+        oauth_hub.paste_token("tenant-a", "google_workspace",
+                              "sub-1", "short-token-123")
+    assert e.value.code == "oauth_already_bound"
+
+
+def test_b_c1_r3_per_provider_secret_required_utf16_alignments():
+    import pathlib
+    wf = pathlib.Path(".github/workflows/flutter-app.yml")
+    if not wf.exists():
+        wf = pathlib.Path("../.github/workflows/flutter-app.yml")
+    text = wf.read_text(encoding="utf-8")
+    # Both scan steps require each provider secret by name.
+    assert text.count("connector secret not configured for") == 2
+    assert text.count("explicit skip is a failure") == 2
+    for name in ("google_workspace =", "gmail =", "youtube =",
+                 "notion ="):
+        assert text.count(name) >= 2, name
+    # UTF16 scanned at offset 0 and offset 1 in both steps.
+    assert text.count("1..($cfgBytes.Length - 1)") == 1
+    assert text.count("1..($bytes.Length - 1)") == 1
+    assert text.count("GetString($cfgShifted)") == 2
+    assert text.count("GetString($shifted)") == 2
+
+
+def test_b_c3_r3_consumed_scoped_no_cross_tenant_poison(hub):
+    oauth_hub, state = hub
+    # gmail consumes rt-1 (rotates away, still_current=0).
+    state["scope"] = ("openid email "
+                      "https://www.googleapis.com/auth/gmail.readonly")
+    state["refresh"] = "rt-1"
+    _bind(hub, "gmail")
+    oauth_hub.refresh("tenant-a", "gmail", "sub-1")
+    # Same token value under youtube scope is not replay.
+    state["scope"] = (
+        "openid email "
+        "https://www.googleapis.com/auth/youtube.readonly")
+    state["refresh"] = "rt-1"
+    _bind(hub, "youtube")
+    result = oauth_hub.refresh(
+        "tenant-a", "youtube", "youtube-channel:chan-9")
+    assert result["token_version"] == 2
+    assert {r["provider"] for r in
+            oauth_hub.list_bindings("tenant-a")} == {
+                "gmail", "youtube"}
+
+
+def test_b_c3_r3_consumed_legacy_pk_migrated(hub):
+    oauth_hub, _ = hub
+    from app import storage as db
+    with db.connect() as conn:
+        conn.execute("DROP TABLE IF EXISTS oauth_refresh_consumed")
+        conn.execute(
+            "CREATE TABLE oauth_refresh_consumed ("
+            "refresh_hash TEXT PRIMARY KEY, tenant_id TEXT, "
+            "provider TEXT, account TEXT, created_at REAL, "
+            "still_current INTEGER NOT NULL DEFAULT 0)")
+        conn.execute(
+            "INSERT INTO oauth_refresh_consumed VALUES "
+            "(?,?,?,?,?,0)",
+            (oauth_hub._hash("rt-old"), "tenant-a", "gmail",
+             "sub-1", oauth_hub._now()))
+    with db.connect() as conn:
+        oauth_hub.ensure_schema(conn)
+        pk = [r[1] for r in sorted(
+            (r for r in conn.execute(
+                "PRAGMA table_info(oauth_refresh_consumed)")
+             if r[5]), key=lambda r: r[5])]
+        rows = conn.execute(
+            "SELECT tenant_id, provider, account FROM "
+            "oauth_refresh_consumed").fetchall()
+    assert pk == ["tenant_id", "provider", "account",
+                  "refresh_hash"]
+    assert [tuple(r) for r in rows] == [
+        ("tenant-a", "gmail", "sub-1")]
