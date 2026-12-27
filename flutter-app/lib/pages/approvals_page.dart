@@ -21,6 +21,18 @@ import '../core/app_log.dart';
 
 enum _ApprovalFilter { all, pending, needsInfo, granted, denied, revoked, withdrawn, expired }
 
+/// QA/测试卡判定 (muse 2026-12-27 定版): 权限页只显示主人能
+/// 批/拒的待审, QA 卡过滤隐藏不删数据 (任务页仍可见)。
+/// 只认明确标记: QA 作独立词元 (QA卡/[QA]/qa-card 等) 或
+/// 标题含「测试卡」, 不误伤标题带「测试」二字的真实工作卡。
+bool isQaReviewTask(FleetTask task) {
+  final String title = task.title.trim().toLowerCase();
+  final String id = task.taskId.trim().toLowerCase();
+  if (title.contains('测试卡') || title.contains('qa卡')) return true;
+  final RegExp qaToken = RegExp(r'(^|[^a-z])qa([^a-z]|$)');
+  return qaToken.hasMatch(title) || qaToken.hasMatch(id);
+}
+
 /// 待接入成员加载状态: 只有成功加载过才算 settled。未 settled 时
 /// 不得宣称「全部处理完了/暂无审批」——成员准入还未知 (B1)。
 enum _MembersState { loading, loaded, failed }
@@ -565,10 +577,14 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
 
   // ---- 决策收件箱: 任务验收待审分组 ----
   // 与权限批准同屏但不混批: 验收绑交付证据, 只收主人本人能验收
-  // 的卡 (ownerCanReview); 他人验收的只显示等谁, 不给按钮。
+  // 的卡 (ownerCanReview)。
+  // muse 2026-12-27 定版: 不能操作的待审不进权限页, 只显示能
+  // 批/拒的; QA 卡过滤隐藏不删数据。别人验收的卡与 QA 卡都不
+  // 在权限页出现 (任务页仍可见), 计数/一键验收/空态同口径。
   List<FleetTask> get _inReviewTasks => _fleet.inReviewTasks;
-  List<FleetTask> get _ownerReviewTasks =>
-      _inReviewTasks.where((FleetTask t) => t.ownerCanReview).toList();
+  List<FleetTask> get _ownerReviewTasks => _inReviewTasks
+      .where((FleetTask t) => t.ownerCanReview && !isQaReviewTask(t))
+      .toList();
 
   Future<void> _reviewFleetTask(FleetTask task, bool accept) async {
     if (_reviewingTaskIds.contains(task.taskId) || _bulkReviewing) return;
@@ -665,7 +681,8 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
   }
 
   Widget _buildFleetReviewCard(ThemeData theme) {
-    final List<FleetTask> tasks = _inReviewTasks;
+    // 只显示能验收的卡: 别人验收/QA 卡已过滤, 不进权限页。
+    final List<FleetTask> tasks = _ownerReviewTasks;
     final int mine = _ownerReviewTasks
         .where((FleetTask t) => !_reviewingTaskIds.contains(t.taskId))
         .length;
@@ -716,28 +733,21 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
                     ],
                   ),
                 ),
-                if (t.ownerCanReview) ...<Widget>[
-                  FilledButton(
-                    onPressed: (_bulkReviewing ||
-                            _reviewingTaskIds.contains(t.taskId))
-                        ? null
-                        : () => _reviewFleetTask(t, true),
-                    child: Text(tr('验收通过')),
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  OutlinedButton(
-                    onPressed: (_bulkReviewing ||
-                            _reviewingTaskIds.contains(t.taskId))
-                        ? null
-                        : () => _reviewFleetTask(t, false),
-                    child: Text(tr('退回')),
-                  ),
-                ] else
-                  Text(
-                    trf('等 {0} 验收',
-                        <Object?>[t.reviewer ?? t.dispatcher ?? '-']),
-                    style: theme.textTheme.bodySmall,
-                  ),
+                FilledButton(
+                  onPressed: (_bulkReviewing ||
+                          _reviewingTaskIds.contains(t.taskId))
+                      ? null
+                      : () => _reviewFleetTask(t, true),
+                  child: Text(tr('验收通过')),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                OutlinedButton(
+                  onPressed: (_bulkReviewing ||
+                          _reviewingTaskIds.contains(t.taskId))
+                      ? null
+                      : () => _reviewFleetTask(t, false),
+                  child: Text(tr('退回')),
+                ),
               ]),
             ],
           ],
@@ -1043,10 +1053,15 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
     }
   }
 
+  // 能操作的待接入成员: 本体未支持的生成不了连接码, 属不能操作
+  // 的待审, 不进权限页也不进计数 (muse 2026-12-27 定版)。
+  List<Agent> get _actionablePendingMembers =>
+      _pendingMembers.where((Agent a) => !_codeBlockedFor(a)).toList();
+
   int get _pendingCount =>
       (_serverPendingCount ??
           _approvals.where((Approval a) => a.status == 'pending').length) +
-      _pendingMembers.length;
+      _actionablePendingMembers.length;
 
   bool get _showPendingMembers =>
       _filter == _ApprovalFilter.all || _filter == _ApprovalFilter.pending;
@@ -1782,7 +1797,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
             ],
             if ((_filter == _ApprovalFilter.pending ||
                     _filter == _ApprovalFilter.all) &&
-                _inReviewTasks.isNotEmpty) ...[
+                _ownerReviewTasks.isNotEmpty) ...[
               const SizedBox(height: AppSpacing.sm),
               _buildFleetReviewCard(theme),
             ],
@@ -1859,8 +1874,8 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
       ));
     }
     final List<Agent> members =
-        _showPendingMembers ? _pendingMembers : const <Agent>[];
-    if (items.isEmpty && members.isEmpty && _inReviewTasks.isNotEmpty) {
+        _showPendingMembers ? _actionablePendingMembers : const <Agent>[];
+    if (items.isEmpty && members.isEmpty && _ownerReviewTasks.isNotEmpty) {
       // 决策收件箱: 只有任务待审时上方分组已展示, 不再报暂无审批。
       return const SizedBox.shrink();
     }
@@ -2025,18 +2040,27 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
                             : () => _decide(approval, false),
                     child: Text(tr('拒绝')),
                   ),
-                  if (_alwaysAllowOperations
-                      .contains(approval.operation)) ...[
-                    const SizedBox(width: AppSpacing.sm),
-                    OutlinedButton(
-                      onPressed:
-                          (_decidingIds.contains(approval.approvalId) ||
-                                  _bulkApproving)
-                              ? null
-                              : () => _alwaysAllow(approval),
+                  // muse 2026-12-27 定版: 卡片三选项 同意(批准)/
+                  // 永远同意(始终允许)/拒绝。永远同意记规则, 下次
+                  // 同申请人同动作自动过 (后端 standing grant)。
+                  // 高风险动作 (操作卡/花钱/删除类) 后端不收永远
+                  // 同意, 按钮置灰并说明, 不给假选项。
+                  const SizedBox(width: AppSpacing.sm),
+                  Tooltip(
+                    message: _alwaysAllowOperations
+                            .contains(approval.operation)
+                        ? tr('批准并记规则: 以后同申请人同动作自动通过')
+                        : tr('这类高风险动作不能永远同意, 只能逐项批准'),
+                    child: OutlinedButton(
+                      onPressed: (_alwaysAllowOperations
+                                  .contains(approval.operation) &&
+                              !_decidingIds.contains(approval.approvalId) &&
+                              !_bulkApproving)
+                          ? () => _alwaysAllow(approval)
+                          : null,
                       child: Text(tr('始终允许')),
                     ),
-                  ],
+                  ),
                   const SizedBox(width: AppSpacing.sm),
                   // 批准按钮形变: 批准 -> 处理中…(转圈) -> 已批准(对勾),
                   // AnimatedSwitcher 过渡, 让用户确认点击生效。
