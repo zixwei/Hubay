@@ -237,9 +237,11 @@ class AgentSortSelector extends StatelessWidget {
 }
 
 /// 成员拖动手柄 (主人 2026-12-26: 原 16px 小图标认不出是拖动)。
-/// 热区 32x40, 图标 22px, hover 抓取光标+底色, tooltip 保留;
-/// 手柄即拖 (ReorderableDragStartListener), 整卡长按拖是第二入口
-/// (itemBuilder 的 ReorderableDelayedDragStartListener), 点击仍选中。
+/// 热区 32x40, 图标 22px, hover 抓取光标+底色, tooltip 保留。
+/// 主人 2026-12-27: 整卡可拖 (itemBuilder 的
+/// ReorderableDragStartListener 包整卡, 不只手柄/长按), 手柄只作
+/// 视觉提示不再单独起拖 (防嵌套 listener 双触发); 点击仍选中,
+/// 编辑按钮点击不受影响 (拖动需越过手势阈值)。
 class MemberDragHandle extends StatefulWidget {
   const MemberDragHandle({super.key, required this.index});
 
@@ -258,32 +260,29 @@ class _MemberDragHandleState extends State<MemberDragHandle> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    return ReorderableDragStartListener(
-      index: widget.index,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.grab,
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: Tooltip(
-          message: tr('拖动排序'),
-          child: Container(
-            key: const Key('member-drag-handle'),
-            width: MemberDragHandle.hitWidth,
-            height: MemberDragHandle.hitHeight,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: _hover
-                  ? AppColors.accentMuted.withValues(alpha: 0.55)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(AppRadius.small),
-            ),
-            child: Icon(
-              Icons.drag_indicator,
-              size: 22,
-              color: _hover
-                  ? theme.colorScheme.onSurface
-                  : theme.textTheme.labelMedium?.color,
-            ),
+    return MouseRegion(
+      cursor: SystemMouseCursors.grab,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Tooltip(
+        message: tr('拖动排序'),
+        child: Container(
+          key: const Key('member-drag-handle'),
+          width: MemberDragHandle.hitWidth,
+          height: MemberDragHandle.hitHeight,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: _hover
+                ? AppColors.accentMuted.withValues(alpha: 0.55)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(AppRadius.small),
+          ),
+          child: Icon(
+            Icons.drag_indicator,
+            size: 22,
+            color: _hover
+                ? theme.colorScheme.onSurface
+                : theme.textTheme.labelMedium?.color,
           ),
         ),
       ),
@@ -322,6 +321,10 @@ const double kPaneMinWidth = 220;
 const double kContactsMaxWidth = 480;
 const double kBoardMaxWidth = 520;
 const double kCenterMinWidth = 360;
+
+/// 左右栏缝隙 (主人 2026-12-27 截图: 缝隙太宽浪费工作台):
+/// 收窄到正常分隔 8px, 拖动调宽热区仍是整条缝隙。
+const double kPaneGap = AppSpacing.sm;
 
 /// 把期望宽度夹进 [min, max], 且不挤占中间主聊的保底宽度。
 /// totalWidth 为三栏区总宽, otherWidth 为另一侧栏宽, gaps 为间隙总宽。
@@ -1167,24 +1170,30 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
     final AgentState state = _stateOf(agent);
     switch (state) {
       case AgentState.running:
+        // 运行中必带当前任务 + 最后心跳 (主人 2026-12-27)。
+        final String hbLabel = lastHeartbeatLabel(agent);
+        final String hbSuffix = hbLabel.isEmpty ? '' : ' · $hbLabel';
         final Iterable<TaskItem> doing = _tasks.where(
           (TaskItem t) => t.agentId == agent.agentId && t.status == 'working',
         );
         if (doing.isNotEmpty) {
           final TaskItem task = doing.first;
           return trf('正在做: {0}',
-              <Object?>[task.title.isEmpty ? task.taskId : task.title]);
+                  <Object?>[task.title.isEmpty ? task.taskId : task.title]) +
+              hbSuffix;
         }
-        // 标签复用派生同一新鲜/租约谓词: 过期 blocked 靠租约
-        // 判 running 时不许误标卡住待解 (wuse #321 B2)。
+        final String current = currentTaskLabel(agent);
         if (agent.heartbeatStatus.toLowerCase() == 'blocked' &&
             hasFreshHeartbeat(agent)) {
-          return tr('工作中 · 卡住待解');
+          return (current.isEmpty
+                  ? tr('工作中 · 卡住待解')
+                  : trf('卡住待解: {0}', <Object?>[current])) +
+              hbSuffix;
         }
-        if (hasActiveLease(agent) && agent.leaseAttemptId.isNotEmpty) {
-          return trf('工作中 · 持有租约 {0}', <Object?>[agent.leaseAttemptId]);
+        if (current.isNotEmpty) {
+          return trf('正在做: {0}', <Object?>[current]) + hbSuffix;
         }
-        return tr('工作中');
+        return tr('工作中') + hbSuffix;
       case AgentState.waiting:
         final Iterable<Approval> pending = _approvals.where(
           (Approval a) => a.status == 'pending' && a.target == agent.agentId,
@@ -1193,11 +1202,28 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
             ? tr('还没连上: 发连接码给它')
             : trf('等批准: {0}', <Object?>[pending.first.operation]);
       case AgentState.offline:
-        if (agent.isDisconnected) return tr('已断开');
-        if (agent.status.toLowerCase() == 'suspended') return tr('已暂停');
-        return agent.isNativeVerified ? tr('本体已握手 · 会话未在线') : tr('离线');
+        final String hbLabel = lastHeartbeatLabel(agent);
+        final String hbSuffix = hbLabel.isEmpty ? '' : ' · $hbLabel';
+        if (agent.isDisconnected) return tr('已断开') + hbSuffix;
+        if (agent.status.toLowerCase() == 'suspended') {
+          return tr('已暂停') + hbSuffix;
+        }
+        return (agent.isNativeVerified
+                ? tr('本体已握手 · 会话未在线')
+                : tr('离线')) +
+            hbSuffix;
       case AgentState.idle:
-        // 过期/无到期时间的租约不标持有; attempt 为空不留尾随空白。
+        // 旧 working 任务/自报 working 已过期降空闲时明说, 带最后心跳。
+        final bool staleWorking = _tasks.any((TaskItem t) =>
+                t.agentId == agent.agentId && t.status == 'working') ||
+            ((agent.heartbeatStatus.toLowerCase() == 'working' ||
+                    agent.heartbeatStatus.toLowerCase() == 'blocked') &&
+                !hasFreshHeartbeat(agent));
+        if (staleWorking) {
+          final String hbLabel = lastHeartbeatLabel(agent);
+          return tr('空闲 · 旧运行状态已过期') +
+              (hbLabel.isEmpty ? '' : ' · $hbLabel');
+        }
         if (hasActiveLease(agent) && agent.leaseAttemptId.isNotEmpty) {
           return trf('在线 · 持有租约 {0}', <Object?>[agent.leaseAttemptId]);
         }
@@ -1566,7 +1592,8 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
     final Agent? open = _agentById(_openAgentId);
     final GroupChat? openChat = _openChat;
     return Padding(
-      padding: const EdgeInsets.all(AppSpacing.lg),
+      padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm, vertical: AppSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -1581,7 +1608,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
               builder: (BuildContext context, BoxConstraints constraints) {
                 final bool wide = constraints.maxWidth >= 980;
                 final bool boardOpen = _boardVisibleOverride ?? wide;
-                final double gap = boardOpen ? AppSpacing.md : AppSpacing.lg;
+                final double gap = kPaneGap;
                 final double gaps = boardOpen ? gap * 2 : gap;
                 final double defaultBoard =
                     constraints.maxWidth >= 1160 ? 304 : 284;
@@ -2115,10 +2142,13 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                           return StaggerIn(
                             key: ValueKey<String>('stagger-${a.agentId}'),
                             index: index,
-                            // 整卡长按拖 (第二入口); 普通点击仍走
-                            // _MemberRow 的 onTap 选中, 手柄即拖。
-                            // 非手动模式不进此分支, 长按不触发排序。
-                            child: ReorderableDelayedDragStartListener(
+                            // 整卡即拖 (主人 2026-12-27: 不只手柄/
+                            // 长按); 普通点击仍走 _MemberRow 的
+                            // onTap 选中, 拖动跟随+落位动画由
+                            // ReorderableListView + proxyDecorator
+                            // 给, 顺序存 Hub 持久化。非手动模式
+                            // 不进此分支, 不触发排序。
+                            child: ReorderableDragStartListener(
                               index: index,
                               child: _MemberRow(
                             key: ValueKey<String>(a.agentId),
@@ -2428,7 +2458,7 @@ class _MemberRow extends StatelessWidget {
   final Agent agent;
   final VoidCallback? onEdit;
 
-  /// 非空时行尾显示拖动手柄 (#yta086); 只有手柄能起拖, 行内编辑
+  /// 非空时行尾显示拖动手柄提示 (#yta086); 整卡可拖, 行内编辑
   /// 按钮与整行点击不受影响。
   final int? dragIndex;
   final String? vendor;

@@ -9,7 +9,8 @@ from .constants import (LEASE_DEFAULT, LEASE_MAX, HEARTBEAT_MAX_GAP, BREAKER_SAM
                         BREAKER_TASK_ATTEMPTS, SNAPSHOT_MAX_LINES, QUESTION_DEFAULT_AFTER,
                         QUESTION_EXPIRES_AFTER, HANDOFF_REMIND_AFTER, HANDOFF_CHECK_AFTER,
                         HANDOFF_REASSIGN_AFTER, TASK_CATEGORIES, PAYMENT_KEYWORDS,
-                        R01_KEYWORDS, LEAD_ROLE, OWNER_ROLE, USER_ROLE)
+                        R01_KEYWORDS, LEAD_ROLE, OWNER_ROLE, USER_ROLE,
+                        OWNER_TASK_PROGRESS)
 from .models import (AgentStatus, TaskStatus, TASK_STATUS_LABELS, TASK_TRANSITIONS,
                      AttemptStatus, ActionKind, CardStatus,
                      Attempt, Snapshot, Event, Task, Heartbeat, Question, ActionCard, Instruction, Conclusion,
@@ -679,8 +680,16 @@ class Board:
                 if status == AgentStatus.BLOCKED:
                     t.status = TaskStatus.BLOCKED
                 t.version += 1
-            elif status in (AgentStatus.WORKING, AgentStatus.BLOCKED):
-                raise FleetError("working/blocked heartbeats must carry an attempt id")
+            elif status == AgentStatus.BLOCKED:
+                raise FleetError("blocked heartbeats must carry an attempt id")
+            elif status == AgentStatus.WORKING and progress != OWNER_TASK_PROGRESS:
+                # Working without a card is only the generic main-chat
+                # busy sync (owner dispatched in the member's own
+                # chat): exact generic label, no content, no lease.
+                # Anything else must carry its attempt id.
+                raise FleetError(
+                    "working heartbeats must carry an attempt id "
+                    f"(or progress={OWNER_TASK_PROGRESS!r} for main-chat busy)")
             hb = Heartbeat(role, status, attempt_id, self.clock(), lease, progress)
             self.status_table[role] = hb
             return hb

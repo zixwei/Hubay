@@ -137,6 +137,8 @@ def _enrich_presence(row, board="unset"):
     row["lease_attempt_id"] = None
     row["heartbeat_status"] = None
     row["heartbeat_at"] = None
+    row["heartbeat_progress"] = None
+    row["heartbeat_attempt_id"] = None
     if board == "unset":
         try:
             from app import fleet as fleet_service
@@ -149,6 +151,11 @@ def _enrich_presence(row, board="unset"):
     if hb is not None:
         row["heartbeat_status"] = hb.status.value
         row["heartbeat_at"] = hb.at.isoformat() if hb.at else None
+        # Current-task label for truthful running state: progress is
+        # the one-line self-report (main-chat busy uses the generic
+        # owner-task label, no content), attempt binds it to a card.
+        row["heartbeat_progress"] = hb.progress or None
+        row["heartbeat_attempt_id"] = hb.attempt_id
     now = datetime.now(timezone.utc)
     # Holding several cards: report the earliest-expiring lease, so an
     # expired one is never masked by a later-expiring card listed first.

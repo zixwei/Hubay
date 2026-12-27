@@ -112,7 +112,7 @@ void main() {
     expect(connectableAgentById('codex')!.guide, contains('不是普通轮询成员'));
     expect(connectableAgentById('codex')!.guide, contains('bearer_token_env_var'));
     expect(connectableAgentById('codex')!.guide, contains('SDK/app-server'));
-    expect(VENDOR_LOGOS['codex'], 'assets/vendor/logo-chatgpt.png');
+    expect(VENDOR_LOGOS['codex'], 'assets/vendor/logo-codex.png');
   });
 
   test('agent 不进连接器目录, 连接器页只留第三方应用', () {

@@ -25,11 +25,42 @@ String agentStateLabel(AgentState s) {
 bool hasFreshHeartbeat(Agent agent, {DateTime? now}) {
   final String hb = agent.heartbeatStatus.toLowerCase();
   if (hb != 'working' && hb != 'blocked') return false;
+  return hasFreshHeartbeatAt(agent, now: now);
+}
+
+/// 心跳时间本身是否新鲜 (不看状态): idle/done 新鲜心跳说明成员
+/// 刚报过空闲, 旧 working 任务状态已过期, 不许假运行。
+bool hasFreshHeartbeatAt(Agent agent, {DateTime? now}) {
   final DateTime? at = agent.heartbeatAt;
   if (at == null) return false;
   final Duration age = (now ?? DateTime.now()).toUtc().difference(at.toUtc());
   return age >= const Duration(minutes: -5) &&
       age <= const Duration(minutes: 35);
+}
+
+/// 当前任务标签: 心跳 progress 优先 (主聊忙碌为通用「处理主人任务」),
+/// 其次心跳 attempt / 租约 attempt。空 = 没带当前任务。
+String currentTaskLabel(Agent agent) {
+  if (agent.heartbeatProgress.trim().isNotEmpty) {
+    return agent.heartbeatProgress.trim();
+  }
+  if (agent.heartbeatAttemptId.isNotEmpty) return agent.heartbeatAttemptId;
+  return agent.leaseAttemptId;
+}
+
+/// 最后心跳相对时间文案 (无心跳用 lastSeen); 都没有返回空串。
+String lastHeartbeatLabel(Agent agent, {DateTime? now}) {
+  final DateTime? at = agent.heartbeatAt ?? agent.lastSeenAt;
+  if (at == null) return '';
+  final Duration age = (now ?? DateTime.now()).toUtc().difference(at.toUtc());
+  if (age < const Duration(minutes: 1)) return tr('心跳刚刚');
+  if (age < const Duration(hours: 1)) {
+    return trf('心跳 {0} 分钟前', <Object?>[age.inMinutes]);
+  }
+  if (age < const Duration(days: 1)) {
+    return trf('心跳 {0} 小时前', <Object?>[age.inHours]);
+  }
+  return trf('心跳 {0} 天前', <Object?>[age.inDays]);
 }
 
 /// 是否持有未到期租约: 须有任务且到期时间存在且未到期。
@@ -67,12 +98,35 @@ AgentState deriveAgentState(
   final bool working = tasks.any(
     (TaskItem t) => t.agentId == agent.agentId && t.status == 'working',
   );
-  if (working) return AgentState.running;
-  // 队员在自己会话/Crosswalk 忙时没有 Hub working 任务, 靠 fleet 心跳
-  // (G-35 working/blocked, 最长 30 分钟一报) 和未到期租约判定忙碌,
-  // 否则三人都在干活却全显示空闲。心跳过期不算忙, 防旧状态冒充。
-  // 心跳不新鲜时下沉到租约分支, 不得直接判 running。
-  if (hasFreshHeartbeat(agent, now: now)) return AgentState.running;
-  if (hasActiveLease(agent, now: now)) return AgentState.running;
+  // 在线真实性 (主人 2026-12-27): 运行中必须带当前任务 + 最后心跳,
+  // 超时自动降空闲/离线, 不许假运行。自报 working 心跳已过期
+  // (>35min), 或刚报 idle/done, 都说明旧 working 任务状态过期,
+  // 即使 keepalive 让 presence 还在线也不判运行。
+  final String hb = agent.heartbeatStatus.toLowerCase();
+  final bool hbStaleWorking = (hb == 'working' || hb == 'blocked') &&
+      !hasFreshHeartbeatAt(agent, now: now);
+  final bool hbFreshIdle =
+      (hb == 'idle' || hb == 'done') && hasFreshHeartbeatAt(agent, now: now);
+  if (working && !hbStaleWorking && !hbFreshIdle) {
+    // Hub working 任务 = 当前任务; presence online 本身以
+    // last_seen 新鲜为据。旧 Hub 无 presence 时要新鲜心跳/租约作证。
+    if (agent.presenceState == 'online' ||
+        hasFreshHeartbeat(agent, now: now) ||
+        hasActiveLease(agent, now: now)) {
+      return AgentState.running;
+    }
+    return AgentState.idle;
+  }
+  // 无 Hub working 任务时靠 fleet 心跳: 必须新鲜且带当前任务
+  // (progress/attempt), 光自报 working 不带任务不判运行。
+  // 主聊派任务同步忙碌走 progress=「处理主人任务」通用标签,
+  // 不露内容, 结束报 idle 自动空闲, 超时同样降空闲。
+  if (hasFreshHeartbeat(agent, now: now) &&
+      currentTaskLabel(agent).isNotEmpty) {
+    return AgentState.running;
+  }
+  if (hasActiveLease(agent, now: now) && !hbFreshIdle) {
+    return AgentState.running;
+  }
   return AgentState.idle;
 }
