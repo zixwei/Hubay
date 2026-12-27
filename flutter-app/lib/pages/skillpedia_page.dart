@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api_client.dart';
@@ -40,6 +41,8 @@ class _SkillpediaPageState extends ConsumerState<SkillpediaPage> {
 
   /// 自动推荐勾选 (默认不勾选): 勾选后派单时平台自动搜 Skillpedia
   /// 把技能推荐给被指令的 agent, 危险技能带警告标注; 不勾选不推荐。
+  int _limit = 30;
+  String _sortMode = 'score';
   bool _autoRecommend = false;
   bool _autoRecommendSaving = false;
 
@@ -192,6 +195,7 @@ class _SkillpediaPageState extends ConsumerState<SkillpediaPage> {
           .searchSkills(
             query: _queryController.text,
             category: _categoryController.text,
+            limit: _limit,
           );
       if (!mounted || mySeq != _requestSeq) return;
       setState(() {
@@ -235,6 +239,86 @@ class _SkillpediaPageState extends ConsumerState<SkillpediaPage> {
     );
   }
 
+  List<SkillEntry> get _sortedResults {
+    final List<SkillEntry> out = List<SkillEntry>.of(_results);
+    switch (_sortMode) {
+      case 'stars':
+        out.sort((a, b) => (b.stars ?? -1).compareTo(a.stars ?? -1));
+      case 'name':
+        out.sort((a, b) => a.displayName.compareTo(b.displayName));
+      default:
+        out.sort((a, b) => (b.score ?? 0).compareTo(a.score ?? 0));
+    }
+    return out;
+  }
+
+  Future<void> _showInstalled() async {
+    try {
+      final List<SkillInstallRecord> installs =
+          await ref.read(apiClientProvider).listInstalledSkills();
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (BuildContext ctx) => AlertDialog(
+          title: Text(trf('已装清单 ({0})', <Object?>[installs.length])),
+          content: SizedBox(
+            width: 520,
+            child: installs.isEmpty
+                ? Text(tr('还没有已装技能'))
+                : SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        for (final SkillInstallRecord r in installs)
+                          ListTile(
+                            title: Text(r.slug),
+                            subtitle: Text(r.agentId),
+                            trailing: TextButton(
+                              onPressed: () async {
+                                Navigator.of(ctx).pop();
+                                try {
+                                  final int removed = await ref
+                                      .read(apiClientProvider)
+                                      .uninstallSkill(r.slug,
+                                          agentId: r.agentId);
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context)
+                                        .showSnackBar(SnackBar(
+                                            content: Text(trf(
+                                                '已卸载 {0} 条安装记录',
+                                                <Object?>[removed]))));
+                                  }
+                                } catch (e) {
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context)
+                                        .showSnackBar(SnackBar(
+                                            content: Text(
+                                                skillpediaErrorText(e))));
+                                  }
+                                }
+                              },
+                              child: Text(tr('卸载')),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+          ),
+          actions: <Widget>[
+            TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: Text(tr('关闭'))),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(skillpediaErrorText(e))));
+      }
+    }
+  }
+
   List<String> get _knownCategories {
     final Set<String> seen = <String>{};
     for (final SkillEntry e in _results) {
@@ -255,6 +339,11 @@ class _SkillpediaPageState extends ConsumerState<SkillpediaPage> {
             title: 'Skillpedia',
             subtitle: tr('不用跳网站, 在 Hubay 里直接搜技能、看星标和风险、点开看全文、一键装到全舰队。'),
             actions: <Widget>[
+              OutlinedButton.icon(
+                onPressed: _showInstalled,
+                icon: const Icon(Icons.inventory_2_outlined),
+                label: Text(tr('已装清单')),
+              ),
               IconButton(
                 tooltip: tr('刷新清单'),
                 onPressed: _loading || _refreshing
@@ -348,6 +437,16 @@ class _SkillpediaPageState extends ConsumerState<SkillpediaPage> {
                 onPressed: _searching ? null : _clear,
                 child: Text(tr('清空')),
               ),
+              DropdownButton<String>(
+                value: _sortMode,
+                items: <DropdownMenuItem<String>>[
+                  DropdownMenuItem(value: 'score', child: Text(tr('相关度'))),
+                  DropdownMenuItem(value: 'stars', child: Text(tr('星标'))),
+                  DropdownMenuItem(value: 'name', child: Text(tr('名称'))),
+                ],
+                onChanged: (String? v) =>
+                    setState(() => _sortMode = v ?? 'score'),
+              ),
             ],
           ),
           if (_knownCategories.isNotEmpty) ...<Widget>[
@@ -425,9 +524,20 @@ class _SkillpediaPageState extends ConsumerState<SkillpediaPage> {
         const SizedBox(height: AppSpacing.sm),
         Expanded(
           child: ListView.builder(
-            itemCount: _results.length,
+            itemCount: _sortedResults.length + (_results.length < _total && _limit < 100 ? 1 : 0),
             itemBuilder: (BuildContext context, int i) {
-              final SkillEntry entry = _results[i];
+              if (i >= _sortedResults.length) {
+                return Center(
+                  child: OutlinedButton(
+                    onPressed: () {
+                      setState(() => _limit = (_limit + 30).clamp(1, 100));
+                      _search();
+                    },
+                    child: Text(tr('加载更多')),
+                  ),
+                );
+              }
+              final SkillEntry entry = _sortedResults[i];
               return Card(
                 margin: const EdgeInsets.only(bottom: AppSpacing.sm),
                 child: ListTile(
@@ -495,7 +605,21 @@ class _SkillpediaPageState extends ConsumerState<SkillpediaPage> {
                       ),
                     ],
                   ),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: <Widget>[
+                    IconButton(
+                      tooltip: tr('复制 slug'),
+                      onPressed: () async {
+                        await Clipboard.setData(
+                            ClipboardData(text: entry.slug));
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(tr('已复制 slug'))));
+                        }
+                      },
+                      icon: const Icon(Icons.copy_outlined, size: 18),
+                    ),
+                    const Icon(Icons.chevron_right),
+                  ]),
                   onTap: () => _openSkill(entry),
                 ),
               );
@@ -669,6 +793,66 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
     }
   }
 
+  Future<void> _uninstall() async {
+    setState(() => _installing = true);
+    try {
+      final int removed = await ref
+          .read(apiClientProvider)
+          .uninstallSkill(widget.entry.slug);
+      if (mounted) {
+        setState(() {
+          _installedAgents = null;
+          _installNote =
+              trf('已卸载 {0} 条安装记录。', <Object?>[removed]);
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _installNote = skillpediaErrorText(e));
+    } finally {
+      if (mounted) setState(() => _installing = false);
+    }
+  }
+
+  Future<void> _installToAgent() async {
+    final TextEditingController ctl = TextEditingController();
+    final String? agentId = await showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(tr('按 agent 装')),
+        content: TextField(
+          controller: ctl,
+          autofocus: true,
+          decoration: InputDecoration(labelText: tr('agent_id')),
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(tr('取消'))),
+          FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(ctl.text.trim()),
+              child: Text(tr('安装'))),
+        ],
+      ),
+    );
+    if (agentId == null || agentId.isEmpty || !mounted) return;
+    final SkillEntry entry = _detail?.skill ?? widget.entry;
+    setState(() => _installing = true);
+    try {
+      final List<SkillInstallRecord> installs = await ref
+          .read(apiClientProvider)
+          .installSkill(entry.slug,
+              agentId: agentId);
+      if (mounted) {
+        setState(() => _installNote =
+            trf('已装到 {0} ({1} 条)。', <Object?>[agentId, installs.length]));
+      }
+    } catch (e) {
+      if (mounted) setState(() => _installNote = skillpediaErrorText(e));
+    } finally {
+      if (mounted) setState(() => _installing = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
@@ -756,6 +940,38 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
                         const SizedBox(height: AppSpacing.xs),
                         Text(skillStarsNotice,
                             style: theme.textTheme.bodySmall),
+                        const SizedBox(height: AppSpacing.sm),
+                        Wrap(spacing: AppSpacing.sm, children: <Widget>[
+                          OutlinedButton.icon(
+                            onPressed: _loading ? null : _load,
+                            icon: const Icon(Icons.refresh),
+                            label: Text(tr('刷新详情')),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              await Clipboard.setData(ClipboardData(
+                                  text: widget.entry.slug));
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                        content: Text(tr('已复制 slug'))));
+                              }
+                            },
+                            icon: const Icon(Icons.copy_outlined),
+                            label: Text(tr('复制 slug/分享')),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _installing ? null : _uninstall,
+                            icon: const Icon(Icons.delete_outline),
+                            label: Text(tr('卸载 (全舰队)')),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed:
+                                _installing ? null : _installToAgent,
+                            icon: const Icon(Icons.person_outline),
+                            label: Text(tr('按 agent 装')),
+                          ),
+                        ]),
                         const SizedBox(height: AppSpacing.sm),
                         Row(
                           children: <Widget>[

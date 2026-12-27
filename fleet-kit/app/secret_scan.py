@@ -133,6 +133,49 @@ def scan_text(text):
     return sorted(hits, key=lambda h: (h[1], h[0]))
 
 
+def redact_text(text):
+    """Replace every hit candidate with [redacted]; non-hit text is
+    returned unchanged. Same patterns and hit rule as scan_text, so
+    the log/write exits and the scanner can never drift apart. The
+    original value never appears in the output."""
+    if not text:
+        return text
+    spans = []
+    for name, regex, groups in _PATTERNS:
+        for match in regex.finditer(text):
+            candidate, quoted = _candidate(match, groups)
+            if name in ("notion_token", "notion_secret",
+                        "google_secret", "google_token",
+                        "private_key", "bearer"):
+                hit = candidate is not None and \
+                    candidate not in PLACEHOLDERS
+            else:
+                hit = _is_hit(candidate, quoted)
+            if not hit or candidate is None:
+                continue
+            # Locate the candidate inside the match for replacement;
+            # bearer/private-key style hits redact the whole match
+            # tail value, assignment hits redact only the value.
+            start = match.group(0).find(candidate)
+            if start < 0:
+                spans.append(match.span())
+            else:
+                spans.append((match.start() + start,
+                              match.start() + start + len(candidate)))
+    if not spans:
+        return text
+    spans.sort()
+    out, pos = [], 0
+    for start, end in spans:
+        if start < pos:
+            continue
+        out.append(text[pos:start])
+        out.append("[redacted]")
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def scan_paths(paths, root="."):
     """Scan files/dirs; exact exempt relpaths skipped, nothing else."""
     root = Path(root)

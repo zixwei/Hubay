@@ -31,6 +31,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   String? _error;
   GlobalSearchResult? _result;
   Timer? _debounce;
+  final Set<String> _typeFilter = <String>{};
+  String _sortMode = 'relevance';
+  int _limit = 20;
+  final List<String> _history = <String>[];
 
   /// 搜索竞态: 只认最后一次请求的结果, 慢的旧请求回来不覆盖新结果。
   int _requestSeq = 0;
@@ -66,8 +70,16 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _error = null;
     });
     try {
-      final GlobalSearchResult result =
-          await ref.read(apiClientProvider).globalSearch(query: query);
+      final GlobalSearchResult result = await ref
+          .read(apiClientProvider)
+          .globalSearch(
+              query: query,
+              types: _typeFilter.isEmpty ? null : _typeFilter.toList(),
+              limit: _limit);
+      if (!_history.contains(query)) {
+        _history.insert(0, query);
+        if (_history.length > 10) _history.removeLast();
+      }
       if (!mounted || seq != _requestSeq) return;
       setState(() {
         _result = result;
@@ -82,6 +94,20 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         _searching = false;
       });
     }
+  }
+
+  List<SearchHit> _sortedHits(List<SearchHit> hits) {
+    if (_sortMode == 'relevance') return hits;
+    final List<SearchHit> sorted = List<SearchHit>.of(hits);
+    sorted.sort((SearchHit a, SearchHit b) {
+      final DateTime? at = a.createdAt;
+      final DateTime? bt = b.createdAt;
+      if (at == null && bt == null) return 0;
+      if (at == null) return 1;
+      if (bt == null) return -1;
+      return _sortMode == 'newest' ? bt.compareTo(at) : at.compareTo(bt);
+    });
+    return sorted;
   }
 
   void _clear() {
@@ -112,12 +138,18 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         ),
       ));
     } else if (hit.type == 'file' && hit.fileId.isNotEmpty) {
-      // 文件页是共享文件库列表 (按时间倒序), 命中文件在列表里可下载/删除。
+      // A3: 带 highlightFileId 进文件页定位高亮该文件。
       unawaited(Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) => const Scaffold(body: SafeArea(child: FilesPage())),
+          builder: (_) => Scaffold(
+              body: SafeArea(child: FilesPage(highlightFileId: hit.fileId))),
         ),
       ));
+    } else {
+      // A2: 未知类型/空 id 不再静默无反应。
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('这条结果暂时打不开 (类型或编号缺失)'))),
+      );
     }
   }
 
@@ -170,6 +202,51 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               ),
             ],
           ),
+          const SizedBox(height: AppSpacing.sm),
+          Wrap(spacing: AppSpacing.sm, children: <Widget>[
+            for (final (String value, String label) in <(String, String)>[
+              ('task', tr('任务')),
+              ('task_message', tr('任务消息')),
+              ('group_message', tr('群聊消息')),
+              ('file', tr('文件')),
+            ])
+              FilterChip(
+                label: Text(label),
+                selected: _typeFilter.contains(value),
+                onSelected: (bool v) {
+                  setState(() {
+                    if (v) {
+                      _typeFilter.add(value);
+                    } else {
+                      _typeFilter.remove(value);
+                    }
+                  });
+                  if (_queryController.text.trim().isNotEmpty) _search();
+                },
+              ),
+            DropdownButton<String>(
+              value: _sortMode,
+              items: <DropdownMenuItem<String>>[
+                DropdownMenuItem(value: 'relevance', child: Text(tr('相关度'))),
+                DropdownMenuItem(value: 'newest', child: Text(tr('最新'))),
+                DropdownMenuItem(value: 'oldest', child: Text(tr('最早'))),
+              ],
+              onChanged: (String? v) =>
+                  setState(() => _sortMode = v ?? 'relevance'),
+            ),
+          ]),
+          if (_history.isNotEmpty && !_searched)
+            Wrap(spacing: AppSpacing.sm, children: <Widget>[
+              Text(tr('搜索历史: ')),
+              for (final String h in _history)
+                ActionChip(
+                  label: Text(h),
+                  onPressed: () {
+                    _queryController.text = h;
+                    _search();
+                  },
+                ),
+            ]),
           const SizedBox(height: AppSpacing.md),
           Expanded(child: _buildBody(theme)),
         ],
@@ -245,7 +322,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               ],
             ),
           ),
-          for (final SearchHit hit in group.value)
+          for (final SearchHit hit in _sortedHits(group.value))
             Card(
               child: ListTile(
                 key: Key('search-hit-${hit.type}-${hit.id}'),

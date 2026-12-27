@@ -28,6 +28,7 @@ const Map<String, String> hubOAuthProviderByConnectorId =
 typedef HubOAuthGet = Future<Map<String, dynamic>> Function(String path);
 typedef HubOAuthPost = Future<Map<String, dynamic>> Function(
     String path, Object? data);
+typedef HubOAuthDelete = Future<Map<String, dynamic>> Function(String path);
 
 class HubOAuthBinding {
   const HubOAuthBinding({
@@ -37,6 +38,10 @@ class HubOAuthBinding {
     required this.countsAsConnected,
     this.tokenVersion = 0,
     this.updatedAt = 0,
+    this.origin = '',
+    this.scopePolicy = '',
+    this.refreshStatus = '',
+    this.expiresAt,
   });
 
   final String provider;
@@ -49,6 +54,18 @@ class HubOAuthBinding {
   /// which is how the sign-in poll sees it.
   final int tokenVersion;
   final num updatedAt;
+
+  /// audit-s3 回显合并: Hub 原样透出的来源/策略/刷新状态。
+  /// origin: oauth / paste / advanced; paste 与 advanced
+  /// countsAsConnected 恒 false, UI 必须标明不计已连接。
+  final String origin;
+  final String scopePolicy;
+  final String refreshStatus;
+  final num? expiresAt;
+
+  bool get needsReauth =>
+      refreshStatus == 'needs_reauth' || refreshStatus == 'lost';
+  bool get isFallback => !countsAsConnected;
 
   static HubOAuthBinding? fromJson(dynamic raw) {
     if (raw is! Map) return null;
@@ -65,6 +82,13 @@ class HubOAuthBinding {
       tokenVersion:
           raw['token_version'] is num ? (raw['token_version'] as num).toInt() : 0,
       updatedAt: raw['updated_at'] is num ? raw['updated_at'] as num : 0,
+      origin: raw['origin'] is String ? raw['origin'] as String : '',
+      scopePolicy:
+          raw['scope_policy'] is String ? raw['scope_policy'] as String : '',
+      refreshStatus: raw['refresh_status'] is String
+          ? raw['refresh_status'] as String
+          : (raw['needs_reauth'] == true ? 'needs_reauth' : ''),
+      expiresAt: raw['expires_at'] is num ? raw['expires_at'] as num : null,
     );
   }
 }
@@ -73,11 +97,13 @@ class HubOAuthFlow {
   HubOAuthFlow({
     required HubOAuthGet get,
     required HubOAuthPost post,
+    HubOAuthDelete? delete,
     BrowserLauncher? launchBrowser,
     Duration pollInterval = const Duration(seconds: 2),
     Duration timeout = const Duration(minutes: 5),
   })  : _get = get,
         _post = post,
+        _delete = delete,
         _launchBrowser = launchBrowser ?? launchSystemBrowser,
         _pollInterval = pollInterval,
         _timeout = timeout;
@@ -87,12 +113,14 @@ class HubOAuthFlow {
     return HubOAuthFlow(
       get: (String path) => api.get(path),
       post: (String path, Object? data) => api.post(path, data: data),
+      delete: (String path) => api.delete(path),
       launchBrowser: launchBrowser,
     );
   }
 
   final HubOAuthGet _get;
   final HubOAuthPost _post;
+  final HubOAuthDelete? _delete;
   final BrowserLauncher _launchBrowser;
   final Duration _pollInterval;
   final Duration _timeout;
@@ -128,6 +156,55 @@ class HubOAuthFlow {
           HubOAuthBinding.fromJson(row)!,
     ];
   }
+
+  /// audit-s3 #2: Hub 断开。返回 {disconnected, revoke_status},
+  /// revoke_status 由 UI 如实回显 (未测得撤销不说已撤销)。
+  Future<Map<String, dynamic>> disconnect(
+      String provider, String account) async {
+    final HubOAuthDelete? delete = _delete;
+    if (delete == null) {
+      throw StateError('HubOAuthFlow delete not wired');
+    }
+    return delete(
+        '/oauth/$provider/binding?account=${Uri.encodeQueryComponent(account)}');
+  }
+
+  /// audit-s3 #3: 手动刷新。needs_reauth 时 Hub 回 409
+  /// oauth_reauth_required, UI 据此露重新授权入口。
+  Future<Map<String, dynamic>> refresh(String provider, String account) =>
+      _post('/oauth/$provider/refresh',
+          <String, dynamic>{'account': account});
+
+  /// audit-s3 #4: 手动令牌备路接 Hub (只读, 24h)。account 由
+  /// 用户在弹窗里填, 令牌只发 Hub 信封, 本机不存、不回显。
+  Future<Map<String, dynamic>> pasteToken(
+          String provider, String account, String token) =>
+      _post('/oauth/$provider/paste-token',
+          <String, dynamic>{'account': account, 'token': token});
+
+  /// audit-s3 #5: 长期凭据高级备选接 Hub。Hub 回
+  /// counts_as_connected=false, UI 标不计已连接。
+  Future<Map<String, dynamic>> advancedCredential(
+          String provider, String account, String credential) =>
+      _post('/oauth/$provider/advanced-credential',
+          <String, dynamic>{'account': account, 'token': credential});
+
+  /// audit-s3 #6/#7: 管理员密钥切换。secret 只进请求体发 Hub,
+  /// 本机不存、不回显、不打日志; 状态读不带 secret/hash。
+  Future<Map<String, dynamic>> secretSwitchStatus(String provider) =>
+      _get('/oauth/$provider/secret-switch');
+
+  Future<Map<String, dynamic>> secretSwitch(
+          String provider, String oldSecret, String newSecret) =>
+      _post('/oauth/$provider/secret-switch', <String, dynamic>{
+        'old_secret': oldSecret,
+        'new_secret': newSecret,
+      });
+
+  Future<Map<String, dynamic>> secretRollback(
+          String provider, String secret) =>
+      _post('/oauth/$provider/secret-rollback',
+          <String, dynamic>{'secret': secret});
 
   /// Start on the Hub, open the authorize URL, poll bindings
   /// for this provider's oauth binding to appear OR change

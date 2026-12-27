@@ -37,6 +37,8 @@ class _FakeFilesApiClient extends ApiClient {
   );
   Object? listError;
   final List<String> deletedIds = <String>[];
+  final List<String> attemptedIds = <String>[];
+  final Set<String> failIds = <String>{};
 
   @override
   Future<SharedFilesSnapshot> listSharedFiles({String? projectId}) async {
@@ -61,6 +63,8 @@ class _FakeFilesApiClient extends ApiClient {
 
   @override
   Future<void> deleteSharedFile(String fileId) async {
+    attemptedIds.add(fileId);
+    if (failIds.contains(fileId)) throw StateError('boom');
     deletedIds.add(fileId);
     snapshot = SharedFilesSnapshot(
       files: snapshot.files
@@ -176,6 +180,32 @@ void main() {
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
     expect(client.deletedIds, <String>['f-1']);
+    expect(find.text('报告.txt'), findsNothing);
+    expect(find.text('photo.png'), findsOneWidget);
+  });
+  testWidgets('批量删除: 取消零调用, 部分失败报失败数', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final _FakeFilesApiClient client = _FakeFilesApiClient()
+      ..failIds.add('f-2');
+    await tester.pumpWidget(_wrap(client));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Checkbox).at(0));
+    await tester.tap(find.byType(Checkbox).at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('批量删除 (2)'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('无法恢复'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(client.attemptedIds, isEmpty);
+    await tester.tap(find.text('批量删除 (2)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(client.deletedIds, <String>['f-1']);
+    expect(find.text('已批量删除 1 个文件, 1 个失败'), findsOneWidget);
     expect(find.text('报告.txt'), findsNothing);
     expect(find.text('photo.png'), findsOneWidget);
   });

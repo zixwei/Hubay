@@ -741,11 +741,19 @@ from app.routers import adapters as _adapters_router
 from app.routers import dispatch_score as _dispatch_score_router
 from app.routers import inbox as _inbox_router
 from app.routers import plugins as _plugins_router
+from app.routers import audit_s3_connectors as _s3c
+from app.routers import audit_s3_perms as _s3p
+from app.routers import audit_s3_secrets as _s3s
+from app.routers import audit_s3_thirdparty as _s3t
 
 app.include_router(_inbox_router.router)
 app.include_router(_dispatch_score_router.router)
 app.include_router(_adapters_router.router)
 app.include_router(_plugins_router.router)
+app.include_router(_s3c.router)
+app.include_router(_s3p.router)
+app.include_router(_s3s.router)
+app.include_router(_s3t.router)
 logger = logging.getLogger("agent_fleet_hub")
 
 
@@ -1841,6 +1849,8 @@ _VAULT_ERROR_STATUS = {
     "managed_secret": 400,
     "managed_secret_expiry": 400,
     "managed_secret_delete_protected": 409,
+    "managed_secret_rename_protected": 409,
+    "secret_name_exists": 409,
     "secret_vault_unavailable": 503,
     "secret_decrypt_failed": 503,
 }
@@ -2171,6 +2181,24 @@ class SecretExpiryIn(BaseModel):
     # explicit null clears it. Absent is refused, so a client bug
     # cannot silently clear a timer the owner set.
     validity_days: object = None
+
+
+class SecretRenameIn(BaseModel):
+    new_name: object = None
+
+
+@app.put("/secrets/{name}/rename")
+def rename_secret(name: str, body: SecretRenameIn,
+                  auth=Depends(require_tenant_auth)):
+    try:
+        meta = vault_service.rename_secret(
+            auth["tenant_id"], name, body.new_name)
+    except vault_service.VaultError as exc:
+        raise _vault_http(exc)
+    audit.record(auth["tenant_id"], "secret.rename", meta["name"],
+                 {"old_name": name,
+                  "principal": audit.principal(auth)})
+    return meta
 
 
 @app.put("/secrets/{name}/expiry")
@@ -3877,6 +3905,7 @@ def list_tasks(
     limit: int = Query(default=50, ge=1, le=500),
     before_task_id: str | None = None,
     updated_after: str | None = None,
+    q: str | None = Query(default=None, max_length=200),
     auth=Depends(require_api_key),
 ):
     # #qela9z: tenant key sees its whole tenant; an agent credential
@@ -3913,15 +3942,16 @@ def list_tasks(
             project_id=clean_pid,
             limit=limit + 1 if updated_cursor else limit,
             before_task_id=before_task_id, with_cursor=True,
-            updated_after=updated_cursor,
+            updated_after=updated_cursor, query=(q or "").strip() or None,
         )
         total = orchestration.count_tasks_filtered(
             auth["tenant_id"], group_id=group_id,
-            participant_agent_id=auth.get("agent_id"), project_id=clean_pid)
+            participant_agent_id=auth.get("agent_id"), project_id=clean_pid,
+            query=(q or "").strip() or None)
         remaining = orchestration.count_tasks_filtered(
             auth["tenant_id"], group_id=group_id,
             participant_agent_id=auth.get("agent_id"), project_id=clean_pid,
-            before_task_id=before_task_id)
+            before_task_id=before_task_id, query=(q or "").strip() or None)
     except ValueError:
         raise HTTPException(status_code=422, detail="invalid cursor")
     if updated_cursor:
@@ -4028,37 +4058,23 @@ def delete_task(task_id: str, auth=Depends(require_tenant_auth)):
     return {"deleted": task_id}
 
 
-@app.post("/tasks/batch-archive")
-def batch_archive_tasks(body: TaskBatchIn, archived: bool = True,
-                        auth=Depends(require_tenant_auth)):
-    done = [tid for tid in body.task_ids
-            if _archive_one(tid, auth["tenant_id"], archived)]
-    return {"archived" if archived else "unarchived": done,
-            "skipped": [t for t in body.task_ids if t not in done]}
-
-
-@app.post("/tasks/batch-delete")
-def batch_delete_tasks(body: TaskBatchIn, auth=Depends(require_tenant_auth)):
-    done = [tid for tid in body.task_ids
-            if _delete_one(tid, auth["tenant_id"])]
-    return {"deleted": done,
-            "skipped": [t for t in body.task_ids if t not in done]}
-
-
-
-# --- Task edit / reassign (audit S1b): non-terminal only ---
-# Permission: tenant (owner) key, or the agent who created the task.
-# A participant who is not the creator (incl. the assignee) gets 403;
+# --- Task edit / assign (audit S1 + section2 dedupe, #474 merge) ---
+# One survivor each: PATCH /tasks/{id} (title/body/acceptance) and
+# POST /tasks/{id}/assign (reassign semantics: status reset,
+# ledger + delivery in one transaction). Permission is the stricter
+# side: tenant (owner) key, or the agent who created the task. A
+# participant who is not the creator (incl. the assignee) gets 403;
 # a non-participant agent and any cross-tenant id get the same 404
-# as GET /tasks/{id}, so existence never leaks. Terminal tasks are
-# 409: completed work moves on via relay, failed/cancelled is final.
+# as GET /tasks/{id}, so existence never leaks. Archived or
+# terminal (completed/failed/cancelled) tasks are 409.
 
 class TaskPatchIn(BaseModel):
     title: str | None = Field(default=None, max_length=512)
     body: str | None = Field(default=None, max_length=20000)
+    acceptance_criteria: str | None = Field(default=None, max_length=5000)
 
 
-class TaskReassignIn(BaseModel):
+class TaskAssignIn(BaseModel):
     agent_id: str = Field(min_length=1)
     reason: str | None = Field(default=None, max_length=2000)
     level: str | None = Field(default=None,
@@ -4076,6 +4092,8 @@ def _task_for_edit(auth, task_id: str) -> dict:
                 status_code=403,
                 detail="only the owner or the task creator may edit "
                        "or reassign this task")
+    if task.get("archived_at"):
+        raise HTTPException(status_code=409, detail="task archived")
     if str(task["status"]).lower() in db.TERMINAL_TASK_STATUSES:
         raise HTTPException(
             status_code=409,
@@ -4088,29 +4106,37 @@ def _task_for_edit(auth, task_id: str) -> dict:
 @app.patch("/tasks/{task_id}")
 def edit_task(task_id: str, body: TaskPatchIn,
               auth=Depends(require_api_key)):
-    """Edit title and/or body of a non-terminal task. Title updates
-    the row; body appends a fresh task.body message (the original
-    body stays in history) and wakes the assignee."""
+    """Edit title/acceptance (row) and/or body (appended task.body
+    message; original stays in history) of a non-terminal task."""
     task = _task_for_edit(auth, task_id)
     title = mcp_policy.clean_surrogates(body.title).strip() \
         if body.title is not None else None
     text = mcp_policy.clean_surrogates(body.body).strip() \
         if body.body is not None else None
-    if not title and not text:
+    acceptance = mcp_policy.clean_surrogates(
+        body.acceptance_criteria) \
+        if body.acceptance_criteria is not None else None
+    fields = {}
+    if title:
+        fields["title"] = title
+    if acceptance is not None:
+        fields["acceptance_criteria"] = acceptance
+    if not fields and not text:
         raise HTTPException(
             status_code=400,
-            detail="nothing to update: pass a non-empty title or body")
+            detail="nothing to update: pass a non-empty title, "
+                   "body or acceptance_criteria")
     changed = []
-    if title and title != task["title"]:
+    if fields:
         updated, err = db.update_task_fields(
-            auth["tenant_id"], task_id, title=title)
+            auth["tenant_id"], task_id, fields)
         if err == "terminal":
             raise HTTPException(status_code=409,
                                 detail="task became terminal")
         if updated is None:
             raise HTTPException(status_code=404, detail="task not found")
         task = updated
-        changed.append("title")
+        changed.extend(sorted(fields))
     if text:
         sender = auth.get("agent_id") or "console"
         result = bus.send(
@@ -4138,14 +4164,15 @@ def edit_task(task_id: str, body: TaskPatchIn,
                 level=_resolve_wake_level(None, sender))
     audit.record(auth["tenant_id"], "task.edit", task_id, {
         "task_id": task_id, "changed_fields": changed,
+        "fields": changed,
         "principal": audit.principal(auth),
     })
     return _with_participants(db.get_task(task_id))
 
 
-@app.post("/tasks/{task_id}/reassign")
-def reassign_task(task_id: str, body: TaskReassignIn,
-                  auth=Depends(require_api_key)):
+@app.post("/tasks/{task_id}/assign")
+def assign_task(task_id: str, body: TaskAssignIn,
+                auth=Depends(require_api_key)):
     """Move a non-terminal task to another Active agent in the same
     tenant: status resets to submitted, ledger + dispatch delivery
     land with the flip, the new assignee is woken. Completed tasks
@@ -4153,14 +4180,11 @@ def reassign_task(task_id: str, body: TaskReassignIn,
     task = _task_for_edit(auth, task_id)
     new_agent_id = mcp_policy.clean_surrogates(body.agent_id).strip()
     agent = db.get_agent(new_agent_id, tenant_id=auth["tenant_id"])
-    if not agent:
-        raise HTTPException(
-            status_code=400, detail=f"agent {new_agent_id} not found")
-    if agent["status"] != "Active":
+    if not agent or agent.get("status") != "Active":
         raise HTTPException(
             status_code=400,
-            detail=f"agent {new_agent_id} is {agent['status']}, "
-                   "not Active")
+            detail="agent not found or not Active")
+    _assert_member_can_accept(auth["tenant_id"], new_agent_id)
     if task.get("project_id"):
         proj = db.get_project(auth["tenant_id"], task["project_id"])
         if proj is not None and \
@@ -4184,9 +4208,9 @@ def reassign_task(task_id: str, body: TaskReassignIn,
             raise HTTPException(status_code=409,
                                 detail="task became terminal")
         raise HTTPException(status_code=404, detail="task not found")
-    audit.record(auth["tenant_id"], "task.reassign", task_id, {
-        "task_id": task_id, "from_agent_id": previous,
-        "to_agent_id": new_agent_id,
+    audit.record(auth["tenant_id"], "task.assign", task_id, {
+        "task_id": task_id, "from": previous, "to": new_agent_id,
+        "from_agent_id": previous, "to_agent_id": new_agent_id,
         "principal": audit.principal(auth),
     })
     wake_notify.notify(auth["tenant_id"], new_agent_id, "task_assigned",
@@ -4197,6 +4221,70 @@ def reassign_task(task_id: str, body: TaskReassignIn,
         prompt=f"Task reassigned to you: {updated['title']}",
         task_id=task_id, sender_agent_id=actor, level=level)
     return _with_participants(updated)
+
+
+@app.post("/tasks/{task_id}/copy")
+def copy_task(task_id: str, auth=Depends(require_tenant_auth)):
+    task = _get_task_for_tenant(task_id, auth["tenant_id"])
+    _assert_member_can_accept(auth["tenant_id"], task["agent_id"])
+    body_text = None
+    for message in db.list_messages(task_id):
+        payload = message.get("payload")
+        if message.get("event_type") == "task.body" \
+                and isinstance(payload, dict) \
+                and isinstance(payload.get("text"), str):
+            body_text = payload["text"]
+            break
+    copied = orchestration.create_task(
+        auth["tenant_id"], task["agent_id"], task["title"],
+        body=body_text,
+        task_class=task.get("task_class") or "REQUIRED",
+        acceptance_criteria=task.get("acceptance_criteria") or "",
+        project_id=task.get("project_id"))
+    audit.record(auth["tenant_id"], "task.copy", copied["task_id"],
+                 {"source_task_id": task_id, "principal": audit.principal(auth)})
+    wake_notify.notify(auth["tenant_id"], task["agent_id"], "task_assigned",
+                       task_id=copied["task_id"])
+    return copied
+
+
+@app.post("/tasks/{task_id}/retry")
+def retry_task(task_id: str, auth=Depends(require_tenant_auth)):
+    task = _get_task_for_tenant(task_id, auth["tenant_id"])
+    if task.get("archived_at"):
+        raise HTTPException(status_code=409, detail="task archived")
+    if task.get("status") != "failed":
+        raise HTTPException(status_code=409, detail="only failed tasks retry")
+    _assert_member_can_accept(auth["tenant_id"], task["agent_id"])
+    try:
+        previous, updated = orchestration.transition(
+            task_id, "submitted", reason="retry", acting_agent_id="console")
+    except orchestration.TransitionConflict as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    audit.record(auth["tenant_id"], "task.retry", task_id,
+                 {"from": previous, "attempt_count": updated.get("attempt_count"),
+                  "principal": audit.principal(auth)})
+    wake_notify.notify(auth["tenant_id"], task["agent_id"], "task_assigned",
+                       task_id=task_id)
+    return updated
+
+
+@app.post("/tasks/batch-archive")
+def batch_archive_tasks(body: TaskBatchIn, archived: bool = True,
+                        auth=Depends(require_tenant_auth)):
+    done = [tid for tid in body.task_ids
+            if _archive_one(tid, auth["tenant_id"], archived)]
+    return {"archived" if archived else "unarchived": done,
+            "skipped": [t for t in body.task_ids if t not in done]}
+
+
+@app.post("/tasks/batch-delete")
+def batch_delete_tasks(body: TaskBatchIn, auth=Depends(require_tenant_auth)):
+    done = [tid for tid in body.task_ids
+            if _delete_one(tid, auth["tenant_id"])]
+    return {"deleted": done,
+            "skipped": [t for t in body.task_ids if t not in done]}
+
 
 
 # --- Realtime step 1: task ledger + delivery ACK ---
@@ -6145,6 +6233,43 @@ def reconcile_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
     return workflow_service.get_run(run_id, auth["tenant_id"])
 
 
+def _run_control(run_id, action, auth):
+    try:
+        result = workflow_service.control_run(run_id, auth["tenant_id"], action)
+    except workflow_service.RunConflict as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    if result is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    audit.record(auth["tenant_id"], f"workflow.run.{action}", run_id,
+                 {"run_id": run_id, "principal": audit.principal(auth)})
+    return result
+
+
+@app.post("/workflow-runs/{run_id}/cancel")
+def cancel_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
+    return _run_control(run_id, "cancel", auth)
+
+
+@app.post("/workflow-runs/{run_id}/pause")
+def pause_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
+    return _run_control(run_id, "pause", auth)
+
+
+@app.post("/workflow-runs/{run_id}/resume")
+def resume_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
+    return _run_control(run_id, "resume", auth)
+
+
+@app.post("/workflow-runs/{run_id}/retry")
+def retry_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
+    return _run_control(run_id, "retry", auth)
+
+
+@app.delete("/workflow-runs/{run_id}")
+def delete_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
+    return _run_control(run_id, "delete", auth)
+
+
 # --- Group chat v0.1 (docs/group-chat-spec-v0.1.md) ---
 #
 # Create / list / get / messages / timeline take either key
@@ -7066,20 +7191,17 @@ def download_shared_file(file_id: str, auth=Depends(require_api_key)):
     )
 
 
-class FileRenameIn(BaseModel):
-    name: str = Field(min_length=1, max_length=512)
-
-
 @app.patch("/files/{file_id}")
-def rename_shared_file(file_id: str, body: FileRenameIn,
+def rename_shared_file(file_id: str, body: dict = Body(...),
                        auth=Depends(require_api_key)):
     """Rename display metadata only. Same visibility boundary as
     get/download/delete: cross-tenant and non-member project
-    materials are 404, archived project materials 409."""
+    materials are 404, archived project materials 409. A non-string
+    name is 400 via sanitize_filename, never 422/500 (#472 pin)."""
     row = _visible_file_row(auth, file_id, for_write=True)
     meta = _file_call(
         shared_file_service.rename_file, auth["tenant_id"], file_id,
-        body.name)
+        body.get("name") if isinstance(body, dict) else "")
     audit.record(auth["tenant_id"], "file.rename", file_id, {
         "tenant_id": auth["tenant_id"],
         "principal": audit.principal(auth),
@@ -7763,6 +7885,54 @@ def ops_metrics(format: str = Query("prometheus"),
     return PlainTextResponse(
         metrics_service.REGISTRY.render_prometheus(),
         media_type="text/plain; version=0.0.4")
+
+
+@app.post("/ops/backup")
+def ops_backup(auth=Depends(require_operator_auth)):
+    """Operator-only consistent SQLite backup (2026-12-27 backend
+    audit fix: backup.py existed with no callable entry).
+
+    Uses the SQLite online backup API via app.backup.create_backup
+    (never a bare copy of the live WAL file), then verifies sha256
+    + integrity + FK + audit chain before reporting success. The
+    destination is server-configured (AI_FLEET_BACKUP_DIR or
+    backups/ beside the DB); callers cannot supply a path, and the
+    response carries metadata only, no filesystem path. Restore is
+    deliberately not an endpoint: no automatic overwrite of the
+    live database."""
+    from pathlib import Path as _Path
+
+    from app import backup as backup_service
+
+    src = _Path(config.DATABASE_PATH)
+    dest_dir = _Path(config.BACKUP_DIR) if config.BACKUP_DIR \
+        else src.parent / "backups"
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    dest = dest_dir / f"hubay-backup-{stamp}.db"
+    try:
+        manifest = backup_service.create_backup(src, dest)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"backup failed: {exc.__class__.__name__}") from exc
+    audit.record("sys:operator", "ops.backup", dest.name, {
+        "sha256": manifest["sha256"],
+        "tables": len(manifest["tables"]),
+        "rows": sum(manifest["counts"].values()),
+    })
+    return {
+        "ok": True,
+        "name": dest.name,
+        "created_at": manifest["created_at"],
+        "sha256": manifest["sha256"],
+        "integrity": manifest["integrity"],
+        "fk": manifest["fk"],
+        "audit_verify_ok": bool(
+            (manifest.get("audit_verify") or {}).get("ok")),
+        "tables": len(manifest["tables"]),
+        "rows": sum(manifest["counts"].values()),
+        "schema_version": manifest["schema_version"],
+    }
 
 
 @app.get("/ops/traffic")

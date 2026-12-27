@@ -385,6 +385,36 @@ double sanitizePaneWidth(double? value, double fallback, double maxWidth) {
   return (contacts: contacts, board: board);
 }
 
+/// 三栏默认栏宽随总宽缩放 (主人 2026-12-27 截图 1918x1018:
+/// 旧默认 1160 以上写死 316/304, 中栏 Expanded 吃全部增量到
+/// 约 1174 占 65% 大片空, 左右各约 17% 被挤)。
+/// >=1160 左右按比例放大封顶 (1810 时 380/416, 中栏约 55%);
+/// 980-1160 保持旧值不回归; <980 看板默认折叠, 左栏随窄收缩。
+/// 只定默认值, 用户拖动 override 与中栏保底钳制不变。
+({double contacts, double board}) defaultPaneWidths({
+  required double totalWidth,
+  required bool boardOpen,
+}) {
+  if (!totalWidth.isFinite || totalWidth <= 0) {
+    return (contacts: 316, board: 304);
+  }
+  if (totalWidth >= 1160) {
+    return (
+      contacts: (totalWidth * 0.21).clamp(316, 400).toDouble(),
+      board: (totalWidth * 0.23).clamp(304, 440).toDouble(),
+    );
+  }
+  if (totalWidth >= 980) {
+    return (contacts: 292, board: 284);
+  }
+  return (
+    contacts: boardOpen
+        ? 292
+        : (totalWidth * 0.38).clamp(240, 324).toDouble(),
+    board: 284,
+  );
+}
+
 String taskStatusLabel(String status) {
   switch (status) {
     case 'submitted':
@@ -1999,8 +2029,9 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
     final Agent? open = _agentById(_openAgentId);
     final GroupChat? openChat = _openChat;
     return Padding(
+      // 顶部收紧 (主人 2026-12-27: 顶部太高大片空): 纵向 md -> sm。
       padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm, vertical: AppSpacing.md),
+          horizontal: AppSpacing.sm, vertical: AppSpacing.sm),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -2017,11 +2048,13 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                 final bool boardOpen = _boardVisibleOverride ?? wide;
                 final double gap = kPaneGap;
                 final double gaps = boardOpen ? gap * 2 : gap;
-                final double defaultBoard =
-                    constraints.maxWidth >= 1160 ? 304 : 284;
-                final double defaultContacts = boardOpen
-                    ? (constraints.maxWidth >= 1160 ? 316 : 292)
-                    : 324;
+                final ({double contacts, double board}) defaults =
+                    defaultPaneWidths(
+                  totalWidth: constraints.maxWidth,
+                  boardOpen: boardOpen,
+                );
+                final double defaultBoard = defaults.board;
+                final double defaultContacts = defaults.contacts;
                 final ({double contacts, double board}) paneWidths =
                     resolvePaneWidths(
                   totalWidth: constraints.maxWidth,
@@ -2176,7 +2209,8 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                 p.projectId == _selectedProjectId)
             .toList();
     return SizedBox(
-      height: 34,
+      // 项目栏压矮 34 -> 30, 与顶栏 32 同步收紧顶部。
+      height: 30,
       child: Row(
         children: <Widget>[
           _ProjectPill(
@@ -4253,7 +4287,7 @@ class _LocalSendBubble extends StatelessWidget {
     return Align(
       alignment: Alignment.centerRight,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
+        constraints: const BoxConstraints(maxWidth: AppLayout.bubbleMaxWidth),
         child: ChatBubbleRow(
           isOwn: true,
           child: Container(
@@ -4389,7 +4423,7 @@ class _MessageBubble extends StatelessWidget {
     return Align(
       alignment: fromUser ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
+        constraints: const BoxConstraints(maxWidth: AppLayout.bubbleMaxWidth),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onSecondaryTapDown: onMenu == null

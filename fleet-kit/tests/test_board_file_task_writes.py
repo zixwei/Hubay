@@ -8,7 +8,7 @@
 - PATCH /tasks/{id}: owner edits title (row) + body (appended
   task.body message); creator agent may edit, assignee 403,
   non-participant/cross-tenant 404, terminal 409, empty 400.
-- POST /tasks/{id}/reassign: non-terminal moves to another Active
+- POST /tasks/{id}/assign: non-terminal moves to another Active
   agent (status resets to submitted, ledger row lands); same agent
   400, unknown agent 400, terminal 409, assignee 403,
   cross-tenant 404.
@@ -238,7 +238,7 @@ def test_task_patch_terminal_409(client):
 def test_task_reassign_moves_and_resets(client):
     tid = _task(client)
     storage.set_task_status(tid, "working", storage.now_iso())
-    r = client.post(f"/tasks/{tid}/reassign",
+    r = client.post(f"/tasks/{tid}/assign",
                     json={"agent_id": "g2", "reason": "g1 忙"},
                     headers=ADMIN)
     assert r.status_code == 200, r.text
@@ -255,24 +255,24 @@ def test_task_reassign_moves_and_resets(client):
 
 def test_task_reassign_refusals(client):
     tid = _task(client)
-    assert client.post(f"/tasks/{tid}/reassign",
+    assert client.post(f"/tasks/{tid}/assign",
                        json={"agent_id": "g1"},
                        headers=ADMIN).status_code == 400
-    assert client.post(f"/tasks/{tid}/reassign",
+    assert client.post(f"/tasks/{tid}/assign",
                        json={"agent_id": "nobody"},
                        headers=ADMIN).status_code == 400
     # Assignee cannot reassign its own task away.
-    assert client.post(f"/tasks/{tid}/reassign",
+    assert client.post(f"/tasks/{tid}/assign",
                        json={"agent_id": "g2"},
                        headers=G1).status_code == 403
-    assert client.post(f"/tasks/{tid}/reassign",
+    assert client.post(f"/tasks/{tid}/assign",
                        json={"agent_id": "g2"},
                        headers=GX).status_code == 404
-    assert client.post(f"/tasks/{tid}/reassign",
+    assert client.post(f"/tasks/{tid}/assign",
                        json={"agent_id": "g2"},
                        headers=ADMIN_B).status_code == 404
     # Terminal: completed goes through relay, not reassign.
     storage.set_task_status(tid, "completed", storage.now_iso())
-    assert client.post(f"/tasks/{tid}/reassign",
+    assert client.post(f"/tasks/{tid}/assign",
                        json={"agent_id": "g2"},
                        headers=ADMIN).status_code == 409

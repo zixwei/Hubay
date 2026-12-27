@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api_client.dart';
+import '../core/errors.dart';
 import '../core/google_oauth.dart';
 import '../core/notion_oauth.dart';
 import '../core/third_party_connectors.dart';
@@ -18,6 +19,18 @@ import '../core/l10n.dart';
 /// GoogleSignInException (存令牌等路径会抛别型), 只认那一型会
 /// 让 Notion 失败永不展开。Google 与 Notion 的取消同为
 /// GoogleSignInException cancelled, 一并排除。
+/// 连接弹窗结果。hubFallback: 'paste' (手动令牌 24h) /
+/// 'advanced' (长期凭据) / null (一键登录或本机粘贴);
+/// hubAccount 是备路在 Hub 上的账号标识 (用户填)。
+typedef ConnectorConnectResult = ({
+  String key,
+  String accountLabel,
+  bool googleLogin,
+  bool notionLogin,
+  String? hubFallback,
+  String hubAccount,
+});
+
 bool oneClickFailureShouldExpandPaste(Object error) =>
     !(error is GoogleSignInException &&
         error.error == GoogleSignInError.cancelled);
@@ -40,6 +53,8 @@ class _ThirdPartyConnectorsSectionState
   String? _error;
   final Set<String> _busyIds = <String>{};
   List<CustomConnector> _custom = <CustomConnector>[];
+  // audit-s3 #1: Hub 绑定回显, 与本机条目合并展示。
+  List<HubOAuthBinding> _hubBindings = <HubOAuthBinding>[];
   // 横排分类标签: null = 全部 (默认显热门 5); 搜索跨分类。
   ThirdPartyCategory? _category;
   String _query = '';
@@ -68,6 +83,13 @@ class _ThirdPartyConnectorsSectionState
         _error = tr('读不到本机连接记录, 请重试');
       });
     }
+    // Hub 绑定后补合并: 读不到只缺 Hub 行, 不挡本机目录。
+    try {
+      final List<HubOAuthBinding> hub =
+          await HubOAuthFlow.fromApi(ref.read(apiClientProvider)).bindings();
+      if (!mounted) return;
+      setState(() => _hubBindings = hub);
+    } catch (_) {}
     // 自定义连接器后补, 读不到不挡第三方目录。
     try {
       final List<CustomConnector> custom = await ref
@@ -97,9 +119,8 @@ class _ThirdPartyConnectorsSectionState
       oauthConfigured = await GoogleWorkspaceSignIn().isConfigured();
     }
     if (!mounted) return;
-    final ({String key, String accountLabel, bool googleLogin, bool notionLogin})?
-        result = await showDialog<
-            ({String key, String accountLabel, bool googleLogin, bool notionLogin})>(
+    final ConnectorConnectResult? result =
+        await showDialog<ConnectorConnectResult>(
           context: context,
           builder: (BuildContext dialogContext) =>
               ConnectorConnectDialog(
@@ -107,12 +128,27 @@ class _ThirdPartyConnectorsSectionState
                 again: connection.connected,
                 pasteExpanded: pasteExpanded,
                 oauthConfigured: oauthConfigured,
+                hubMode: hubProvider != null,
               ),
         );
     if (result == null || !mounted) return;
     setState(() => _busyIds.add(connection.def.id));
     try {
-      if (hubProvider != null &&
+      String? hubNote;
+      if (hubProvider != null && result.hubFallback != null) {
+        // audit-s3 #4/#5: 备路接 Hub 信封, 本机不存令牌;
+        // 两档都不计已连接, 回显如实标。
+        final HubOAuthFlow flow =
+            HubOAuthFlow.fromApi(ref.read(apiClientProvider));
+        if (result.hubFallback == 'paste') {
+          await flow.pasteToken(hubProvider, result.hubAccount, result.key);
+          hubNote = tr('已保存手动令牌 (只读, 24 小时有效, 不计已连接)');
+        } else {
+          await flow.advancedCredential(
+              hubProvider, result.hubAccount, result.key);
+          hubNote = tr('已保存长期凭据 (高级备选, 不计已连接)');
+        }
+      } else if (hubProvider != null &&
           (result.notionLogin || result.googleLogin)) {
         // A-class Hub flow (notion/gmail/youtube/workspace):
         // binding lands on the Hub; no secret/refresh/token
@@ -144,8 +180,9 @@ class _ThirdPartyConnectorsSectionState
       }
       await _load();
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(trf('{0} 已连接', <Object?>[connection.def.name]))));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(hubNote ??
+              trf('{0} 已连接', <Object?>[connection.def.name]))));
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -213,6 +250,124 @@ class _ThirdPartyConnectorsSectionState
     }
   }
 
+
+  HubOAuthFlow get _hubFlow =>
+      HubOAuthFlow.fromApi(ref.read(apiClientProvider));
+
+  List<HubOAuthBinding> _hubFor(ThirdPartyConnection connection) {
+    final String? provider =
+        hubOAuthProviderByConnectorId[connection.def.id];
+    if (provider == null) return const <HubOAuthBinding>[];
+    // 合并去重: 本机条目已认领同一账号 (label/stableId) 时
+    // 不再重复出一行 Hub 行。
+    final Set<String> local = <String>{
+      for (final ThirdPartyAccount a in connection.accounts) ...<String>[
+        if (a.accountLabel != null) a.accountLabel!,
+        if (a.stableId != null) a.stableId!,
+      ],
+    };
+    return _hubBindings
+        .where((HubOAuthBinding b) =>
+            b.provider == provider && !local.contains(b.account))
+        .toList();
+  }
+
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  String _hubErrorText(Object error, String fallback) {
+    if (error is ApiException) {
+      if (error.message.contains('oauth_reauth_required')) {
+        return tr('需要重新授权, 点重新授权继续');
+      }
+      if (error.message.contains('oauth_already_bound')) {
+        return tr('该账号已绑定, 换一个账号标识或先断开原绑定');
+      }
+      return error.message;
+    }
+    return fallback;
+  }
+
+  /// audit-s3 #2: Hub 断开走 DELETE, revoke_status 如实回显。
+  Future<void> _disconnectHub(
+      ThirdPartyConnection connection, HubOAuthBinding binding) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: Text(trf('断开 {0} · {1}',
+            <Object?>[connection.def.name, binding.account])),
+        content: Text(tr('断开后会删掉 Hub 上这个账号的绑定, 其他账号不受影响。')),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(tr('断开')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busyIds.add(connection.def.id));
+    try {
+      final Map<String, dynamic> result =
+          await _hubFlow.disconnect(binding.provider, binding.account);
+      await _load();
+      final String revoke = result['revoke_status'] is String
+          ? result['revoke_status'] as String
+          : '';
+      _snack(switch (revoke) {
+        'revoke_requested_unmeasured' =>
+          tr('已断开, 已向服务商请求撤销 (撤销效果未测得)'),
+        'not_revoked_fallback_credential' =>
+          tr('已断开, 备路凭据未向服务商撤销, 请自行作废该令牌'),
+        'unknown_no_revoke_endpoint' => tr('已断开 (该服务无撤销接口)'),
+        _ => tr('已断开, 撤销请求未成功, 请到服务商处手动撤销'),
+      });
+    } catch (error) {
+      _snack(_hubErrorText(error, tr('断开失败, 请重试')));
+    } finally {
+      if (mounted) setState(() => _busyIds.remove(connection.def.id));
+    }
+  }
+
+  /// audit-s3 #3: 手动刷新; needs_reauth 时提示重授权。
+  Future<void> _refreshHub(
+      ThirdPartyConnection connection, HubOAuthBinding binding) async {
+    setState(() => _busyIds.add(connection.def.id));
+    try {
+      await _hubFlow.refresh(binding.provider, binding.account);
+      await _load();
+      _snack(tr('已刷新'));
+    } catch (error) {
+      await _load();
+      _snack(_hubErrorText(error, tr('刷新失败, 请重试')));
+    } finally {
+      if (mounted) setState(() => _busyIds.remove(connection.def.id));
+    }
+  }
+
+  /// audit-s3 #3: needs_reauth 重授权入口 (同账号重绑)。
+  Future<void> _reauthHub(
+      ThirdPartyConnection connection, HubOAuthBinding binding) async {
+    setState(() => _busyIds.add(connection.def.id));
+    try {
+      await _hubFlow.signIn(binding.provider);
+      await _load();
+      _snack(trf('{0} 已连接', <Object?>[connection.def.name]));
+    } catch (error) {
+      _snack(error is GoogleSignInException
+          ? error.message
+          : _hubErrorText(error, tr('连接失败, 请重试')));
+    } finally {
+      if (mounted) setState(() => _busyIds.remove(connection.def.id));
+    }
+  }
 
   /// 默认热门 5: 已连接优先, 其次预置目录序 (调用量无数据不编)。
   List<ThirdPartyConnection> get _visible {
@@ -382,9 +537,16 @@ class _ThirdPartyConnectorsSectionState
               _ThirdPartyCard(
                 connection: connection,
                 busy: _busyIds.contains(connection.def.id),
+                hubBindings: _hubFor(connection),
                 onConnect: () => _connect(connection),
                 onDisconnectAccount: (ThirdPartyAccount account) =>
                     _disconnect(connection, account),
+                onDisconnectHub: (HubOAuthBinding b) =>
+                    _disconnectHub(connection, b),
+                onRefreshHub: (HubOAuthBinding b) =>
+                    _refreshHub(connection, b),
+                onReauthHub: (HubOAuthBinding b) =>
+                    _reauthHub(connection, b),
               ),
               const SizedBox(height: 8),
             ],
@@ -410,9 +572,16 @@ class _ThirdPartyConnectorsSectionState
                     _ThirdPartyCard(
                       connection: connection,
                       busy: _busyIds.contains(connection.def.id),
+                      hubBindings: _hubFor(connection),
                       onConnect: () => _connect(connection),
                       onDisconnectAccount: (ThirdPartyAccount account) =>
                           _disconnect(connection, account),
+                      onDisconnectHub: (HubOAuthBinding b) =>
+                          _disconnectHub(connection, b),
+                      onRefreshHub: (HubOAuthBinding b) =>
+                          _refreshHub(connection, b),
+                      onReauthHub: (HubOAuthBinding b) =>
+                          _reauthHub(connection, b),
                     ),
                     const SizedBox(height: 8),
                   ],
@@ -424,6 +593,8 @@ class _ThirdPartyConnectorsSectionState
               child: Text(tr('这一类暂无连接器')),
             ),
         if (!_loading && _error == null) ...<Widget>[
+          const SizedBox(height: 16),
+          _SecretSwitchAdminTile(flow: _hubFlow),
           const SizedBox(height: 16),
           Row(
             children: <Widget>[
@@ -506,9 +677,8 @@ class _ThirdPartyConnectorsSectionState
   }
 
   Future<void> _connectCustom(CustomConnector custom) async {
-    final ({String key, String accountLabel, bool googleLogin, bool notionLogin})?
-        result = await showDialog<
-            ({String key, String accountLabel, bool googleLogin, bool notionLogin})>(
+    final ConnectorConnectResult? result =
+        await showDialog<ConnectorConnectResult>(
           context: context,
           builder: (BuildContext dialogContext) =>
               ConnectorConnectDialog(def: _customDef(custom), askAccountLabel: true),
@@ -596,6 +766,10 @@ class _ThirdPartyCard extends StatelessWidget {
     required this.busy,
     required this.onConnect,
     required this.onDisconnectAccount,
+    this.hubBindings = const <HubOAuthBinding>[],
+    this.onDisconnectHub,
+    this.onRefreshHub,
+    this.onReauthHub,
   });
 
   final ThirdPartyConnection connection;
@@ -603,9 +777,25 @@ class _ThirdPartyCard extends StatelessWidget {
   final VoidCallback onConnect;
   final void Function(ThirdPartyAccount account) onDisconnectAccount;
 
+  /// audit-s3 #1: 合并回显的 Hub 绑定 (已与本机去重)。
+  final List<HubOAuthBinding> hubBindings;
+  final void Function(HubOAuthBinding binding)? onDisconnectHub;
+  final void Function(HubOAuthBinding binding)? onRefreshHub;
+  final void Function(HubOAuthBinding binding)? onReauthHub;
+
+  bool get _hubConnected =>
+      hubBindings.any((HubOAuthBinding b) => b.countsAsConnected);
+  bool get _connected => connection.connected || _hubConnected;
+
   String get _statusLabel {
     if (connection.comingSoon) return tr('即将支持');
-    if (!connection.connected) return tr('未连接');
+    if (hubBindings.any((HubOAuthBinding b) => b.needsReauth)) {
+      return tr('需要重新授权');
+    }
+    if (!_connected) {
+      // 只有备路凭据时如实标, 不冒充已连接 (#5)。
+      return hubBindings.isEmpty ? tr('未连接') : tr('仅备路凭据');
+    }
     // 健康状态优先 (第 8 条): 过期提醒盖过笼统的「已连接」。
     switch (connectorHealth(connection, now: DateTime.now())) {
       case ConnectorAccountHealth.likelyExpired:
@@ -621,8 +811,10 @@ class _ThirdPartyCard extends StatelessWidget {
       case null:
         break;
     }
-    return connection.accounts.length > 1
-        ? trf('已连接 {0} 个账号', <Object?>[connection.accounts.length])
+    final int total = connection.accounts.length +
+        hubBindings.where((HubOAuthBinding b) => b.countsAsConnected).length;
+    return total > 1
+        ? trf('已连接 {0} 个账号', <Object?>[total])
         : tr('已连接');
   }
 
@@ -667,7 +859,7 @@ class _ThirdPartyCard extends StatelessWidget {
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: connection.connected
+                    color: _connected
                         ? colorScheme.primaryContainer
                         : colorScheme.surfaceContainerHighest,
                     borderRadius: BorderRadius.circular(AppRadius.small),
@@ -680,7 +872,7 @@ class _ThirdPartyCard extends StatelessWidget {
                 const SizedBox(width: 12),
                 if (connection.comingSoon)
                   OutlinedButton(onPressed: null, child: Text(tr('即将支持')))
-                else if (connection.connected)
+                else if (_connected)
                   OutlinedButton.icon(
                     onPressed: busy ? null : onConnect,
                     icon: const Icon(Icons.add, size: 18),
@@ -707,6 +899,22 @@ class _ThirdPartyCard extends StatelessWidget {
                 def: connection.def,
                 busy: busy,
                 onDisconnect: () => onDisconnectAccount(account),
+              ),
+            ],
+            for (final HubOAuthBinding binding in hubBindings) ...<Widget>[
+              const SizedBox(height: 10),
+              _HubAccountRow(
+                binding: binding,
+                busy: busy,
+                onDisconnect: onDisconnectHub == null
+                    ? null
+                    : () => onDisconnectHub!(binding),
+                onRefresh: onRefreshHub == null
+                    ? null
+                    : () => onRefreshHub!(binding),
+                onReauth: onReauthHub == null
+                    ? null
+                    : () => onReauthHub!(binding),
               ),
             ],
           ],
@@ -828,6 +1036,7 @@ class ConnectorConnectDialog extends StatefulWidget {
     this.askAccountLabel = false,
     this.pasteExpanded = false,
     this.oauthConfigured = true,
+    this.hubMode = false,
   });
 
   final ThirdPartyConnectorDef def;
@@ -845,6 +1054,10 @@ class ConnectorConnectDialog extends StatefulWidget {
   /// unconfigured wording; paste fallback stays available.
   final bool oauthConfigured;
 
+  /// audit-s3 #4/#5: A-class 备路接 Hub, 弹窗拆两档
+  /// (手动令牌 24h / 长期凭据) 并要求填 Hub 账号标识。
+  final bool hubMode;
+
   @override
   State<ConnectorConnectDialog> createState() => _ConnectDialogState();
 }
@@ -853,6 +1066,8 @@ class _ConnectDialogState extends State<ConnectorConnectDialog> {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   final TextEditingController _keyController = TextEditingController();
   final TextEditingController _labelController = TextEditingController();
+  final TextEditingController _hubAccountController = TextEditingController();
+  String _hubFallback = 'paste';
   late final List<TextEditingController> _fieldControllers =
       <TextEditingController>[
     for (int i = 0; i < widget.def.keyFields.length; i++)
@@ -868,6 +1083,7 @@ class _ConnectDialogState extends State<ConnectorConnectDialog> {
   void dispose() {
     _keyController.dispose();
     _labelController.dispose();
+    _hubAccountController.dispose();
     for (final TextEditingController c in _fieldControllers) {
       c.dispose();
     }
@@ -989,11 +1205,13 @@ class _ConnectDialogState extends State<ConnectorConnectDialog> {
                   FilledButton.icon(
                     onPressed: widget.oauthConfigured
                         ? () => Navigator.of(context).pop((
-                      key: '',
-                      accountLabel: '',
-                              googleLogin: widget.def.googleSignIn,
-                              notionLogin: widget.def.notionSignIn,
-                            ))
+                          key: '',
+                          accountLabel: '',
+                          googleLogin: widget.def.googleSignIn,
+                          notionLogin: widget.def.notionSignIn,
+                          hubFallback: null,
+                          hubAccount: '',
+                        ))
                         : null,
                     icon: const Icon(Icons.login, size: 18),
                     label: Text(widget.def.notionSignIn
@@ -1024,6 +1242,45 @@ class _ConnectDialogState extends State<ConnectorConnectDialog> {
                   ),
                 ],
                 if (_showPaste) ...<Widget>[
+                  if (widget.hubMode) ...<Widget>[
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      children: <Widget>[
+                        ChoiceChip(
+                          label: Text(tr('手动令牌 (只读, 24 小时)')),
+                          selected: _hubFallback == 'paste',
+                          onSelected: (_) =>
+                              setState(() => _hubFallback = 'paste'),
+                        ),
+                        ChoiceChip(
+                          label: Text(tr('长期凭据 (高级备选)')),
+                          selected: _hubFallback == 'advanced',
+                          onSelected: (_) =>
+                              setState(() => _hubFallback = 'advanced'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      tr('两档都只存 Hub, 不计已连接; 长期凭据只读使用。'),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _hubAccountController,
+                      decoration: InputDecoration(
+                        labelText: tr('Hub 账号标识'),
+                        hintText: tr('如 工作区名 / 邮箱, 用于区分账号'),
+                      ),
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      validator: (String? value) =>
+                          (value == null || value.trim().isEmpty)
+                              ? tr('请先填 Hub 账号标识')
+                              : null,
+                    ),
+                  ],
                   if (widget.askAccountLabel) ...<Widget>[
                     const SizedBox(height: 12),
                     TextFormField(
@@ -1056,6 +1313,8 @@ class _ConnectDialogState extends State<ConnectorConnectDialog> {
                 accountLabel: _labelController.text.trim(),
                 googleLogin: false,
                 notionLogin: false,
+                hubFallback: widget.hubMode ? _hubFallback : null,
+                hubAccount: _hubAccountController.text.trim(),
               ));
             },
             child: Text(tr('校验并连接')),
@@ -1399,6 +1658,260 @@ class _CustomConnectorDialogState extends State<_CustomConnectorDialog> {
             );
           },
           child: Text(tr('添加')),
+        ),
+      ],
+    );
+  }
+}
+
+/// audit-s3 #1/#2/#3: Hub 绑定一行。状态如实标: OAuth 已连接 /
+/// 手动令牌·长期凭据不计已连接 / needs_reauth 露重新授权。
+class _HubAccountRow extends StatelessWidget {
+  const _HubAccountRow({
+    required this.binding,
+    required this.busy,
+    this.onDisconnect,
+    this.onRefresh,
+    this.onReauth,
+  });
+
+  final HubOAuthBinding binding;
+  final bool busy;
+  final VoidCallback? onDisconnect;
+  final VoidCallback? onRefresh;
+  final VoidCallback? onReauth;
+
+  String get _stateLabel {
+    if (binding.needsReauth) return tr('需要重新授权');
+    return switch (binding.connectionState) {
+      'connected' => tr('Hub 已连接'),
+      'manual_token' => tr('手动令牌 (不计已连接)'),
+      'advanced_credential' => tr('长期凭据 (不计已连接)'),
+      _ => binding.countsAsConnected
+          ? tr('Hub 已连接')
+          : tr('备路凭据 (不计已连接)'),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(AppRadius.small),
+      ),
+      child: Row(
+        children: <Widget>[
+          CircleAvatar(
+            radius: 14,
+            backgroundColor: colorScheme.primaryContainer,
+            child: Icon(
+              Icons.cloud_outlined,
+              size: 16,
+              color: colorScheme.onPrimaryContainer,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(binding.account,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                    overflow: TextOverflow.ellipsis),
+                Text(_stateLabel,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: binding.needsReauth
+                              ? colorScheme.error
+                              : colorScheme.onSurfaceVariant,
+                        ),
+                    overflow: TextOverflow.ellipsis),
+              ],
+            ),
+          ),
+          if (binding.needsReauth && onReauth != null)
+            FilledButton(
+              onPressed: busy ? null : onReauth,
+              child: Text(tr('重新授权')),
+            )
+          else if (binding.origin == 'oauth' && onRefresh != null)
+            OutlinedButton(
+              onPressed: busy ? null : onRefresh,
+              child: Text(tr('刷新')),
+            ),
+          const SizedBox(width: 8),
+          OutlinedButton(
+            onPressed: busy ? null : onDisconnect,
+            child: Text(tr('断开')),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// audit-s3 #6/#7: 管理员 OAuth 密钥切换入口。secret 只进
+/// 密码框与请求体, 提交后立即清空, 不回显、不落日志;
+/// 状态读 (GET) 只显窗口/回滚状态。非管理员由 Hub 403。
+class _SecretSwitchAdminTile extends StatefulWidget {
+  const _SecretSwitchAdminTile({required this.flow});
+
+  final HubOAuthFlow flow;
+
+  @override
+  State<_SecretSwitchAdminTile> createState() =>
+      _SecretSwitchAdminTileState();
+}
+
+class _SecretSwitchAdminTileState extends State<_SecretSwitchAdminTile> {
+  static const List<String> _providers = <String>[
+    'notion',
+    'gmail',
+    'youtube',
+    'google_workspace',
+  ];
+  String _provider = 'notion';
+  Map<String, dynamic>? _status;
+  bool _busy = false;
+  final TextEditingController _oldController = TextEditingController();
+  final TextEditingController _newController = TextEditingController();
+
+  @override
+  void dispose() {
+    _oldController.dispose();
+    _newController.dispose();
+    super.dispose();
+  }
+
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _loadStatus() async {
+    setState(() => _busy = true);
+    try {
+      final Map<String, dynamic> status =
+          await widget.flow.secretSwitchStatus(_provider);
+      if (!mounted) return;
+      setState(() => _status = status);
+    } catch (error) {
+      _snack(error is ApiException
+          ? error.message
+          : tr('读不到切换状态, 请重试'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _run(Future<Map<String, dynamic>> Function() action,
+      String done) async {
+    setState(() => _busy = true);
+    try {
+      await action();
+      _snack(done);
+      await _loadStatus();
+    } catch (error) {
+      _snack(error is ApiException ? error.message : tr('操作失败, 请重试'));
+    } finally {
+      // secret 不留输入框, 不回显。
+      _oldController.clear();
+      _newController.clear();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String get _statusLabel {
+    final Map<String, dynamic>? status = _status;
+    if (status == null) return tr('尚未读取切换状态');
+    if (status['rolled_back'] == true) {
+      return tr('已回滚到旧密钥 (窗口内)');
+    }
+    if (status['switch_active'] == true) {
+      return tr('切换窗口开启中 (72 小时双读)');
+    }
+    return tr('无进行中的切换');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: EdgeInsets.zero,
+      title: Text(tr('管理员: OAuth 密钥切换'),
+          style: Theme.of(context).textTheme.titleSmall),
+      subtitle: Text(_statusLabel,
+          style: Theme.of(context).textTheme.bodySmall),
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            DropdownButton<String>(
+              value: _provider,
+              items: <DropdownMenuItem<String>>[
+                for (final String provider in _providers)
+                  DropdownMenuItem<String>(
+                      value: provider, child: Text(provider)),
+              ],
+              onChanged: _busy
+                  ? null
+                  : (String? value) {
+                      if (value == null) return;
+                      setState(() {
+                        _provider = value;
+                        _status = null;
+                      });
+                    },
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton(
+              onPressed: _busy ? null : _loadStatus,
+              child: Text(tr('查看状态')),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        PasswordTextFormField(
+          controller: _oldController,
+          labelText: tr('旧密钥'),
+        ),
+        const SizedBox(height: 8),
+        PasswordTextFormField(
+          controller: _newController,
+          labelText: tr('新密钥'),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: <Widget>[
+            FilledButton(
+              onPressed: _busy
+                  ? null
+                  : () => _run(
+                        () => widget.flow.secretSwitch(_provider,
+                            _oldController.text, _newController.text),
+                        tr('已开始切换, 72 小时内新旧密钥双读'),
+                      ),
+              child: Text(tr('开始切换')),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton(
+              onPressed: _busy
+                  ? null
+                  : () => _run(
+                        () => widget.flow
+                            .secretRollback(_provider, _oldController.text),
+                        tr('已回滚到旧密钥'),
+                      ),
+              child: Text(tr('回滚到旧密钥')),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          tr('密钥只发 Hub, 本机不保存、不回显。回滚只在切换窗口内可用。'),
+          style: Theme.of(context).textTheme.bodySmall,
         ),
       ],
     );

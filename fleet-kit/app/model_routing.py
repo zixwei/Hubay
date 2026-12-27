@@ -27,12 +27,13 @@ auth/quota rejection, or repeated 503/empty across the whitelist in
 one call, or a dashboard check recorded in the change audit. The
 pending-confirmation expiry below likewise has no invented date.
 
-Every attempt is returned as a cost-ledger-ready record (call_id /
-parent_call_id / attempt_index / model / status / reason) so the
-caller records exactly one ledger row per attempt through
-cost_calls.CostCallLedger, whose call_id dedup makes re-recording
-idempotent. Delivery notes name the actual model and, when a switch
-happened, the fallback reason.
+Every attempt is returned as a record (call_id / parent_call_id /
+attempt_index / model / status / reason). The former cost ledger
+module was deleted in the 2026-12-27 backend audit fix (production
+zero-reference; ledger tables already removed by #464), so callers
+that still want per-attempt accounting record it themselves.
+Delivery notes name the actual model and, when a switch happened,
+the fallback reason.
 """
 from __future__ import annotations
 

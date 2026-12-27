@@ -245,7 +245,7 @@ class _FakeAgentsApiClient extends ApiClient {
       ];
 
   @override
-  Future<List<TaskItem>> listTasks({String? groupId}) async =>
+  Future<List<TaskItem>> listTasks({String? groupId, String? query}) async =>
       List<TaskItem>.of(tasks);
 
   @override

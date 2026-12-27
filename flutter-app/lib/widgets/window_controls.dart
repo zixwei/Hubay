@@ -23,7 +23,9 @@ class WindowControls extends StatefulWidget {
 
   /// 三个按钮总宽, 标题栏内容需给它留位, 避免被覆盖。
   static const double totalWidth = 46 * 3;
-  static const double height = 36;
+  /// 顶栏高 (主人 2026-12-27 截图: 顶部栏太高大片空):
+  /// 36 -> 32 压矮, 顶栏/logo/窗口按钮同源此值保持同线。
+  static const double height = 32;
 
   @override
   State<WindowControls> createState() => _WindowControlsState();

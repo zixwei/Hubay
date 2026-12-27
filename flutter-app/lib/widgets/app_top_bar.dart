@@ -5,7 +5,7 @@ import '../theme/app_theme.dart';
 import 'window_controls.dart';
 import '../core/l10n.dart';
 
-/// 统一顶栏 (PR-A 顶栏重做): 全应用同一条 36px 顶栏, 不再各页各排。
+/// 统一顶栏 (PR-A 顶栏重做): 全应用同一条 32px 顶栏, 不再各页各排。
 ///
 /// 布局固定为一行同线:
 /// - 左: (可选返回按钮) logo + Hubay + 分隔线 + 当前页标题;
@@ -97,7 +97,7 @@ class AppTopBar extends StatelessWidget {
                 child: Row(
               mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    // 新 LOGO 落统一顶栏: 26px 在顶栏内居中,
+                    // 新 LOGO 落统一顶栏: 22px 在 32px 顶栏内居中,
                     // 顶栏高 = WindowControls.height, 与窗口按钮同线。
                 InkWell(
                   key: const Key('top-bar-logo'),
@@ -112,8 +112,8 @@ class AppTopBar extends StatelessWidget {
                       borderRadius: BorderRadius.circular(7),
                       child: Image.asset(
                         AppColors.logoAsset(context),
-                        width: 26,
-                        height: 26,
+                        width: 22,
+                        height: 22,
                       ),
                     ),
                     const SizedBox(width: AppSpacing.sm),

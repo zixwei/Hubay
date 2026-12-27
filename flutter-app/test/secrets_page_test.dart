@@ -161,6 +161,15 @@ Widget _wrap(ApiClient client) {
   );
 }
 
+/// 弹窗内字段 Finder: 页内新增搜索框后裸 find.byType(TextField)
+/// 会把搜索框算作第 0 个, 弹窗字段整体偏移; 限定 AlertDialog 内
+/// 保持原索引口径 (SMTP: 0 host, 1 port, 2 username, 3 password,
+/// 4 from, 5 hub_url)。
+Finder _dialogFields() => find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(TextField),
+    );
+
 /// 打开 SMTP 编辑对话框, 返回字段 Finder (0 host, 1 port,
 /// 2 username, 3 password, 4 from, 5 hub_url)。
 Future<Finder> _openSmtpDialog(
@@ -171,7 +180,7 @@ Future<Finder> _openSmtpDialog(
   await tester.tap(find.text('更新发信账号'));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
-  return find.byType(TextField);
+  return _dialogFields();
 }
 
 Future<Map<String, dynamic>> _saveSmtpDialog(
@@ -248,7 +257,7 @@ void main() {
     await tester.tap(find.text('新增密钥'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    final Finder fields = find.byType(TextField);
+    final Finder fields = _dialogFields();
     await tester.enterText(fields.at(0), 'new-key');
     await tester.enterText(fields.at(1), 'fake-test-value');
     await tester.tap(find.text('muse'));
@@ -327,7 +336,7 @@ void main() {
     expect(find.text('smtp.example.com'), findsOneWidget);
     expect(find.text('old@example.com'), findsNWidgets(2));
     expect(find.text('已设置, 留空不修改'), findsOneWidget);
-    final Finder fields = find.byType(TextField);
+    final Finder fields = _dialogFields();
     final TextField passwordField = tester.widget<TextField>(fields.at(3));
     expect(passwordField.controller!.text, isEmpty);
     expect(passwordField.obscureText, isTrue);
@@ -381,7 +390,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.textContaining('暂时拉不到'), findsOneWidget);
-    final Finder fields = find.byType(TextField);
+    final Finder fields = _dialogFields();
     await tester.enterText(fields.at(0), 'smtp.example.com');
     await tester.enterText(fields.at(2), 'new@example.com');
     await tester.enterText(fields.at(4), 'new@example.com');
@@ -416,7 +425,7 @@ void main() {
     await tester.tap(find.text('更新发信账号'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    final Finder fields = find.byType(TextField);
+    final Finder fields = _dialogFields();
     // 只填 host/from; username/password/hub_url 留空,
     // port 465 与 SSL/STARTTLS 开都是未改动的默认值。
     await tester.enterText(fields.at(0), 'smtp.example.com');
@@ -446,7 +455,7 @@ void main() {
     await tester.tap(find.text('更新发信账号'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    final Finder fields = find.byType(TextField);
+    final Finder fields = _dialogFields();
     await tester.enterText(fields.at(0), 'smtp.example.com');
     await tester.enterText(fields.at(1), '587');
     // 只改密码不填账号: 省略 username 保留已存账号, 新密码照送。
@@ -530,7 +539,7 @@ void main() {
       // password_set=false): 密码框仍显示留空保留。
       expect(find.textContaining('暂时拉不到'), findsOneWidget);
       expect(find.text('已设置, 留空不修改'), findsOneWidget);
-      final Finder fields = find.byType(TextField);
+      final Finder fields = _dialogFields();
       await tester.enterText(fields.at(0), 'smtp.example.com');
       await tester.enterText(fields.at(4), 'sender@example.com');
       await tester.ensureVisible(find.text('保存到密钥库'));
@@ -558,7 +567,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.textContaining('暂时拉不到'), findsNothing);
-    final Finder fields = find.byType(TextField);
+    final Finder fields = _dialogFields();
     // 完整详情下主动清空账号、密码留空 = intentional clear,
     // 全量 payload 照送空 username/password, 不被降级逻辑吞掉。
     await tester.enterText(fields.at(2), '');
@@ -852,7 +861,7 @@ void main() {
     await tester.tap(find.text('新增密钥'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    final Finder fields = find.byType(TextField);
+    final Finder fields = _dialogFields();
     await tester.enterText(fields.at(0), 'timed-key');
     await tester.enterText(fields.at(1), 'fake-test-value');
     await tester.enterText(fields.at(2), '30');

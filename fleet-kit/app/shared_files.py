@@ -105,6 +105,8 @@ def sanitize_filename(raw):
     leading dots/spaces; refuses empty names, ".env*", Windows reserved
     names and names over MAX_NAME_CHARS. The result is metadata only --
     it is never used as a disk path."""
+    if raw is not None and not isinstance(raw, str):
+        raise FileLibraryError(400, "文件名必须是文本")
     name = (raw or "").replace("\\", "/").rsplit("/", 1)[-1]
     if _CONTROL_CHARS.sub("", name).strip().lower().startswith(".env"):
         raise FileLibraryError(
@@ -244,6 +246,57 @@ def finalize_upload(auth, name, content_type, temp_path, size, sha256,
     failure removes both the row and the temp bytes. Returns the public
     metadata dict."""
     tenant_id = auth["tenant_id"]
+    # Secret-scan gate (2026-12-27 backend audit fix; content-layer
+    # caliber per wuse B-SHARED, PR #473): a shared file is readable
+    # by every fleet member, so a pasted credential must not land
+    # there under ANY name -- .env/.bin/extensionless/.txt.exe with
+    # octet-stream all bypassed the old extension gate. Every
+    # upload is attempted as UTF-8 (bounded by the upload size cap
+    # already enforced while streaming); if it decodes it is
+    # scanned, only true binary (decode failure) skips. Reject
+    # with pattern names only -- never the value.
+    try:
+        with open(temp_path, "rb") as fh:
+            raw = fh.read(config.FILE_MAX_BYTES + 1)
+    except OSError:
+        # Fail closed (wuse B-SHARED-PARITY): an unreadable temp
+        # must not scan clean and proceed to insert/rename.
+        Path(temp_path).unlink(missing_ok=True)
+        raise FileLibraryError(500, "文件保存失败, 请重试") from None
+    # Scan the UNION of all views unconditionally (wuse
+    # B-SHARED-PARITY): picking the first successful decode let
+    # UTF-16 gibberish hide an ASCII secret in even-length
+    # binary. ASCII view always runs; utf-16/32 views run at
+    # every byte offset so a pad byte cannot hide a wide-char
+    # secret either. Reject on any hit.
+    views = ["".join(
+        chr(b) if 32 <= b < 127 or b in (9, 10, 13) else " "
+        for b in raw)]
+    try:
+        views.append(raw.decode("utf-8"))
+    except (UnicodeDecodeError, UnicodeError):
+        pass
+    for encoding, width in (("utf-16-le", 2), ("utf-16-be", 2),
+                            ("utf-32-le", 4), ("utf-32-be", 4)):
+        for offset in range(width):
+            chunk = raw[offset:]
+            chunk = chunk[:len(chunk) // width * width]
+            if not chunk:
+                continue
+            try:
+                views.append(chunk.decode(encoding))
+            except (UnicodeDecodeError, UnicodeError):
+                continue
+    if raw:
+        from app.secret_scan import scan_text
+        hits = [h for view in views for h in scan_text(view)]
+        if hits:
+            Path(temp_path).unlink(missing_ok=True)
+            kinds = ", ".join(sorted({h[0] for h in hits}))
+            raise FileLibraryError(
+                400,
+                "文件里疑似含有密钥 (" + kinds + "), 已拒绝保存; "
+                "密钥请放密钥库, 不要放共享文件")
     file_id = str(uuid.uuid4())
     try:
         row = storage.insert_shared_file(

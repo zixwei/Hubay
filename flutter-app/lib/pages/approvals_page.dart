@@ -19,7 +19,19 @@ import '../widgets/app_top_bar.dart';
 import '../core/l10n.dart';
 import '../core/app_log.dart';
 
-enum _ApprovalFilter { all, pending, granted, denied }
+enum _ApprovalFilter { all, pending, needsInfo, granted, denied, revoked, withdrawn, expired }
+
+/// QA/测试卡判定 (muse 2026-12-27 定版): 权限页只显示主人能
+/// 批/拒的待审, QA 卡过滤隐藏不删数据 (任务页仍可见)。
+/// 只认明确标记: QA 作独立词元 (QA卡/[QA]/qa-card 等) 或
+/// 标题含「测试卡」, 不误伤标题带「测试」二字的真实工作卡。
+bool isQaReviewTask(FleetTask task) {
+  final String title = task.title.trim().toLowerCase();
+  final String id = task.taskId.trim().toLowerCase();
+  if (title.contains('测试卡') || title.contains('qa卡')) return true;
+  final RegExp qaToken = RegExp(r'(^|[^a-z])qa([^a-z]|$)');
+  return qaToken.hasMatch(title) || qaToken.hasMatch(id);
+}
 
 /// 待接入成员加载状态: 只有成功加载过才算 settled。未 settled 时
 /// 不得宣称「全部处理完了/暂无审批」——成员准入还未知 (B1)。
@@ -85,6 +97,14 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
   final Set<String> _revokingGrantIds = <String>{};
   // 授权列表拉取失败标记 (M6): 显示陈旧提示, 不静默装空。
   bool _grantsStale = false;
+  // Audit S3 perms extras: emergency stop, MCP policy, batch select,
+  // search, per-approval detail cache.
+  Map<String, dynamic>? _mcpPolicy;
+  List<Map<String, dynamic>> _grantsRaw = <Map<String, dynamic>>[];
+  final Set<String> _selectedIds = <String>{};
+  final Map<String, Map<String, dynamic>> _detailCache =
+      <String, Map<String, dynamic>>{};
+  String _searchQuery = '';
   // 服务端待审总数 (counts 口径); null 时回退已载长度。
   int? _serverPendingCount;
 
@@ -207,6 +227,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
       });
       unawaited(_loadPendingMembers());
       unawaited(_loadGrants());
+      unawaited(_loadPermsExtras());
       // 决策收件箱: 任务验收待审与权限批准同屏 (操作卡详情也靠它)。
       unawaited(_loadFleet());
     } catch (e) {
@@ -334,6 +355,14 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
         return _approvals.where((a) => a.status == 'granted').toList();
       case _ApprovalFilter.denied:
         return _approvals.where((a) => a.status == 'denied').toList();
+      case _ApprovalFilter.needsInfo:
+        return _approvals.where((a) => a.status == 'needs_info').toList();
+      case _ApprovalFilter.revoked:
+        return _approvals.where((a) => a.status == 'revoked').toList();
+      case _ApprovalFilter.withdrawn:
+        return _approvals.where((a) => a.status == 'withdrawn').toList();
+      case _ApprovalFilter.expired:
+        return _approvals.where((a) => a.status == 'expired').toList();
     }
   }
 
@@ -548,10 +577,14 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
 
   // ---- 决策收件箱: 任务验收待审分组 ----
   // 与权限批准同屏但不混批: 验收绑交付证据, 只收主人本人能验收
-  // 的卡 (ownerCanReview); 他人验收的只显示等谁, 不给按钮。
+  // 的卡 (ownerCanReview)。
+  // muse 2026-12-27 定版: 不能操作的待审不进权限页, 只显示能
+  // 批/拒的; QA 卡过滤隐藏不删数据。别人验收的卡与 QA 卡都不
+  // 在权限页出现 (任务页仍可见), 计数/一键验收/空态同口径。
   List<FleetTask> get _inReviewTasks => _fleet.inReviewTasks;
-  List<FleetTask> get _ownerReviewTasks =>
-      _inReviewTasks.where((FleetTask t) => t.ownerCanReview).toList();
+  List<FleetTask> get _ownerReviewTasks => _inReviewTasks
+      .where((FleetTask t) => t.ownerCanReview && !isQaReviewTask(t))
+      .toList();
 
   Future<void> _reviewFleetTask(FleetTask task, bool accept) async {
     if (_reviewingTaskIds.contains(task.taskId) || _bulkReviewing) return;
@@ -648,7 +681,8 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
   }
 
   Widget _buildFleetReviewCard(ThemeData theme) {
-    final List<FleetTask> tasks = _inReviewTasks;
+    // 只显示能验收的卡: 别人验收/QA 卡已过滤, 不进权限页。
+    final List<FleetTask> tasks = _ownerReviewTasks;
     final int mine = _ownerReviewTasks
         .where((FleetTask t) => !_reviewingTaskIds.contains(t.taskId))
         .length;
@@ -699,28 +733,21 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
                     ],
                   ),
                 ),
-                if (t.ownerCanReview) ...<Widget>[
-                  FilledButton(
-                    onPressed: (_bulkReviewing ||
-                            _reviewingTaskIds.contains(t.taskId))
-                        ? null
-                        : () => _reviewFleetTask(t, true),
-                    child: Text(tr('验收通过')),
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  OutlinedButton(
-                    onPressed: (_bulkReviewing ||
-                            _reviewingTaskIds.contains(t.taskId))
-                        ? null
-                        : () => _reviewFleetTask(t, false),
-                    child: Text(tr('退回')),
-                  ),
-                ] else
-                  Text(
-                    trf('等 {0} 验收',
-                        <Object?>[t.reviewer ?? t.dispatcher ?? '-']),
-                    style: theme.textTheme.bodySmall,
-                  ),
+                FilledButton(
+                  onPressed: (_bulkReviewing ||
+                          _reviewingTaskIds.contains(t.taskId))
+                      ? null
+                      : () => _reviewFleetTask(t, true),
+                  child: Text(tr('验收通过')),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                OutlinedButton(
+                  onPressed: (_bulkReviewing ||
+                          _reviewingTaskIds.contains(t.taskId))
+                      ? null
+                      : () => _reviewFleetTask(t, false),
+                  child: Text(tr('退回')),
+                ),
               ]),
             ],
           ],
@@ -733,13 +760,25 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
   // 页面提示列表可能不是最新, 不静默装空误导撤销判断。
   Future<void> _loadGrants() async {
     try {
-      final List<ApprovalGrant> grants =
-          await ref.read(apiClientProvider).listApprovalGrants();
+      final client = ref.read(apiClientProvider);
+      final List<ApprovalGrant> grants = await client.listApprovalGrants();
       if (!mounted) return;
+      // 先落授权列表可撤销, raw 元数据 (暂停/范围/上限) 后补,
+      // 不让 raw 拉取的重试拖住撤销入口。
       setState(() {
         _grants = grants;
         _grantsStale = false;
       });
+      try {
+        final Map<String, dynamic> data = await client.get('/approval-grants');
+        if (!mounted) return;
+        setState(() {
+          _grantsRaw =
+              (data['grants'] is List ? data['grants'] as List<dynamic> : <dynamic>[])
+                  .whereType<Map<String, dynamic>>()
+                  .toList();
+        });
+      } catch (_swE, _swSt) { logSwallowed('approvals_page.dart', _swE, _swSt); }
     } catch (_swE, _swSt) { logSwallowed('approvals_page.dart', _swE, _swSt);
       if (!mounted) return;
       setState(() => _grantsStale = true);
@@ -845,13 +884,27 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Text(tr('始终允许'), style: theme.textTheme.titleMedium),
+            Row(children: <Widget>[
+              Expanded(
+                child: Text(tr('始终允许授权'), style: theme.textTheme.titleMedium),
+              ),
+              TextButton(
+                onPressed: _createGrantDialog,
+                child: Text(tr('新建常允')),
+              ),
+            ]),
             const SizedBox(height: AppSpacing.xs),
             Text(
               tr('以下申请人+动作以后自动放行, 不限目标与内容, 不再逐项批准。撤销后恢复审批。'),
               style: theme.textTheme.bodySmall,
             ),
-            for (final ApprovalGrant grant in _grants)
+            if (_grants.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.sm),
+                child: Text(tr('暂无始终允许授权。新建后同类申请自动放行, 可随时暂停或撤销。'),
+                    style: theme.textTheme.bodySmall),
+              ),
+            for (final ApprovalGrant grant in _grants) ...<Widget>[
               Row(
                 children: <Widget>[
                   Expanded(
@@ -859,6 +912,16 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
                         trf('{0} · {1}',
                             <Object?>[grant.requestedBy, grant.operation]),
                         style: theme.textTheme.bodyMedium),
+                  ),
+                  TextButton(
+                    onPressed: () => _toggleGrantPaused(grant),
+                    child: Text(_grantRaw(grant.grantId)?['paused'] == 1
+                        ? tr('恢复')
+                        : tr('暂停')),
+                  ),
+                  TextButton(
+                    onPressed: () => _editGrantDialog(grant),
+                    child: Text(tr('编辑')),
                   ),
                   TextButton(
                     onPressed: _revokingGrantIds.contains(grant.grantId)
@@ -874,10 +937,39 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
                   ),
                 ],
               ),
+              if (_grantMetaLine(grant).isNotEmpty)
+                Text(_grantMetaLine(grant), style: theme.textTheme.bodySmall),
+            ],
           ],
         ),
       ),
     );
+  }
+
+  Map<String, dynamic>? _grantRaw(String grantId) {
+    for (final Map<String, dynamic> g in _grantsRaw) {
+      if (g['grant_id'] == grantId) return g;
+    }
+    return null;
+  }
+
+  String _grantMetaLine(ApprovalGrant grant) {
+    final Map<String, dynamic>? raw = _grantRaw(grant.grantId);
+    if (raw == null) return '';
+    final List<String> parts = <String>[];
+    if (raw['paused'] == 1) parts.add(tr('已暂停'));
+    final Object? scope = raw['target_scope'];
+    if (scope is String && scope.isNotEmpty) {
+      parts.add(trf('范围: {0}', <Object?>[scope]));
+    }
+    if (raw['max_uses'] != null) {
+      parts.add(trf('已用 {0}/{1} 次',
+          <Object?>[raw['used_count'] ?? 0, raw['max_uses']]));
+    }
+    if (raw['expires_at'] != null) {
+      parts.add(trf('到期: {0}', <Object?>[raw['expires_at']]));
+    }
+    return parts.join(' · ');
   }
 
   Future<String?> _promptReason(String title) async {
@@ -915,6 +1007,14 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
         return tr('已批准');
       case 'denied':
         return tr('已拒绝');
+      case 'needs_info':
+        return tr('待补充');
+      case 'revoked':
+        return tr('已撤销');
+      case 'withdrawn':
+        return tr('已撤回');
+      case 'expired':
+        return tr('已过期');
       default:
         return status;
     }
@@ -953,10 +1053,15 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
     }
   }
 
+  // 能操作的待接入成员: 本体未支持的生成不了连接码, 属不能操作
+  // 的待审, 不进权限页也不进计数 (muse 2026-12-27 定版)。
+  List<Agent> get _actionablePendingMembers =>
+      _pendingMembers.where((Agent a) => !_codeBlockedFor(a)).toList();
+
   int get _pendingCount =>
       (_serverPendingCount ??
           _approvals.where((Approval a) => a.status == 'pending').length) +
-      _pendingMembers.length;
+      _actionablePendingMembers.length;
 
   bool get _showPendingMembers =>
       _filter == _ApprovalFilter.all || _filter == _ApprovalFilter.pending;
@@ -1074,6 +1179,11 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
                   if (!tunnel.isConnected && !ref.read(authStoreProvider).isRemote)
                     Expanded(
                         child: Text(tr('远程连接还没打开: 先到设置里打开「远程连接」。'))),
+                  OutlinedButton(
+                    onPressed: () => _rejectMember(agent),
+                    child: Text(tr('拒绝并移除')),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
                   FilledButton(
                     onPressed: (!_codeBlockedFor(agent) &&
                             (tunnel.isConnected ||
@@ -1091,15 +1201,512 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
     );
   }
 
+
+  // ---- Audit S3 perms methods ----
+  Future<void> _loadPermsExtras() async {
+    final client = ref.read(apiClientProvider);
+    try {
+      final Map<String, dynamic> policy = await client.get('/mcp-policy');
+      if (!mounted) return;
+      setState(() {
+        _mcpPolicy = policy;
+      });
+    } catch (_swE, _swSt) { logSwallowed('approvals_page.dart', _swE, _swSt); }
+  }
+
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _permPost(String path, Map<String, dynamic> body,
+      String okMsg) async {
+    try {
+      await ref.read(apiClientProvider).post(path, data: body);
+      _snack(okMsg);
+      unawaited(_load(silent: true));
+      unawaited(_loadPermsExtras());
+    } catch (e) {
+      _snack(e is ApiException ? e.message : tr('操作失败'));
+    }
+  }
+
+  Future<void> _runSearch() async {
+    try {
+      final Map<String, dynamic> data = await ref
+          .read(apiClientProvider)
+          .get('/approval-search?q=${Uri.encodeQueryComponent(_searchQuery)}&limit=200');
+      final List<dynamic> rows =
+          data['approvals'] is List ? data['approvals'] as List<dynamic> : <dynamic>[];
+      if (!mounted) return;
+      setState(() {
+        _approvals = rows
+            .whereType<Map<String, dynamic>>()
+            .map(Approval.fromJson)
+            .toList();
+        _filter = _ApprovalFilter.all;
+      });
+    } catch (e) {
+      _snack(e is ApiException ? e.message : tr('检索失败'));
+    }
+  }
+
+  Future<void> _exportApprovals() async {
+    try {
+      final Map<String, dynamic> data =
+          await ref.read(apiClientProvider).get('/approval-export?format=json');
+      await Clipboard.setData(ClipboardData(text: data.toString()));
+      _snack(trf('已导出 {0} 项审批并复制到剪贴板',
+          <Object?>[data['count'] ?? 0]));
+    } catch (e) {
+      _snack(e is ApiException ? e.message : tr('导出失败'));
+    }
+  }
+
+  Future<void> _batchDecide(bool granted) async {
+    final List<String> ids = _selectedIds.toList();
+    try {
+      final Map<String, dynamic> data = await ref
+          .read(apiClientProvider)
+          .post('/approvals/batch-decide', data: <String, dynamic>{
+        'approval_ids': ids,
+        'granted': granted,
+      });
+      setState(_selectedIds.clear);
+      _snack(trf('批量处理完成: 成功 {0}, 失败 {1}',
+          <Object?>[data['decided'] ?? 0, data['failed'] ?? 0]));
+      unawaited(_load(silent: true));
+    } catch (e) {
+      _snack(e is ApiException ? e.message : tr('批量处理失败'));
+    }
+  }
+
+  String _remainingLine(Approval a) {
+    final Map<String, dynamic>? detail = _detailCache[a.approvalId];
+    final Object? secs =
+        (detail?['approval'] as Map<String, dynamic>?)?['remaining_seconds'];
+    int? remaining = secs is num ? secs.toInt() : null;
+    if (remaining == null && a.status == 'granted' && !a.used && a.decidedAt != null) {
+      remaining = a.decidedAt!
+          .add(const Duration(minutes: 30))
+          .difference(DateTime.now())
+          .inSeconds;
+    }
+    if (remaining == null) return '';
+    if (remaining <= 0) return tr('已过期');
+    if (remaining < 3600) {
+      return trf('剩余有效期 {0} 分钟', <Object?>[(remaining / 60).ceil()]);
+    }
+    return trf('剩余有效期 {0} 小时', <Object?>[(remaining / 3600).ceil()]);
+  }
+
+  Future<void> _loadDetail(String approvalId) async {
+    try {
+      final Map<String, dynamic> data = await ref
+          .read(apiClientProvider)
+          .get('/approvals/${Uri.encodeComponent(approvalId)}/detail');
+      if (!mounted) return;
+      setState(() => _detailCache[approvalId] = data);
+    } catch (_swE, _swSt) { logSwallowed('approvals_page.dart', _swE, _swSt); }
+  }
+
+  Widget _buildDetailSection(ThemeData theme, Approval approval) {
+    final Map<String, dynamic>? detail = _detailCache[approval.approvalId];
+    if (detail == null) {
+      return Padding(
+        padding: const EdgeInsets.only(top: AppSpacing.sm),
+        child: Text(tr('详情加载中…'), style: theme.textTheme.bodySmall),
+      );
+    }
+    final Map<String, dynamic> row =
+        detail['approval'] as Map<String, dynamic>? ?? <String, dynamic>{};
+    final Map<String, dynamic> target =
+        detail['target'] as Map<String, dynamic>? ?? <String, dynamic>{};
+    final List<dynamic> timeline =
+        detail['timeline'] is List ? detail['timeline'] as List<dynamic> : <dynamic>[];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        const SizedBox(height: AppSpacing.sm),
+        Text(trf('申请理由: {0}', <Object?>[row['request_reason'] ?? approval.reason])),
+        Text(trf('决策理由: {0}',
+            <Object?>[(row['decision_reason'] as String?)?.isNotEmpty == true ? row['decision_reason'] : tr('无')])),
+        if (row['assigned_to'] != null && '${row['assigned_to']}'.isNotEmpty)
+          Text(trf('已改派给: {0}', <Object?>[row['assigned_to']])),
+        Row(children: <Widget>[
+          Expanded(
+            child: Text(trf('目标: {0} ({1})',
+                <Object?>[target['target'] ?? approval.target, target['kind'] ?? '-'])),
+          ),
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(
+                  ClipboardData(text: '${target['copy_text'] ?? approval.target}'));
+              _snack(tr('目标已复制'));
+            },
+            child: Text(tr('复制目标')),
+          ),
+          if (target['jump'] != null)
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(
+                    ClipboardData(text: '${target['jump']}'));
+                _snack(trf('跳转路径已复制: {0}', <Object?>[target['jump']]));
+              },
+              child: Text(tr('跳转')),
+            ),
+        ]),
+        const SizedBox(height: AppSpacing.xs),
+        Text(tr('时间线'), style: theme.textTheme.titleSmall),
+        for (final dynamic e in timeline)
+          if (e is Map<String, dynamic>)
+            Text(
+              trf('{0} · {1} · {2} {3}', <Object?>[
+                e['at'] ?? '-',
+                e['kind'] ?? '',
+                e['actor'] ?? '',
+                e['body'] ?? '',
+              ]),
+              style: theme.textTheme.bodySmall,
+            ),
+      ],
+    );
+  }
+
+  Widget _buildExtraActions(ThemeData theme, Approval a) {
+    final List<Widget> buttons = <Widget>[];
+    void add(String label, VoidCallback fn) {
+      buttons.add(TextButton(onPressed: fn, child: Text(label)));
+    }
+
+    if (a.status == 'granted' && !a.used) {
+      add(tr('撤销批准'), () async {
+        final String? reason = await _promptReason(tr('撤销批准'));
+        if (reason == null) return;
+        await _permPost('/approvals/${a.approvalId}/revoke',
+            <String, dynamic>{'reason': reason}, tr('已撤销批准'));
+      });
+    }
+    if (a.status == 'pending' || a.status == 'needs_info') {
+      add(tr('撤回'), () => _permPost('/approvals/${a.approvalId}/withdraw',
+          <String, dynamic>{}, tr('已撤回')));
+      add(tr('改派'), () async {
+        final String? who = await _promptReason(tr('改派给 (成员 id)'));
+        if (who == null || who.trim().isEmpty) return;
+        await _permPost('/approvals/${a.approvalId}/reassign',
+            <String, dynamic>{'assigned_to': who.trim()}, tr('已改派'));
+      });
+      add(tr('催办'), () => _permPost('/approvals/${a.approvalId}/remind',
+          <String, dynamic>{}, tr('已催办')));
+      add(tr('需补充'), () async {
+        final String? body = await _promptReason(tr('需要补充什么?'));
+        if (body == null || body.trim().isEmpty) return;
+        await _permPost('/approvals/${a.approvalId}/needs-info',
+            <String, dynamic>{'body': body}, tr('已标记待补充'));
+      });
+    }
+    add(tr('评论'), () async {
+      final String? body = await _promptReason(tr('评论'));
+      if (body == null || body.trim().isEmpty) return;
+      await _permPost('/approvals/${a.approvalId}/comments',
+          <String, dynamic>{'body': body}, tr('评论已发送'));
+      unawaited(_loadDetail(a.approvalId));
+    });
+    if (buttons.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.xs),
+      child: Wrap(spacing: AppSpacing.xs, children: buttons),
+    );
+  }
+
+  Widget _buildPolicyCard(ThemeData theme) {
+    final Map<String, dynamic> policy = _mcpPolicy!;
+    return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
+      child: ExpansionTile(
+        title: Text(tr('MCP 权限策略 (只读)')),
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(trf('层级: {0}', <Object?>[(policy['tiers'] as List<dynamic>? ?? <dynamic>[]).join(' > ')])),
+                Text(trf('需批准的工具: {0}', <Object?>[(policy['confirm_tools'] as List<dynamic>? ?? <dynamic>[]).join(', ')])),
+                Text(trf('批准有效期: {0} 分钟', <Object?>[policy['approval_ttl_minutes'] ?? '-'])),
+                Text(tr('永远拒绝: 删账号/取消订阅/改密码/导出凭据/付款退款等')),
+                Text(trf('可始终允许: {0}', <Object?>[(policy['always_allow_operations'] as List<dynamic>? ?? <dynamic>[]).join(', ')])),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _createGrantDialog() async {
+    final TextEditingController who = TextEditingController();
+    String operation = _alwaysAllowOperations.first;
+    final TextEditingController scope = TextEditingController();
+    final TextEditingController maxUses = TextEditingController();
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext ctx, StateSetter setLocal) => AlertDialog(
+          title: Text(tr('新建始终允许')),
+          content: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+            TextField(
+              controller: who,
+              decoration: InputDecoration(labelText: tr('申请人 (成员 id)')),
+            ),
+            DropdownButton<String>(
+              value: operation,
+              isExpanded: true,
+              items: _alwaysAllowOperations
+                  .map((String op) =>
+                      DropdownMenuItem<String>(value: op, child: Text(op)))
+                  .toList(),
+              onChanged: (String? v) =>
+                  setLocal(() => operation = v ?? operation),
+            ),
+            TextField(
+              controller: scope,
+              decoration:
+                  InputDecoration(labelText: tr('目标范围 (可空, 如 task-*)')),
+            ),
+            TextField(
+              controller: maxUses,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(labelText: tr('最多次数 (可空)')),
+            ),
+          ]),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(tr('取消'))),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(tr('创建'))),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || who.text.trim().isEmpty) return;
+    await _permPost('/approval-grants', <String, dynamic>{
+      'requested_by': who.text.trim(),
+      'operation': operation,
+      'target_scope': scope.text.trim(),
+      if (int.tryParse(maxUses.text.trim()) != null)
+        'max_uses': int.parse(maxUses.text.trim()),
+    }, tr('常允已创建'));
+    unawaited(_loadGrants());
+  }
+
+  Future<void> _toggleGrantPaused(ApprovalGrant grant) async {
+    final bool paused = _grantRaw(grant.grantId)?['paused'] == 1;
+    try {
+      await ref.read(apiClientProvider).patch(
+          '/approval-grants/${grant.grantId}',
+          data: <String, dynamic>{'paused': !paused});
+      _snack(paused ? tr('常允已恢复') : tr('常允已暂停'));
+      unawaited(_loadGrants());
+    } catch (e) {
+      _snack(e is ApiException ? e.message : tr('操作失败'));
+    }
+  }
+
+  Future<void> _editGrantDialog(ApprovalGrant grant) async {
+    final Map<String, dynamic>? raw = _grantRaw(grant.grantId);
+    final TextEditingController scope =
+        TextEditingController(text: '${raw?['target_scope'] ?? ''}');
+    final TextEditingController maxUses =
+        TextEditingController(text: '${raw?['max_uses'] ?? ''}');
+    final TextEditingController days = TextEditingController();
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(tr('编辑始终允许')),
+        content: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+          TextField(
+            controller: scope,
+            decoration: InputDecoration(labelText: tr('目标范围 (可空, 如 task-*)')),
+          ),
+          TextField(
+            controller: maxUses,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(labelText: tr('最多次数 (可空)')),
+          ),
+          TextField(
+            controller: days,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(labelText: tr('几天后到期 (可空)')),
+          ),
+        ]),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(tr('取消'))),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(tr('保存'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final int? d = int.tryParse(days.text.trim());
+    try {
+      await ref.read(apiClientProvider).patch(
+          '/approval-grants/${grant.grantId}',
+          data: <String, dynamic>{
+            'target_scope': scope.text.trim(),
+            'max_uses': int.tryParse(maxUses.text.trim()),
+            if (d != null)
+              'expires_at':
+                  DateTime.now().add(Duration(days: d)).toUtc().toIso8601String(),
+          });
+      _snack(tr('常允已更新'));
+      unawaited(_loadGrants());
+    } catch (e) {
+      _snack(e is ApiException ? e.message : tr('操作失败'));
+    }
+  }
+
+  Future<void> _rejectMember(Agent agent) async {
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(trf('拒绝并移除 {0}?', <Object?>[agent.displayName])),
+        content: Text(tr('移除后它不能接入, 订阅也会释放。之后可重新邀请。')),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(tr('取消'))),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(tr('拒绝并移除'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ref.read(apiClientProvider).suspendAgent(agent.agentId);
+      _snack(tr('成员已拒绝并移除'));
+      unawaited(_load(silent: true));
+    } catch (e) {
+      _snack(e is ApiException ? e.message : tr('移除失败'));
+    }
+  }
+
+  Future<void> _scopesDialog() async {
+    final client = ref.read(apiClientProvider);
+    List<Agent> agents;
+    try {
+      agents = await client.listAgents();
+    } catch (e) {
+      _snack(e is ApiException ? e.message : tr('加载成员失败'));
+      return;
+    }
+    if (!mounted) return;
+    final Agent? picked = await showDialog<Agent>(
+      context: context,
+      builder: (BuildContext ctx) => SimpleDialog(
+        title: Text(tr('选择成员查看权限范围')),
+        children: <Widget>[
+          for (final Agent a in agents)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, a),
+              child: Text('${a.displayName} (${a.agentId})'),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    Map<String, dynamic> data;
+    try {
+      data = await client
+          .get('/agents/${Uri.encodeComponent(picked.agentId)}/scopes');
+    } catch (e) {
+      _snack(e is ApiException ? e.message : tr('加载权限范围失败'));
+      return;
+    }
+    final List<String> all = (data['all_scopes'] as List<dynamic>? ?? <dynamic>[])
+        .map((dynamic e) => '$e')
+        .toList();
+    final Set<String> current =
+        (data['scopes'] as List<dynamic>? ?? <dynamic>[])
+            .map((dynamic e) => '$e')
+            .toSet();
+    if (!mounted) return;
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext ctx, StateSetter setLocal) => AlertDialog(
+          title: Text(trf('{0} 的权限范围', <Object?>[picked.displayName])),
+          content: SizedBox(
+            width: 360,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (data['live_keys'] == 0)
+                    Text(tr('该成员还没有生效的钥匙, 连上后才能改权限范围。')),
+                  for (final String scope in all)
+                    CheckboxListTile(
+                      dense: true,
+                      title: Text(scope),
+                      value: current.contains(scope),
+                      onChanged: data['live_keys'] == 0
+                          ? null
+                          : (bool? v) => setLocal(() {
+                                if (v == true) {
+                                  current.add(scope);
+                                } else {
+                                  current.remove(scope);
+                                }
+                              }),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(tr('取消'))),
+            FilledButton(
+                onPressed: data['live_keys'] == 0
+                    ? null
+                    : () => Navigator.pop(ctx, true),
+                child: Text(tr('保存'))),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await client.patch(
+          '/agents/${Uri.encodeComponent(picked.agentId)}/scopes',
+          data: <String, dynamic>{'scopes': current.toList()});
+      _snack(tr('权限范围已更新, 下次请求生效'));
+    } catch (e) {
+      _snack(e is ApiException ? e.message : tr('保存失败'));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final items = _filtered;
     return Scaffold(
+      // 整页单滚动: 顶部验收卡/始终允许卡条数无界, 原 Column +
+      // Expanded 列表会被挤到只露一条边 (卡片展开被遮挡)。
+      // 全部进同一 ListView, 卡多长都滚得到, 不互相遮挡。
       body: Padding(
         padding: PageHeader.pagePadding,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: ListView(
+          key: const Key('approvals-scroll'),
           children: [
             PageHeader(
               title: _pendingCount > 0
@@ -1108,13 +1715,45 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
               subtitle: _subtitle,
             ),
             const SizedBox(height: AppSpacing.md),
+            Row(children: <Widget>[
+              Expanded(
+                child: TextField(
+                  decoration: InputDecoration(
+                    hintText: tr('检索审批 (操作/目标/申请人/理由)'),
+                    isDense: true,
+                  ),
+                  onChanged: (String v) => _searchQuery = v,
+                  onSubmitted: (_) => _runSearch(),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.search),
+                tooltip: tr('检索'),
+                onPressed: _runSearch,
+              ),
+              IconButton(
+                icon: const Icon(Icons.download_outlined),
+                tooltip: tr('导出审批'),
+                onPressed: _exportApprovals,
+              ),
+              IconButton(
+                icon: const Icon(Icons.tune_outlined),
+                tooltip: tr('成员权限范围'),
+                onPressed: _scopesDialog,
+              ),
+            ]),
+            const SizedBox(height: AppSpacing.sm),
             Wrap(
               spacing: AppSpacing.sm,
               children: [
                 _buildFilterChip(tr('全部'), _ApprovalFilter.all),
                 _buildFilterChip(tr('待处理'), _ApprovalFilter.pending),
+                _buildFilterChip(tr('待补充'), _ApprovalFilter.needsInfo),
                 _buildFilterChip(tr('已批准'), _ApprovalFilter.granted),
                 _buildFilterChip(tr('已拒绝'), _ApprovalFilter.denied),
+                _buildFilterChip(tr('已撤销'), _ApprovalFilter.revoked),
+                _buildFilterChip(tr('已撤回'), _ApprovalFilter.withdrawn),
+                _buildFilterChip(tr('已过期'), _ApprovalFilter.expired),
                 if (_fallbackPolling)
                   Text(tr('离线-轮询中'), style: theme.textTheme.labelMedium),
               ],
@@ -1161,7 +1800,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
             ],
             if ((_filter == _ApprovalFilter.pending ||
                     _filter == _ApprovalFilter.all) &&
-                _inReviewTasks.isNotEmpty) ...[
+                _ownerReviewTasks.isNotEmpty) ...[
               const SizedBox(height: AppSpacing.sm),
               _buildFleetReviewCard(theme),
             ],
@@ -1175,12 +1814,34 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
               Text(tr('始终允许列表没拉到, 可能不是最新'),
                   style: theme.textTheme.bodySmall),
             ],
-            if (_grants.isNotEmpty) ...[
+            if (_selectedIds.isNotEmpty) ...[
               const SizedBox(height: AppSpacing.sm),
-              _buildGrantsCard(theme),
+              Row(children: <Widget>[
+                Text(trf('已选 {0} 项', <Object?>[_selectedIds.length])),
+                const SizedBox(width: AppSpacing.sm),
+                FilledButton(
+                  onPressed: () => _batchDecide(true),
+                  child: Text(tr('批量批准')),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                OutlinedButton(
+                  onPressed: () => _batchDecide(false),
+                  child: Text(tr('批量拒绝')),
+                ),
+                TextButton(
+                  onPressed: () => setState(_selectedIds.clear),
+                  child: Text(tr('取消选择')),
+                ),
+              ]),
             ],
             const SizedBox(height: AppSpacing.md),
-            Expanded(child: _buildBody(theme, items)),
+            _buildBody(theme, items),
+            const SizedBox(height: AppSpacing.sm),
+            _buildGrantsCard(theme),
+            if (_mcpPolicy != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              _buildPolicyCard(theme),
+            ],
           ],
         ),
       ),
@@ -1198,10 +1859,15 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
 
   Widget _buildBody(ThemeData theme, List<Approval> items) {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 48),
+        child: Center(child: CircularProgressIndicator()),
+      );
     }
     if (_error != null) {
-      return Center(
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 48),
+        child: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1213,11 +1879,12 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
             ),
           ],
         ),
+        ),
       );
     }
     final List<Agent> members =
-        _showPendingMembers ? _pendingMembers : const <Agent>[];
-    if (items.isEmpty && members.isEmpty && _inReviewTasks.isNotEmpty) {
+        _showPendingMembers ? _actionablePendingMembers : const <Agent>[];
+    if (items.isEmpty && members.isEmpty && _ownerReviewTasks.isNotEmpty) {
       // 决策收件箱: 只有任务待审时上方分组已展示, 不再报暂无审批。
       return const SizedBox.shrink();
     }
@@ -1226,7 +1893,9 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
       // 全部/待处理筛选下成员未 settled 不得宣称暂无审批 (B1)。
       if (_showPendingMembers &&
           _membersState == _MembersState.loading) {
-        return Center(
+        return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 48),
+        child: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1235,12 +1904,15 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
               Text(tr('待接入成员加载中…')),
             ],
           ),
+        ),
         );
       }
       // B-P1-R2 肢1: fleet 首拉未 settled 不得宣称暂无审批,
       // 正文显示加载中; stale 时下方空态 hint 改没拉到。
       if (_showPendingMembers && !_fleetLoadedOnce && !_fleetStale) {
-        return Center(
+        return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 48),
+        child: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1249,10 +1921,13 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
               Text(tr('任务验收待审加载中…')),
             ],
           ),
+        ),
         );
       }
       if (_showPendingMembers && _membersState == _MembersState.failed) {
-        return Center(
+        return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 48),
+        child: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1264,9 +1939,12 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
               ),
             ],
           ),
+        ),
         );
       }
-      return Center(
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 48),
+        child: Center(
         child: EmptyState(
           icon: Icons.verified_outlined,
           title: tr('暂无审批'),
@@ -1276,14 +1954,22 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
                   ? tr('列表可能不是最新, 刷新成功后自动更新')
                   : tr('需要你批准的事项会出现在这里'),
         ),
+        ),
       );
     }
-    return ListView.separated(
-      itemCount: members.length + items.length,
-      separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.sm),
-      itemBuilder: (context, index) => index < members.length
-          ? _buildPendingMemberCard(theme, members[index])
-          : _buildApprovalCard(theme, items[index - members.length]),
+    // 卡片直接进整页滚动, 不再嵌套 ListView 被顶部卡挤压遮挡。
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        for (final Agent member in members) ...<Widget>[
+          _buildPendingMemberCard(theme, member),
+          const SizedBox(height: AppSpacing.sm),
+        ],
+        for (final Approval item in items) ...<Widget>[
+          _buildApprovalCard(theme, item),
+          const SizedBox(height: AppSpacing.sm),
+        ],
+      ],
     );
   }
 
@@ -1299,11 +1985,26 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             InkWell(
-              onTap: () => setState(() {
-                _expandedId = expanded ? null : approval.approvalId;
-              }),
+              onTap: () {
+                setState(() {
+                  _expandedId = expanded ? null : approval.approvalId;
+                });
+                if (!expanded) unawaited(_loadDetail(approval.approvalId));
+              },
               child: Row(
                 children: [
+                  if (approval.status == 'pending' ||
+                      approval.status == 'needs_info')
+                    Checkbox(
+                      value: _selectedIds.contains(approval.approvalId),
+                      onChanged: (bool? v) => setState(() {
+                        if (v == true) {
+                          _selectedIds.add(approval.approvalId);
+                        } else {
+                          _selectedIds.remove(approval.approvalId);
+                        }
+                      }),
+                    ),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1329,6 +2030,11 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
             ),
             const SizedBox(height: AppSpacing.xs),
             Text(_consequence(approval), style: theme.textTheme.bodyMedium),
+            if (_remainingLine(approval).isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.xs),
+              Text(_remainingLine(approval),
+                  style: theme.textTheme.bodySmall),
+            ],
             if (expanded) ...[
               const SizedBox(height: AppSpacing.sm),
               const Divider(),
@@ -1344,7 +2050,9 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
               Text(trf('决策时间: {0}', <Object?>[_formatDateTime(approval.decidedAt)])),
               const SizedBox(height: AppSpacing.xs),
               Text(trf('是否已使用: {0}', <Object?>[approval.used ? tr('是') : tr('否')])),
+              _buildDetailSection(theme, approval),
             ],
+            _buildExtraActions(theme, approval),
             if (approval.status == 'pending') ...[
               const SizedBox(height: AppSpacing.sm),
               Row(
@@ -1358,18 +2066,27 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
                             : () => _decide(approval, false),
                     child: Text(tr('拒绝')),
                   ),
-                  if (_alwaysAllowOperations
-                      .contains(approval.operation)) ...[
-                    const SizedBox(width: AppSpacing.sm),
-                    OutlinedButton(
-                      onPressed:
-                          (_decidingIds.contains(approval.approvalId) ||
-                                  _bulkApproving)
-                              ? null
-                              : () => _alwaysAllow(approval),
+                  // muse 2026-12-27 定版: 卡片三选项 同意(批准)/
+                  // 永远同意(始终允许)/拒绝。永远同意记规则, 下次
+                  // 同申请人同动作自动过 (后端 standing grant)。
+                  // 高风险动作 (操作卡/花钱/删除类) 后端不收永远
+                  // 同意, 按钮置灰并说明, 不给假选项。
+                  const SizedBox(width: AppSpacing.sm),
+                  Tooltip(
+                    message: _alwaysAllowOperations
+                            .contains(approval.operation)
+                        ? tr('批准并记规则: 以后同申请人同动作自动通过')
+                        : tr('这类高风险动作不能永远同意, 只能逐项批准'),
+                    child: OutlinedButton(
+                      onPressed: (_alwaysAllowOperations
+                                  .contains(approval.operation) &&
+                              !_decidingIds.contains(approval.approvalId) &&
+                              !_bulkApproving)
+                          ? () => _alwaysAllow(approval)
+                          : null,
                       child: Text(tr('始终允许')),
                     ),
-                  ],
+                  ),
                   const SizedBox(width: AppSpacing.sm),
                   // 批准按钮形变: 批准 -> 处理中…(转圈) -> 已批准(对勾),
                   // AnimatedSwitcher 过渡, 让用户确认点击生效。

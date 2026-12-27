@@ -49,6 +49,7 @@
           <div id="agentSummary" class="agent-summary"></div>
           <div class="error-bar hidden" data-error="agents"></div>
           <input id="agentSearch" class="search-input" type="search" placeholder="搜索名字或角色" />
+          <div class="panel-toolbar"><button id="newAgentBtn" class="primary">+ 新建成员</button></div>
           <div class="list" data-list="agents"></div>
         </div>
         <div class="tab-panel" data-panel="connectors">
@@ -72,7 +73,12 @@
             <button type="button" class="chip-btn" data-filter="pending">待处理</button>
             <button type="button" class="chip-btn" data-filter="granted">已批准</button>
             <button type="button" class="chip-btn" data-filter="denied">已拒绝</button>
+            <button type="button" class="chip-btn" data-filter="needs_info">待补充</button>
+            <button type="button" class="chip-btn" data-filter="revoked">已撤销</button>
+            <button type="button" class="chip-btn" data-filter="withdrawn">已撤回</button>
+            <button type="button" class="chip-btn" data-filter="expired">已过期</button>
           </div>
+          <div class="panel-toolbar"><button id="newApprovalBtn" class="primary">+ 新建审批申请</button></div>
           <div class="error-bar hidden" data-error="approvals"></div>
           <div class="list" data-list="approvals"></div>
         </div>
@@ -154,6 +160,9 @@
   <!-- 成员右键菜单 -->
   <div id="ctxMenu" class="ctx-menu hidden">
     <button type="button" data-action="set-main">设为主聊</button>
+    <button type="button" data-action="view-agent">查看成员</button>
+    <button type="button" data-action="approve-agent">批准接入</button>
+    <button type="button" data-action="suspend-agent">暂停成员</button>
   </div>
 
   <!-- 会话 (420px 排布) -->

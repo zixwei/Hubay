@@ -698,6 +698,15 @@ class ApiClient {
     return SecretEntry.fromJson(data);
   }
 
+  /// 改名已保存密钥: 值/授权/有效期保留, Hub 重加密 (AAD 绑名字)。
+  Future<SecretEntry> renameSecret(String name, String newName) async {
+    final Map<String, dynamic> data = await put(
+      '/secrets/${_enc(name)}/rename',
+      data: <String, dynamic>{'new_name': newName},
+    );
+    return SecretEntry.fromJson(data);
+  }
+
   Future<void> deleteSecret(String name) async {
     await delete('/secrets/${_enc(name)}');
   }
@@ -1026,11 +1035,13 @@ class ApiClient {
   }
 
   /// 类型化接口: 任务、消息、产出物。
-  Future<List<TaskItem>> listTasks({String? groupId}) async {
+  Future<List<TaskItem>> listTasks({String? groupId, String? query}) async {
     // Explicit page size: never rely on the server default (B3).
-    final String path = (groupId != null && groupId.isNotEmpty)
+    final String q = (query ?? '').trim();
+    String path = (groupId != null && groupId.isNotEmpty)
         ? '/tasks?limit=200&group_id=${Uri.encodeQueryComponent(groupId)}'
         : '/tasks?limit=200';
+    if (q.isNotEmpty) path += '&q=${Uri.encodeQueryComponent(q)}';
     final List<dynamic> data = await getList(path);
     return data
         .map((dynamic item) => TaskItem.fromJson(asJsonMap(item)))
@@ -1093,6 +1104,33 @@ class ApiClient {
     await post('/tasks/batch-archive?archived=$archived',
         data: <String, dynamic>{'task_ids': ids});
     requestBadgeRefresh();
+  }
+
+  Future<TaskItem> editTask(String id, Map<String, dynamic> body) async {
+    final Map<String, dynamic> data =
+        await patch('/tasks/${_enc(id)}', data: body);
+    return TaskItem.fromJson(data);
+  }
+
+  Future<TaskItem> assignTask(String id, String agentId) async {
+    final Map<String, dynamic> data = await post('/tasks/${_enc(id)}/assign',
+        data: <String, dynamic>{'agent_id': agentId});
+    requestBadgeRefresh();
+    return TaskItem.fromJson(data);
+  }
+
+  Future<TaskItem> copyTask(String id) async {
+    final Map<String, dynamic> data =
+        await post('/tasks/${_enc(id)}/copy');
+    requestBadgeRefresh();
+    return TaskItem.fromJson(data);
+  }
+
+  Future<TaskItem> retryTask(String id) async {
+    final Map<String, dynamic> data =
+        await post('/tasks/${_enc(id)}/retry');
+    requestBadgeRefresh();
+    return TaskItem.fromJson(data);
   }
 
   Future<void> batchDeleteTasks(List<String> ids) async {
@@ -1293,6 +1331,20 @@ class ApiClient {
     }
   }
 
+  /// PATCH /files/{id}: 改显示名 (审计第四节文件改名)。
+  Future<SharedFile> renameSharedFile(String fileId, String name) async {
+    _invalidateGetCache();
+    try {
+      final Map<String, dynamic> data = await patch(
+        '/files/${_enc(fileId)}',
+        data: <String, dynamic>{'name': name},
+      );
+      return SharedFile.fromJson(data);
+    } finally {
+      _invalidateGetCache();
+    }
+  }
+
   /// 共享记忆库 (docs/shared-memory.md): 程序端用租户 key 管理三层;
   /// agent 用自己的 key 只见共享层 + 自己的私有/临时。
   Future<List<MemoryEntry>> listMemories({
@@ -1370,6 +1422,33 @@ class ApiClient {
   /// 返回里带 deleted=true, 所以回原始 Map 不解析成条目。
   Future<Map<String, dynamic>> undoMemory(String memoryId) async {
     return post('/memories/${_enc(memoryId)}/undo', data: <String, dynamic>{});
+  }
+
+  /// 归档一条记忆 (后端 POST /memories/{id}/archive)。
+  Future<MemoryEntry> archiveMemory(String memoryId) async {
+    return MemoryEntry.fromJson(
+      await post('/memories/${_enc(memoryId)}/archive',
+          data: <String, dynamic>{}),
+    );
+  }
+
+  /// 历史版本列表 (后端 GET /memories/{id}/revisions)。
+  Future<List<Map<String, dynamic>>> memoryRevisions(String memoryId) async {
+    final Map<String, dynamic> data =
+        await get('/memories/${_enc(memoryId)}/revisions');
+    final Object? raw = data['revisions'] ?? data['items'] ?? data['history'];
+    if (raw is List) {
+      return raw.map((dynamic e) => asJsonMap(e)).toList();
+    }
+    return const <Map<String, dynamic>>[];
+  }
+
+  /// 回滚到指定版本 (后端 POST /memories/{id}/rollback)。
+  Future<MemoryEntry> rollbackMemory(String memoryId, int version) async {
+    return MemoryEntry.fromJson(
+      await post('/memories/${_enc(memoryId)}/rollback',
+          data: <String, dynamic>{'version': version}),
+    );
   }
 
   /// 类型化接口: 审批与预算。
@@ -1732,6 +1811,16 @@ class ApiClient {
     final Map<String, dynamic> data =
         await post('/workflows/${_enc(workflowId)}/runs', data: body);
     return WorkflowRun.fromJson(data);
+  }
+
+  Future<WorkflowRun> controlWorkflowRun(String runId, String action) async {
+    final Map<String, dynamic> data =
+        await post('/workflow-runs/${_enc(runId)}/$action');
+    return WorkflowRun.fromJson(data);
+  }
+
+  Future<void> deleteWorkflowRun(String runId) async {
+    await delete('/workflow-runs/${_enc(runId)}');
   }
 
   /// 类型化接口: 群聊 v0.1 (docs/group-chat-spec-v0.1.md §3.1)。动作一律
@@ -2165,6 +2254,17 @@ class ApiClient {
         .toList();
   }
 
+  /// DELETE /skills/{slug}/install: 卸载 (不带 agentId = 全舰队)。
+  Future<int> uninstallSkill(String slug, {String? agentId}) async {
+    final String q = (agentId == null || agentId.isEmpty)
+        ? ''
+        : '?agent_id=${Uri.encodeQueryComponent(agentId)}';
+    final Map<String, dynamic> data =
+        await delete('/skills/${_enc(slug)}/install$q');
+    final Object? removed = data['removed'];
+    return removed is num ? removed.toInt() : 0;
+  }
+
   /// GET /search?q=&types=&limit=: 全局搜索任务 (标题+正文)、任务
   /// 消息、群聊消息、共享文件 (按文件名)。limit 是每类上限 (1-100)。
   Future<GlobalSearchResult> globalSearch({
@@ -2186,7 +2286,7 @@ class ApiClient {
   // --- 审计 S1b 追加: 看板/材料/任务详情写入口 ---
   // 后端路由已落地 (fleet-kit: PATCH/DELETE /blackboard/{id},
   // PATCH /files/{id}, PATCH /tasks/{id},
-  // POST /tasks/{id}/reassign); 老 Hub 回 404/405 时调用方仍须
+  // POST /tasks/{id}/assign); 老 Hub 回 404/405 时调用方仍须
   // 明示「Hub 暂不支持」并禁用入口, 不得假报成功。
 
   /// PATCH /blackboard/{id}: 编辑共识卡 (title/content/kind)。
@@ -2218,15 +2318,6 @@ class ApiClient {
     return SharedFile.fromJson(data);
   }
 
-  /// PATCH /files/{id}: 材料改名 {name}。
-  Future<SharedFile> renameSharedFile(String fileId, String name) async {
-    final Map<String, dynamic> data = await patch(
-      '/files/${_enc(fileId)}',
-      data: <String, dynamic>{'name': name.trim()},
-    );
-    return SharedFile.fromJson(data);
-  }
-
   /// PATCH /tasks/{id}: 编辑任务标题/正文 (留空字段不传=不改)。
   Future<TaskItem> updateTask(
     String taskId, {
@@ -2244,7 +2335,7 @@ class ApiClient {
     return TaskItem.fromJson(data);
   }
 
-  /// POST /tasks/{id}/reassign: 未终态任务改派给另一成员
+  /// POST /tasks/{id}/assign: 未终态任务改派给另一成员
   /// (已完成任务的转交走既有 relay, 语义不同不混用)。
   Future<TaskItem> reassignTask(
     String taskId, {
@@ -2252,7 +2343,7 @@ class ApiClient {
     String? reason,
   }) async {
     final Map<String, dynamic> data = await post(
-      '/tasks/${_enc(taskId)}/reassign',
+      '/tasks/${_enc(taskId)}/assign',
       data: <String, dynamic>{
         'agent_id': agentId,
         if (reason != null && reason.trim().isNotEmpty)
