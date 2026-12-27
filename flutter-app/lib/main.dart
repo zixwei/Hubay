@@ -36,7 +36,6 @@ import 'pages/agents_page.dart';
 import 'pages/approvals_page.dart';
 import 'pages/login_page.dart';
 import 'pages/search_page.dart';
-import 'pages/ledger_page.dart';
 import 'pages/skillpedia_page.dart';
 import 'pages/workspace_hubs.dart';
 import 'theme/app_theme.dart';
@@ -1348,10 +1347,10 @@ class _MainShellState extends ConsumerState<MainShell> {
     _NavEntry(label: tr('工作台'), icon: Icons.forum_outlined),
     _NavEntry(label: tr('任务'), icon: Icons.checklist_outlined),
     _NavEntry(label: tr('权限'), icon: Icons.front_hand_outlined),
-    // 第 11 条: 账本/审计升一级入口, Skillpedia 降顶栏按钮。
-    _NavEntry(label: tr('账本'), icon: Icons.receipt_long_outlined),
+    // 账本入口已删 (预算/流水/审计/推送健康/成本汇总不再可见);
+    // 后端数据与账本页代码保留, 只是导航不可达。
     _NavEntry(label: tr('存储'), icon: Icons.folder_copy_outlined),
-    // 合并版导航 (2026-12-18 用户定): 主页只剩 6 个入口。队员
+    // 合并版导航 (2026-12-18 用户定): 主页只剩 5 个入口。队员
     // 名单管理并入工作台, 连接器改名工具 (工具不会回复, 只能被
     // 队员调用), 不设模型入口 (Octopus 不支持任何模型, 模型是
     // 队员属性), 搜索走顶栏, 记忆在资源页签里。
@@ -1361,7 +1360,6 @@ class _MainShellState extends ConsumerState<MainShell> {
   late int _selectedIndex;
   int _tasksInitialTab = 0;
   int _assetsInitialTab = 0;
-  int _ledgerInitialTab = 0;
 
   // 主壳级 SSE: 供标题栏胶囊、Hub 状态行、配对状态、待批准角标、系统通知共用。
   EventStream? _stream;
@@ -1379,7 +1377,7 @@ class _MainShellState extends ConsumerState<MainShell> {
 
   /// 每顶层页的 visit 代际: 切回已保活页时 +1, 无 SSE 页靠
   /// 代际变化静默重拉 (B-FRESH), 不转圈不丢 State。
-  final List<int> _visitGenerations = List<int>.filled(6, 0);
+  final List<int> _visitGenerations = List<int>.filled(5, 0);
   Set<String>? _seenPending;
 
   final UpdateService _updates = UpdateService();
@@ -1405,34 +1403,30 @@ class _MainShellState extends ConsumerState<MainShell> {
       case 'ledger':
       case 'budget':
       case 'budgets':
-        _selectedIndex = 3;
-        _ledgerInitialTab = 0;
       case 'audit':
-        _selectedIndex = 3;
-        _ledgerInitialTab = 2;
       case 'push-health':
-        _selectedIndex = 3;
-        _ledgerInitialTab = 3;
+        // 账本入口已删, 旧启动页偏好落回工作台。
+        _selectedIndex = 0;
       case 'workflows':
         _selectedIndex = 1;
         _tasksInitialTab = 1;
       case 'files':
-        _selectedIndex = 4;
+        _selectedIndex = 3;
         // 存储三分区 0=密钥/1=文件/2=记忆 (#398 B-1)。
         _assetsInitialTab = 1;
       case 'connectors':
       case 'tools':
-        _selectedIndex = 5;
+        _selectedIndex = 4;
       case 'secrets':
         // 密钥管理集成在存储里 (2026-12-22 主人定)。
-        _selectedIndex = 4;
+        _selectedIndex = 3;
         _assetsInitialTab = 0;
       case 'search':
         // 搜索入口已砍, 全局搜索在顶栏; 旧偏好落回工作台。
         _selectedIndex = 0;
       case 'memory':
         // 记忆在存储页签里。
-        _selectedIndex = 4;
+        _selectedIndex = 3;
         _assetsInitialTab = 2;
       default:
         _selectedIndex = 0;
@@ -1782,14 +1776,10 @@ class _MainShellState extends ConsumerState<MainShell> {
             initialTab: _tasksInitialTab,
             visitGeneration: _visitGenerations[1]),
         () => const ApprovalsPage(),
-        () => LedgerPage(
-            initialTab: _ledgerInitialTab,
-            visitGeneration: _visitGenerations[3],
-            streamStatus: _status),
         () => AssetsHubPage(
             initialTab: _assetsInitialTab,
-            visitGeneration: _visitGenerations[4]),
-() => AdminHubPage(visitGeneration: _visitGenerations[5]),
+            visitGeneration: _visitGenerations[3]),
+() => AdminHubPage(visitGeneration: _visitGenerations[4]),
       ],
     );
     return Scaffold(
@@ -1862,13 +1852,13 @@ class _MainShellState extends ConsumerState<MainShell> {
                           key: const Key('memory-button'),
                           tooltip: tr('共享记忆库'),
                           iconSize: 20,
-                          color: _selectedIndex == 4 &&
+                          color: _selectedIndex == 3 &&
                                   _assetsInitialTab == 2
                               ? AppColors.accent
                               : null,
                           onPressed: () {
                             _assetsInitialTab = 2;
-                            _selectNav(4);
+                            _selectNav(3);
                           },
                           icon: const Icon(Icons.menu_book_outlined),
                         ),
@@ -3634,7 +3624,6 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                         MapEntry<String, String>('agents', tr('工作台 (Agents)')),
                         MapEntry<String, String>('tasks', tr('任务')),
                         MapEntry<String, String>('approvals', tr('批准')),
-                        MapEntry<String, String>('ledger', tr('账本')),
                         MapEntry<String, String>('workflows', tr('工作流')),
                         MapEntry<String, String>('secrets', tr('密钥库')),
                         MapEntry<String, String>('files', tr('文件')),

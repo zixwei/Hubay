@@ -115,13 +115,13 @@ class _AssetsHubPageState extends State<AssetsHubPage> {
   }
 }
 
-/// 连接器页: 只剩连接器; 预算已并入账本一级入口概览 (第 11 条),
-/// 不再埋在连接器二级页签里。密钥管理在存储页。
+/// 连接器页: 只剩连接器; 预算/账本可见入口已删 (后端数据保留)。
+/// 密钥管理在存储页。
 class AdminHubPage extends StatefulWidget {
   const AdminHubPage(
       {super.key, this.initialTab = 0, this.visitGeneration = 0});
 
-  /// 兼容旧调用; 预算页签已迁账本, 此值不再使用。
+  /// 兼容旧调用; 预算页签已删, 此值不再使用。
   final int initialTab;
 
   /// 顶层导航 visit 代际, 转交连接器页静默重拉。

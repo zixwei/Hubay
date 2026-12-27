@@ -268,8 +268,11 @@ void main() {
       }
       final String main = File('lib/main.dart').readAsStringSync();
       expect(main, contains('_visitGenerations[index]++'));
-      expect(main, contains('LedgerPage('));
+      // 账本入口已删: 壳层不再 build LedgerPage, 存储/连接器
+      // 代际索引随导航前移一位 (3/4)。
+      expect(main, isNot(contains('LedgerPage(')));
       expect(main, contains('visitGeneration: _visitGenerations[3]'));
+      expect(main, contains('visitGeneration: _visitGenerations[4]'));
     });
   });
 
