@@ -752,19 +752,23 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
     try {
       final client = ref.read(apiClientProvider);
       final List<ApprovalGrant> grants = await client.listApprovalGrants();
-      List<Map<String, dynamic>> raw = <Map<String, dynamic>>[];
-      try {
-        final Map<String, dynamic> data = await client.get('/approval-grants');
-        raw = (data['grants'] is List ? data['grants'] as List<dynamic> : <dynamic>[])
-            .whereType<Map<String, dynamic>>()
-            .toList();
-      } catch (_swE, _swSt) { logSwallowed('approvals_page.dart', _swE, _swSt); }
       if (!mounted) return;
+      // 先落授权列表可撤销, raw 元数据 (暂停/范围/上限) 后补,
+      // 不让 raw 拉取的重试拖住撤销入口。
       setState(() {
         _grants = grants;
-        _grantsRaw = raw;
         _grantsStale = false;
       });
+      try {
+        final Map<String, dynamic> data = await client.get('/approval-grants');
+        if (!mounted) return;
+        setState(() {
+          _grantsRaw =
+              (data['grants'] is List ? data['grants'] as List<dynamic> : <dynamic>[])
+                  .whereType<Map<String, dynamic>>()
+                  .toList();
+        });
+      } catch (_swE, _swSt) { logSwallowed('approvals_page.dart', _swE, _swSt); }
     } catch (_swE, _swSt) { logSwallowed('approvals_page.dart', _swE, _swSt);
       if (!mounted) return;
       setState(() => _grantsStale = true);
