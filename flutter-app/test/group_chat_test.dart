@@ -110,7 +110,7 @@ class _GroupFakeApiClient extends ApiClient {
   }
 
   @override
-  Future<List<TaskItem>> listTasks({String? groupId}) async => <TaskItem>[
+  Future<List<TaskItem>> listTasks({String? groupId, String? query}) async => <TaskItem>[
         // alice 只有一个群任务: 单聊面板不能把它当当前会话。
         TaskItem(
           taskId: 'gt-1',

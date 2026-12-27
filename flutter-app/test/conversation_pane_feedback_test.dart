@@ -75,7 +75,7 @@ class _ChatFakeApiClient extends ApiClient {
       ];
 
   @override
-  Future<List<TaskItem>> listTasks({String? groupId}) async => <TaskItem>[
+  Future<List<TaskItem>> listTasks({String? groupId, String? query}) async => <TaskItem>[
         TaskItem(
           taskId: 'task-1',
           agentId: 'alice',
