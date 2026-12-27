@@ -189,7 +189,7 @@ class NotionSignIn {
   Future<bool> isConfigured() async =>
       _flow != null && await _flow.isConfigured('notion');
 
-  Future<HubOAuthBinding> signIn() {
+  Future<HubOAuthBinding> signIn() async {
     final HubOAuthFlow? flow = _flow;
     if (flow == null) {
       throw GoogleSignInException(GoogleSignInError.notConfigured,
