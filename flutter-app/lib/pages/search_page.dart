@@ -96,6 +96,20 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
   }
 
+  List<SearchHit> _sortedHits(List<SearchHit> hits) {
+    if (_sortMode == 'relevance') return hits;
+    final List<SearchHit> sorted = List<SearchHit>.of(hits);
+    sorted.sort((SearchHit a, SearchHit b) {
+      final DateTime? at = a.createdAt;
+      final DateTime? bt = b.createdAt;
+      if (at == null && bt == null) return 0;
+      if (at == null) return 1;
+      if (bt == null) return -1;
+      return _sortMode == 'newest' ? bt.compareTo(at) : at.compareTo(bt);
+    });
+    return sorted;
+  }
+
   void _clear() {
     _debounce?.cancel();
     _requestSeq++;
