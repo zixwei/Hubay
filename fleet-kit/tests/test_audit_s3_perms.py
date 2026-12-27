@@ -18,7 +18,7 @@ from app.routers import audit_s3_perms
 
 ADMIN = {"X-API-Key": "tkey-a"}
 AGENT = {"X-API-Key": "akey-1"}      # agent-1, tenant-a
-DELEGATE = {"X-API-Key": "akey-2"}   # agent-2, tenant-a
+OTHER = {"X-API-Key": "akey-2"}   # agent-2, tenant-a
 TENANT = "tenant-a"
 
 
@@ -84,7 +84,7 @@ def test_2_withdraw_and_reassign(client):
     assert r.status_code == 200 and r.json()["assigned_to"] == "agent-2"
     # other agent cannot withdraw someone else's request
     assert client.post(f"/approvals/{row['approval_id']}/withdraw",
-                       json={}, headers=DELEGATE).status_code == 403
+                       json={}, headers=OTHER).status_code == 403
     r = client.post(f"/approvals/{row['approval_id']}/withdraw",
                     json={"reason": "no longer needed"}, headers=AGENT)
     assert r.status_code == 200 and r.json()["status"] == "withdrawn"
@@ -144,6 +144,9 @@ def test_5_mcp_policy_read_only(client):
     assert "update_task_status" in body["confirm_tools"]
     assert body["approval_ttl_minutes"] == 30
     assert "revoked" in body["approval_statuses"]
+    # Emergency stop is env-only: no DB switch fields.
+    assert body["emergency_stop"] == {"active": False,
+                                       "env_active": False}
 
 
 def test_7_agent_scopes_get_patch(client):
@@ -251,6 +254,7 @@ def test_12_detail_timeline_target(client):
                               "jump": "tasks/task-42"}
     kinds = [e["kind"] for e in body["timeline"]]
     assert kinds[0] == "requested" and "status:denied" in kinds
+    assert "votes" not in body
     # double-reason on the row itself
     assert body["approval"]["request_reason"] == "do it"
     assert body["approval"]["decision_reason"] == "not now"
