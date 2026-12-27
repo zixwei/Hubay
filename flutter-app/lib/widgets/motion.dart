@@ -85,13 +85,7 @@ class _LiquidMetalSurfaceState extends State<LiquidMetalSurface>
     final double scale = reduce ? 1.0 : (_down ? 0.97 : (_hover ? 1.03 : 1.0));
     // 主人反馈太亮: 深紫打底, 高光只到淡紫不冲白, 饱和压低。
     final List<Color> metal = widget.intense
-        ? const <Color>[
-            Color(0xFF3B1470),
-            Color(0xFF5B21B6),
-            Color(0xFF8B7BC7),
-            Color(0xFF6D28D9),
-            Color(0xFF2E1065),
-          ]
+        ? AppColors.liquidGoldGradient
         : const <Color>[
             Color(0x268B5CFF),
             Color(0x1A38BDF8),
@@ -152,7 +146,7 @@ class _LiquidMetalSurfaceState extends State<LiquidMetalSurface>
                   ),
                   border: Border.all(
                     color: widget.intense
-                        ? const Color(0xFFC4B5FD)
+                        ? AppColors.liquidGoldBorder
                         : AppColors.accent.withValues(alpha: 0.55),
                     width: widget.intense ? 1.2 : 1,
                   ),

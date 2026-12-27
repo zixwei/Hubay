@@ -668,6 +668,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
               ),
               if (mine > 0)
                 FilledButton.tonal(
+                  style: AppColors.tonalButtonStyle(context),
                   onPressed: _bulkReviewing ? null : _acceptAllOwnerReview,
                   child: Text(_bulkReviewing
                       ? tr('验收中…')
@@ -1121,6 +1122,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
             if (_pendingApprovalCount > 0) ...[
               const SizedBox(height: AppSpacing.sm),
               FilledButton.tonal(
+                style: AppColors.tonalButtonStyle(context),
                 onPressed: _bulkApproving ? null : _approveAll,
                 child: _bulkApproving
                     ? Row(

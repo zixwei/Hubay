@@ -541,6 +541,7 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
           items.add(() => Align(
                 alignment: Alignment.centerLeft,
                 child: FilledButton.tonal(
+                  style: AppColors.tonalButtonStyle(context),
                   onPressed: widget.bulkReviewing ? null : widget.onBulkReview,
                   child: Text(widget.bulkReviewing
                       ? tr('验收中…')
@@ -788,6 +789,7 @@ class FleetTaskCard extends StatelessWidget {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: FilledButton.tonal(
+                    style: AppColors.tonalButtonStyle(context),
                     onPressed: () {
                       Navigator.of(sheetContext).pop();
                       onOpenHubTask!(task.hubTaskId!);
@@ -893,6 +895,7 @@ class FleetQuestionCard extends StatelessWidget {
               children: <Widget>[
                 for (final MapEntry<String, String> option in q.options.entries)
                   FilledButton.tonal(
+                    style: AppColors.tonalButtonStyle(context),
                     onPressed: (resolving || unsupported || onResolve == null)
                         ? null
                         : () => _pick(context, option),
@@ -1106,6 +1109,7 @@ class _NamedAcksSheetState extends State<_NamedAcksSheet> {
                         Padding(
                           padding: const EdgeInsets.all(AppSpacing.md),
                           child: FilledButton.tonal(
+                            style: AppColors.tonalButtonStyle(context),
                             onPressed: () => setState(() => _expanded = true),
                             child: Text(trf('还有 {0} 条, 点开全部',
                                 <Object?>[rows.length - 100])),
