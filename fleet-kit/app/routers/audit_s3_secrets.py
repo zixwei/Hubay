@@ -40,7 +40,6 @@ _ERROR_STATUS = {
     "managed_secret": 400,
     "secret_not_found": 404,
     "secret_grant_not_found": 404,
-    "secret_in_trash": 409,
     "secret_vault_unavailable": 503,
     "secret_decrypt_failed": 503,
 }
