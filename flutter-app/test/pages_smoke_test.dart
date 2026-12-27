@@ -1419,7 +1419,12 @@ void main() {
     await tester.tap(find.text('新建任务卡'));
     await tester.pumpAndSettle();
     expect(find.text('验收标准 (可空)'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).first, '新卡标题');
+    await tester.enterText(
+        find
+            .descendant(
+                of: find.byType(AlertDialog), matching: find.byType(TextField))
+            .first,
+        '新卡标题');
     await tester.tap(find.text('建卡'));
     await tester.pumpAndSettle();
     expect(api.createdFleet?['title'], '新卡标题');
