@@ -34,6 +34,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app import storage as db
+from app.outbound import check_outbound_url, open_no_redirect
 
 PROVIDERS = ("notion", "google", "google_workspace", "gmail",
              "youtube")
@@ -369,11 +370,15 @@ def provider_status(provider):
 
 
 def _default_transport(method, url, headers, form):
+    # Provider endpoints come from the catalog/env; still revalidate
+    # at call time so a poisoned endpoint cannot reach private or
+    # metadata space with the client secret attached.
+    check_outbound_url(url, purpose="oauth_provider")
     data = urllib.parse.urlencode(form).encode() if form else None
     req = urllib.request.Request(url, data=data, method=method,
                                  headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with open_no_redirect(req, timeout=30) as resp:
             return resp.status, json.loads(resp.read().decode() or "{}")
     except urllib.error.HTTPError as exc:
         try:

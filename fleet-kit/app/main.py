@@ -7546,6 +7546,54 @@ def ops_metrics(format: str = Query("prometheus"),
         media_type="text/plain; version=0.0.4")
 
 
+@app.post("/ops/backup")
+def ops_backup(auth=Depends(require_operator_auth)):
+    """Operator-only consistent SQLite backup (2026-12-27 backend
+    audit fix: backup.py existed with no callable entry).
+
+    Uses the SQLite online backup API via app.backup.create_backup
+    (never a bare copy of the live WAL file), then verifies sha256
+    + integrity + FK + audit chain before reporting success. The
+    destination is server-configured (AI_FLEET_BACKUP_DIR or
+    backups/ beside the DB); callers cannot supply a path, and the
+    response carries metadata only, no filesystem path. Restore is
+    deliberately not an endpoint: no automatic overwrite of the
+    live database."""
+    from pathlib import Path as _Path
+
+    from app import backup as backup_service
+
+    src = _Path(config.DATABASE_PATH)
+    dest_dir = _Path(config.BACKUP_DIR) if config.BACKUP_DIR \
+        else src.parent / "backups"
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    dest = dest_dir / f"hubay-backup-{stamp}.db"
+    try:
+        manifest = backup_service.create_backup(src, dest)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"backup failed: {exc.__class__.__name__}") from exc
+    audit.record("sys:operator", "ops.backup", dest.name, {
+        "sha256": manifest["sha256"],
+        "tables": len(manifest["tables"]),
+        "rows": sum(manifest["counts"].values()),
+    })
+    return {
+        "ok": True,
+        "name": dest.name,
+        "created_at": manifest["created_at"],
+        "sha256": manifest["sha256"],
+        "integrity": manifest["integrity"],
+        "fk": manifest["fk"],
+        "audit_verify_ok": bool(
+            (manifest.get("audit_verify") or {}).get("ok")),
+        "tables": len(manifest["tables"]),
+        "rows": sum(manifest["counts"].values()),
+        "schema_version": manifest["schema_version"],
+    }
+
+
 @app.get("/ops/traffic")
 def ops_traffic(auth=Depends(require_operator_auth)):
     """#jty691 D7/M6: per-route polling traffic counters (operator).

@@ -625,6 +625,12 @@ def sanitize_log_text(text):
     out = _URL_USERINFO_RE.sub(r"\1[redacted]@", out)
     out = _JWT_RE.sub("[redacted]", out)
     out = _LONG_OPAQUE_RE.sub("[redacted]", out)
+    # Final layer: the standalone secret scanner (app.secret_scan),
+    # wired in by the 2026-12-27 backend audit fix. Catches shapes
+    # the KV rules miss (vendor token prefixes, private-key blocks,
+    # camelCase assignments); same [redacted] caliber, no originals.
+    from app.secret_scan import redact_text
+    out = redact_text(out)
     return out[:4000]
 
 

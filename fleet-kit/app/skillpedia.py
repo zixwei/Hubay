@@ -35,6 +35,7 @@ import urllib.request
 from pathlib import Path
 
 from . import config
+from .outbound import check_outbound_url, open_no_redirect
 
 DEFAULT_INDEX_URL = "https://zixwei.github.io/Skillpedia/api/index.json"
 INDEX_SCHEMA = "skillpedia-index/1"
@@ -103,10 +104,11 @@ def _fetch_full(url: str, timeout: float = 30.0, etag: str | None = None,
         headers["If-None-Match"] = etag
     if last_modified:
         headers["If-Modified-Since"] = last_modified
+    check_outbound_url(url, purpose="skillpedia_fetch")
     req = urllib.request.Request(url, headers=headers)
     # 尊重系统代理设置 (部分网络出口只能走代理); 无代理环境直连。
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with open_no_redirect(req, timeout=timeout) as resp:
             data = resp.read()
             resp_headers = {k.lower(): v for k, v in resp.headers.items()}
     except urllib.error.HTTPError as e:

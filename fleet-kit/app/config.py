@@ -6,6 +6,10 @@ import os
 
 DATABASE_URL = os.environ.get("AI_FLEET_DB", "sqlite:///fleet.db")
 DATABASE_PATH = DATABASE_URL.removeprefix("sqlite:///")
+# Operator backup destination (POST /ops/backup). Empty = a backups/
+# directory beside the database file. The endpoint never takes a
+# caller-supplied path.
+BACKUP_DIR = os.environ.get("AI_FLEET_BACKUP_DIR", "")
 # Single tenant key (used only when AI_FLEET_TENANT_API_KEYS is unset). Like
 # every key setting it holds the key's HASH ("sha256:<64 hex>" or
 # "hmac-sha256:<64 hex>", see app/identity/keyhash.py), never the key.

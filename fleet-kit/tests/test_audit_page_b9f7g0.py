@@ -276,7 +276,7 @@ def test_nexus_configured_call_writes_proof_without_key(
         seen["auth"] = request.headers.get("Authorization")
         return _Resp()
 
-    monkeypatch.setattr(nexus_proof, "urlopen", _fake_urlopen)
+    monkeypatch.setattr(nexus_proof, "open_no_redirect", _fake_urlopen)
     record = nexus_proof.run_minimal_call()
     assert record["ok"] is True and record["status_code"] == 200
     assert record["endpoint_host"] == "nexus.example"
@@ -329,7 +329,7 @@ def test_nexus_chat_completions_body_and_served_model(monkeypatch):
         seen["body"] = json.loads(request.data.decode("utf-8"))
         return _Resp()
 
-    monkeypatch.setattr(nexus_proof, "urlopen", _fake_urlopen)
+    monkeypatch.setattr(nexus_proof, "open_no_redirect", _fake_urlopen)
     record = nexus_proof.run_minimal_call()
     assert seen["url"].endswith("/inference/v1/chat/completions")
     assert seen["body"]["model"] == "nexus-auto-test"

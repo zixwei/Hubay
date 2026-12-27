@@ -15,9 +15,10 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from app import config
+from app.outbound import open_no_redirect
 
 
 class NexusNotConfigured(Exception):
@@ -196,7 +197,7 @@ def run_minimal_call(timeout: int = 15) -> dict[str, Any]:
     request = Request(url, data=body, headers=headers, method=method)
 
     try:
-        with urlopen(request, timeout=timeout) as response:
+        with open_no_redirect(request, timeout=timeout) as response:
             status_code = response.getcode()
             response_body = response.read()
     except HTTPError as e:

@@ -30,6 +30,7 @@ import urllib.error
 import urllib.request
 
 from app import config
+from app.outbound import open_no_redirect
 
 PLANS = ("monthly", "yearly")
 MODES = frozenset({"disabled", "test", "live"})
@@ -149,7 +150,7 @@ def create_stripe_checkout_session(*, tenant_id: str, agent_id: str,
             "Content-Type": "application/x-www-form-urlencoded",
         }, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with open_no_redirect(req, timeout=30) as resp:
             session = json.load(resp)
     except urllib.error.HTTPError as e:
         raise BillingConfigError(
