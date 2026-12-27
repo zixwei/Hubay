@@ -98,6 +98,8 @@ jobs:
           YOUTUBE_OAUTH_CLIENT_ID: ${{ secrets.YOUTUBE_OAUTH_CLIENT_ID }}
           NOTION_OAUTH_CLIENT_SECRET: ${{ secrets.NOTION_OAUTH_CLIENT_SECRET }}
           GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET }}
+          GMAIL_OAUTH_CLIENT_SECRET: ${{ secrets.GMAIL_OAUTH_CLIENT_SECRET }}
+          YOUTUBE_OAUTH_CLIENT_SECRET: ${{ secrets.YOUTUBE_OAUTH_CLIENT_SECRET }}
           NOTION_OAUTH_CLIENT_ID: ${{ secrets.NOTION_OAUTH_CLIENT_ID }}
         run: |
           function Section($id, $secret) {
@@ -142,7 +144,12 @@ jobs:
               if (-not $parsed.$sec) { throw "$sec section missing in oauth_config.json" }
               if ($parsed.$sec.client_secret) { throw "$sec client_secret in oauth_config.json" }
             }
-            foreach ($known in @($env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET, $env:NOTION_OAUTH_CLIENT_SECRET)) {
+            $knownAll = @($env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET, $env:GMAIL_OAUTH_CLIENT_SECRET, $env:YOUTUBE_OAUTH_CLIENT_SECRET, $env:NOTION_OAUTH_CLIENT_SECRET) | Where-Object { $_ }
+            if (-not $knownAll) { throw "no known connector secrets configured; scan must not pass vacuously" }
+            $cfgBytes = [IO.File]::ReadAllBytes("flutter-app/assets/oauth_config.json")
+            $utf16 = [Text.Encoding]::Unicode.GetString($cfgBytes) + [Text.Encoding]::BigEndianUnicode.GetString($cfgBytes)
+            foreach ($known in $knownAll) {
+              if ($utf16.Contains($known)) { throw "known connector secret value (UTF16) in oauth_config.json" }
               if ($known -and $raw.Contains($known)) { throw "known connector secret value in oauth_config.json" }
               if ($known -and $parsed.google.client_secret -eq $known) { throw "google login section carries a connector secret" }
             }
@@ -173,14 +180,16 @@ jobs:
         shell: pwsh
         env:
           GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET }}
+          GMAIL_OAUTH_CLIENT_SECRET: ${{ secrets.GMAIL_OAUTH_CLIENT_SECRET }}
+          YOUTUBE_OAUTH_CLIENT_SECRET: ${{ secrets.YOUTUBE_OAUTH_CLIENT_SECRET }}
           NOTION_OAUTH_CLIENT_SECRET: ${{ secrets.NOTION_OAUTH_CLIENT_SECRET }}
         run: |
-          $known = @($env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET, $env:NOTION_OAUTH_CLIENT_SECRET) | Where-Object { $_ }
-          if (-not $known) { Write-Host "no known connector secrets configured; value scan vacuous"; exit 0 }
+          $known = @($env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET, $env:GMAIL_OAUTH_CLIENT_SECRET, $env:YOUTUBE_OAUTH_CLIENT_SECRET, $env:NOTION_OAUTH_CLIENT_SECRET) | Where-Object { $_ }
+          if (-not $known) { throw "no known connector secrets configured; scan must not pass vacuously" }
           $bad = @()
           Get-ChildItem -Recurse -File flutter-app/build/windows/x64/runner/Release | ForEach-Object {
             $bytes = [IO.File]::ReadAllBytes($_.FullName)
-            $text = [Text.Encoding]::ASCII.GetString($bytes)
+            $text = [Text.Encoding]::ASCII.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::BigEndianUnicode.GetString($bytes)
             foreach ($k in $known) { if ($text.Contains($k)) { $bad += $_.FullName } }
             if ($text.Contains("refresh_token") -and $_.Name -eq "oauth_config.json") { $bad += $_.FullName }
           }
