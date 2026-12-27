@@ -640,12 +640,6 @@ class _CreateConnectorFakeApiClient extends _FakeApiClient {
   }
 }
 
-class _FakeAuthStore extends AuthStore {
-  @override
-  Future<String?> readTenantId() async => 'tenant-1';
-}
-
-
 /// PR #341 B-TEST-R4: SSE 页面接线实测用的假流与计数 client。
 /// 事件经页面自己的 listen -> _scheduleRefresh, 断言先失效缓存
 /// 再触发刷新重拉, 不是直调 invalidateGetCache。
