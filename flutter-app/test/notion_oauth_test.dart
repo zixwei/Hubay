@@ -61,6 +61,94 @@ void main() {
     expect(launched?.host, 'api.notion.com');
   });
 
+  // B-WIRE r3: same-account reauth bumps token_version /
+  // updated_at on the Hub; signIn must return on that change
+  // instead of polling for a new account until timeout.
+  test('Hub flow signIn returns on same-account reauth version change',
+      () async {
+    int polls = 0;
+    Map<String, dynamic> binding(int version, num updatedAt,
+            {bool connected = true}) =>
+        <String, dynamic>{
+          'provider': 'notion',
+          'account': 'ws-1',
+          'connection_state': connected ? 'connected' : 'manual_token',
+          'counts_as_connected': connected,
+          'token_version': version,
+          'updated_at': updatedAt,
+        };
+    final HubOAuthFlow flow = HubOAuthFlow(
+      get: (String path) async {
+        if (path == '/oauth/providers') {
+          return <String, dynamic>{
+            'providers': <Map<String, dynamic>>[
+              <String, dynamic>{'provider': 'notion', 'configured': true},
+            ],
+          };
+        }
+        polls++;
+        // Poll 1 is the before-snapshot (version 3); the
+        // callback then rebinds the same account at version 4.
+        return <String, dynamic>{
+          'bindings': <Map<String, dynamic>>[
+            polls < 3 ? binding(3, 100) : binding(4, 200),
+          ],
+        };
+      },
+      post: (String path, Object? data) async => <String, dynamic>{
+        'authorize_url': 'https://api.notion.com/v1/oauth/authorize?x=1',
+      },
+      launchBrowser: (Uri url) async {},
+      pollInterval: const Duration(milliseconds: 1),
+      timeout: const Duration(seconds: 5),
+    );
+    final HubOAuthBinding result = await flow.signIn('notion');
+    expect(result.account, 'ws-1');
+    expect(result.tokenVersion, 4);
+  });
+
+  // B-WIRE r3: paste fallback upgraded to OAuth for the same
+  // account flips counts_as_connected false->true.
+  test('Hub flow signIn returns on counts_as_connected transition',
+      () async {
+    int polls = 0;
+    final HubOAuthFlow flow = HubOAuthFlow(
+      get: (String path) async {
+        if (path == '/oauth/providers') {
+          return <String, dynamic>{
+            'providers': <Map<String, dynamic>>[
+              <String, dynamic>{'provider': 'gmail', 'configured': true},
+            ],
+          };
+        }
+        polls++;
+        final bool connected = polls >= 3;
+        return <String, dynamic>{
+          'bindings': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'provider': 'gmail',
+              'account': 'sub-1',
+              'connection_state':
+                  connected ? 'connected' : 'manual_token',
+              'counts_as_connected': connected,
+              'token_version': 1,
+              'updated_at': 100,
+            },
+          ],
+        };
+      },
+      post: (String path, Object? data) async => <String, dynamic>{
+        'authorize_url': 'https://accounts.google.com/o/oauth2/v2/auth?x=1',
+      },
+      launchBrowser: (Uri url) async {},
+      pollInterval: const Duration(milliseconds: 1),
+      timeout: const Duration(seconds: 5),
+    );
+    final HubOAuthBinding result = await flow.signIn('gmail');
+    expect(result.account, 'sub-1');
+    expect(result.countsAsConnected, isTrue);
+  });
+
   test('目录里 Notion 开一键登录, 粘贴备路保留', () {
     final ThirdPartyConnectorDef def = thirdPartyDefById('notion')!;
     expect(def.notionSignIn, isTrue);
