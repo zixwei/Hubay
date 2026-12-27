@@ -174,3 +174,139 @@ def test_refresh_due_scan(hub):
     assert oauth_hub.get_token(
         "tenant-a", "google_workspace", "sub-1"
     )["access_token"] == "at-2"
+
+
+# --- PR465 blocker regression tests (B-*) ---
+
+def test_b_c4c6_env_scope_cannot_widen(hub, monkeypatch):
+    oauth_hub, _ = hub
+    monkeypatch.setenv(
+        "OCTOPUS_OAUTH_GMAIL_SCOPE",
+        "openid email https://www.googleapis.com/auth/gmail.readonly "
+        "https://www.googleapis.com/auth/drive.readonly")
+    cfg = oauth_hub.provider_config("gmail")
+    assert "drive" not in cfg["scope"]
+
+
+def test_b_c4c6_granted_superset_refused(hub):
+    oauth_hub, state = hub
+    state["scope"] = ("openid email "
+                      "https://www.googleapis.com/auth/gmail.readonly "
+                      "https://www.googleapis.com/auth/drive.readonly")
+    with pytest.raises(oauth_hub.OAuthError) as e:
+        _bind(hub, "gmail")
+    assert e.value.code == "oauth_scope_exceeded"
+    assert oauth_hub.list_bindings("tenant-a") == []
+
+
+def test_b_c4c6_refresh_scope_superset_refused(hub):
+    oauth_hub, state = hub
+    _bind(hub, "google_workspace")
+    state["scope"] = ("openid email profile "
+                      "https://www.googleapis.com/auth/drive.readonly "
+                      "https://www.googleapis.com/auth/calendar.readonly "
+                      "https://www.googleapis.com/auth/gmail.readonly")
+    with pytest.raises(oauth_hub.OAuthError) as e:
+        oauth_hub.refresh("tenant-a", "google_workspace", "sub-1")
+    assert e.value.code == "oauth_scope_exceeded"
+
+
+def test_b_c3_disconnect_status_and_fallback_no_revoke(hub,
+                                                       monkeypatch):
+    oauth_hub, _ = hub
+    calls = []
+    monkeypatch.setattr(
+        oauth_hub, "transport",
+        lambda m, u, h, f: calls.append(u) or (500, {}))
+    oauth_hub.paste_token("tenant-a", "gmail", "me@example.com",
+                          "short-token-123")
+    result = oauth_hub.disconnect("tenant-a", "gmail",
+                                  "me@example.com")
+    assert result["revoke_status"] == \
+        "not_revoked_fallback_credential"
+    assert calls == []  # fallback never revoked provider-side
+    oauth_hub.advanced_credential("tenant-a", "notion", "ws-x",
+                                  "long-credential-123")
+    result = oauth_hub.disconnect("tenant-a", "notion", "ws-x")
+    assert result["revoke_status"] == \
+        "not_revoked_fallback_credential"
+    assert calls == []
+
+
+def test_b_c3_disconnect_provider_5xx_reported(hub, monkeypatch):
+    oauth_hub, _ = hub
+    _bind(hub, "google_workspace")
+    monkeypatch.setattr(oauth_hub, "transport",
+                        lambda m, u, h, f: (503, {}))
+    result = oauth_hub.disconnect("tenant-a", "google_workspace",
+                                  "sub-1")
+    assert result["revoke_status"] == \
+        "revoke_failed_status_503_unmeasured"
+    assert result["disconnected"] is True
+
+
+def test_b_c3_replay_audit_failure_not_swallowed(hub):
+    oauth_hub, _ = hub
+    _bind(hub, "google_workspace")
+    oauth_hub.refresh("tenant-a", "google_workspace", "sub-1")
+    from app import storage as db
+    payload = oauth_hub.get_token(
+        "tenant-a", "google_workspace", "sub-1")
+    payload["refresh_token"] = "rt-1"
+    envelope, version = oauth_hub._encrypt(
+        "tenant-a", "google_workspace", "sub-1", payload)
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE oauth_bindings SET envelope=?, key_version=?",
+            (envelope, version))
+    seen = []
+
+    def bad_hook(t, p, a):
+        seen.append(p)
+        raise RuntimeError("audit down")
+
+    with pytest.raises(oauth_hub.OAuthError) as e:
+        oauth_hub.refresh("tenant-a", "google_workspace", "sub-1",
+                          replay_audit_hook=bad_hook)
+    assert e.value.code == "oauth_audit_failed"
+    assert seen == ["google_workspace"]
+    assert oauth_hub.list_bindings("tenant-a") == []
+
+
+def test_b_c7_secret_switch_window(hub):
+    oauth_hub, _ = hub
+    now = oauth_hub._now()
+    audits = []
+    oauth_hub.begin_secret_switch(
+        "gmail", "old-secret", "new-secret", "op-1",
+        audit_hook=lambda t, p, a: audits.append(p), now=now)
+    assert audits == ["gmail"]
+    assert oauth_hub.secret_accepted("gmail", "old-secret", now)
+    assert oauth_hub.secret_accepted("gmail", "new-secret", now)
+    later = now + 73 * 3600
+    assert not oauth_hub.secret_accepted("gmail", "old-secret",
+                                         later)
+    assert oauth_hub.secret_accepted("gmail", "new-secret", later)
+    assert oauth_hub.rollback_secret("gmail", "old-secret",
+                                     now=now)["rolled_back"]
+    with pytest.raises(oauth_hub.OAuthError) as e:
+        oauth_hub.rollback_secret("gmail", "old-secret", now=later)
+    assert e.value.code == "oauth_secret_rollback_refused"
+    # Hash-only at rest: raw secrets never in the switch table.
+    from app import storage as db
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM oauth_secret_switch").fetchone()
+    assert "old-secret" not in str(row)
+    assert "new-secret" not in str(row)
+
+
+def test_b_wire_routes_and_scheduler_registered():
+    import pathlib
+    main = pathlib.Path("fleet-kit/app/main.py").read_text() \
+        if pathlib.Path("fleet-kit/app/main.py").exists() else \
+        pathlib.Path("app/main.py").read_text()
+    assert "/oauth/{provider}/advanced-credential" in main
+    assert "/oauth/{provider}/secret-switch" in main
+    assert "_oauth_refresh_loop" in main
+    assert "refresh_due" in main
