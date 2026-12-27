@@ -22,7 +22,9 @@ refresh 续期, 相关文档改口径 (清单见第5节). 方案交 wuse 预审.
   先写后调 provider, token_version CAS 写回, transport 失败进
   recoverable `lost`, 旧 refresh token 永不重放, 新版本不被覆盖;
   lease 30s, 过期 mid-refresh -> needs_reauth
-- paste_token 备路: 只读 scope_policy, 24h TTL
+- paste_token 备路 (C5 定版): 短期 token 粘贴, 只读
+  scope_policy, 24h TTL; 长期凭据只作高级备选入 Hub
+  envelope; 客户端无 refresh/secret, 只 Hub 后端
 - disconnect: 有 revoke_url 则先 revoke 再删行, 审计失败不挡删除
 - 端点 (main.py): POST /oauth/{provider}/start (httponly session
   cookie, path=/oauth/), GET /oauth/{provider}/callback;
@@ -203,15 +205,27 @@ docs/connectors-youtube.md 或并入 connectors-mail 同级,
   逻辑 provider 独立 binding/envelope/refresh/断开, scope
   集不并集, 断开一家不误伤另两家; granted scope 回读校验,
   缺目标 scope 不落 binding.
-- C5 填密钥保留备选: paste_token 备路保留 (只读
-  scope_policy, 24h TTL), OAuth 为主路不删备选; 备路令牌
-  同样只 Hub envelope, 不下发.
+- C5 填密钥保留备选 (定版 2026-12-27 ET): OAuth 为主路,
+  填密钥只作高级备选 (advanced fallback), 默认收起不与
+  OAuth 并列主推. 备选分两档: (a) 短期 token 粘贴:
+  paste_token 只收短期 access token (只读 scope_policy,
+  24h TTL), 到期即失效重粘, 不续期; (b) 长期凭据高级
+  备选: 用户自带长期凭据仅在高级设置中填写, 只入 Hub
+  后端 envelope 存储, 客户端不落盘、不回显原文.
+  删客户端 refresh / 删 secret: 客户端删除 refresh_token
+  持有与续期逻辑, 删除 client_secret 注入与持有
+  (oauth_config.json/安装包/本机存储均不含 secret 与
+  refresh, 见 C1 扫描断言); refresh 与 secret 只在
+  Hub 后端 (env/envelope), 续期只 Hub 后端单飞执行,
+  客户端只调 Hub get_token. 存量客户端 refresh/secret
+  切换时删除不上传, 走 Hub 流程重绑 (见第3节).
   未配置态 (B-C5): Hub env 未配该 provider client 时,
   客户端连接按钮灰显不可点, 文案明示"未配置: 管理员尚未
   配置 <provider> OAuth, 暂不可连接", 不得可点后报错冒充
   可用. 粘贴令牌备路不得呈现为已连接: paste_token 状态
-  单独标识"手动令牌 (24h 到期)", 不与 OAuth 已连接同
-  图标/同文案, 不计入已连接数.
+  单独标识"手动令牌 (24h 到期)", 长期凭据备选单独标识
+  "高级备选凭据", 均不与 OAuth 已连接同图标/同文案,
+  不计入已连接数.
 - C6 scope 最小化: 默认只读起步 (drive/calendar/gmail/
   youtube readonly, Notion 用户选页), 写 scope 升级单独
   scope_policy 且必须重授权; 不预申请未用 scope.
