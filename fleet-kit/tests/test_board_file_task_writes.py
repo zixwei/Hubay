@@ -1,4 +1,4 @@
-"""Board / file / task write routes (audit S1b integration).
+"""Board / file / task write routes (audit S1b integration, rework CI).
 
 - PATCH/DELETE /blackboard/{id}: owner or author edits/deletes;
   other agent 403, cross-tenant 404, kind='rule' stays owner-only,
