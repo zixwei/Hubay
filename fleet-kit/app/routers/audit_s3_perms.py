@@ -1,4 +1,4 @@
-"""Audit S3 permissions: missing approval operations (items 1-12).
+"""Audit S3 permissions: missing approval operations.
 
 main.py is untouched; the parent wires this router with one
 include_router line. Paths that would collide with main's
@@ -6,14 +6,11 @@ GET /approvals/{approval_id} use distinct names (/approval-search,
 /approval-export) so include order cannot shadow them.
 
 Auth: tenant key decides/manages; agent keys may only withdraw or
-answer their own requests, comment on rows they are party to, and
-vote when delegated/assigned (never on their own request).
+answer their own requests and comment on rows they are party to.
 """
 import csv
 import io
 import json
-from datetime import datetime, timedelta, timezone
-
 from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import PlainTextResponse
 
@@ -162,43 +159,6 @@ def mcp_policy_view(auth=Depends(require_api_key)):
     return snap
 
 
-# 6 emergency stop ------------------------------------------------------
-
-@router.get("/emergency-stop")
-def emergency_stop_view(auth=Depends(require_api_key)):
-    return mcp_policy.emergency_stop_state()
-
-
-@router.post("/emergency-stop")
-def emergency_stop_set(body: dict = Body(...),
-                       auth=Depends(require_tenant_auth)):
-    """Flip the DB switch. Turning ON needs explicit confirm=true
-    (the UI's second confirmation) and auto-expires: ttl_minutes
-    defaults to 60, capped at 24h. The env flag still wins and
-    cannot be cleared from here."""
-    active = body.get("active")
-    if not isinstance(active, bool):
-        raise HTTPException(status_code=400, detail="active_required")
-    expires_at = None
-    if active:
-        if body.get("confirm") is not True:
-            raise HTTPException(status_code=400,
-                                detail="confirm_required")
-        ttl = body.get("ttl_minutes", 60)
-        if not isinstance(ttl, (int, float)) or isinstance(ttl, bool) \
-                or ttl <= 0 or ttl > 24 * 60:
-            raise HTTPException(status_code=400, detail="ttl_out_of_range")
-        expires_at = (datetime.now(timezone.utc)
-                      + timedelta(minutes=float(ttl))).isoformat()
-    db.set_emergency_stop_state(
-        active, _actor(auth), str(body.get("reason") or ""), now_iso(),
-        expires_at)
-    audit.record(_tenant(auth), "mcp.emergency_stop_set", _tenant(auth),
-                 {"active": active, "expires_at": expires_at,
-                  "principal": _actor(auth)})
-    return mcp_policy.emergency_stop_state()
-
-
 # 7 agent scopes --------------------------------------------------------
 
 @router.get("/agents/{agent_id}/scopes")
@@ -344,78 +304,6 @@ def respond(approval_id: str, body: dict = Body(...),
                                 body.get("body"))
     except ValueError as exc:
         _err(exc)
-
-
-# 11 quorum / delegation --------------------------------------------------
-
-@router.post("/approvals/{approval_id}/quorum")
-def set_quorum(approval_id: str, body: dict = Body(...),
-               auth=Depends(require_tenant_auth)):
-    try:
-        return svc.set_quorum(_tenant(auth), approval_id,
-                              body.get("quorum_required"))
-    except (ValueError, TypeError) as exc:
-        _err(exc if isinstance(exc, ValueError)
-             else ValueError("quorum_out_of_range"))
-
-
-@router.post("/approvals/{approval_id}/vote")
-def vote(approval_id: str, body: dict = Body(...),
-         auth=Depends(require_api_key)):
-    if not isinstance(body.get("granted"), bool):
-        raise HTTPException(status_code=400, detail="granted_required")
-    row = _row_or_404(_tenant(auth), approval_id)
-    via = ""
-    if auth.get("auth_kind") == "agent":
-        agent = auth.get("agent_id")
-        if agent == row.get("requested_by"):
-            raise HTTPException(status_code=403, detail="self_vote")
-        delegator = svc.active_delegate_for(_tenant(auth), agent)
-        if delegator:
-            via = delegator
-        elif agent not in (row.get("assigned_to"),
-                           row.get("reviewer_agent_id")):
-            raise HTTPException(status_code=403,
-                                detail="not_delegate_or_assignee")
-    try:
-        out = svc.vote_approval(
-            _tenant(auth), approval_id, _actor(auth), body["granted"],
-            reason=str(body.get("reason") or ""), via_delegate=via)
-    except ValueError as exc:
-        _err(exc)
-    audit.record(_tenant(auth), "approval.voted", approval_id,
-                 {"voter": _actor(auth), "granted": body["granted"],
-                  "via_delegate": via, "decided": out["decided"]})
-    return out
-
-
-@router.get("/approval-delegates")
-def list_delegates(auth=Depends(require_tenant_auth)):
-    return {"delegates": db.list_approval_delegates(_tenant(auth))}
-
-
-@router.post("/approval-delegates")
-def create_delegate(body: dict = Body(...),
-                    auth=Depends(require_tenant_auth)):
-    delegate = str(body.get("delegate_agent_id") or "").strip()
-    if not delegate:
-        raise HTTPException(status_code=400,
-                            detail="delegate_agent_id_required")
-    out = db.upsert_approval_delegate(
-        _tenant(auth), _actor(auth), delegate, body.get("expires_at"),
-        now_iso())
-    audit.record(_tenant(auth), "approval.delegate_set", delegate,
-                 {"delegator": _actor(auth)})
-    return {"delegates": out}
-
-
-@router.delete("/approval-delegates/{delegate_agent_id}")
-def delete_delegate(delegate_agent_id: str,
-                    auth=Depends(require_tenant_auth)):
-    if not db.delete_approval_delegate(_tenant(auth), _actor(auth),
-                                       delegate_agent_id):
-        raise HTTPException(status_code=404, detail="not_found")
-    return {"removed": True}
 
 
 # 12 detail / timeline / target -------------------------------------------
