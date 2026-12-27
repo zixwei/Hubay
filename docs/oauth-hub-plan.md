@@ -28,3 +28,14 @@
 - 窗口外: 不回滚旧 secret; 走重新授权 + 粘贴备路.
 - 本 PR 代码回滚: 端点下线不影响既有 secret_vault/连接器路径;
   oauth_* 表保留不删 (tombstone 不回滚, G1).
+
+## A类定版口径 (2026-12-27 ET, docs/oauth-plan.md C1-C8)
+
+本节 supersede 上文与之冲突的本机口径: secret/令牌包只 Hub
+后端 env/envelope, refresh 只 Hub 后端续期, 客户端不存
+令牌包/client_secret/refresh, 授权走 Hub
+/oauth/{provider}/start -> callback (redirect allowlist
+逐字匹配). 存量本机令牌不上传, 切换后 Hub 流程重绑+删旧包.
+填密钥只作高级备选: 短期 token 粘贴只读 24h, 长期凭据
+只入 Hub envelope, 均不呈现为已连接. 未配置时按钮灰显
+明示未配置.
