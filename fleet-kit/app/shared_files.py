@@ -286,6 +286,16 @@ def download_path(tenant_id, file_id):
     return row, path
 
 
+def rename_file(tenant_id, file_id, raw_name):
+    """Rename display name; same sanitize + extension rules as upload."""
+    name = sanitize_filename(raw_name)
+    check_extension(name)
+    row = storage.rename_shared_file(file_id, tenant_id, name)
+    if row is None:
+        raise FileLibraryError(404, "文件不存在或不属于当前租户")
+    return public(row)
+
+
 def delete_file(tenant_id, file_id):
     """Remove metadata + bytes. Returns the deleted public metadata."""
     row = storage.delete_shared_file(file_id, tenant_id)

@@ -44,9 +44,41 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
     return null;
   }
 
-  List<SecretEntry> get _genericSecrets => _secrets
-      .where((SecretEntry s) => s.name != wakeSmtpSecretName)
-      .toList();
+  final TextEditingController _queryController = TextEditingController();
+  String _filterMode = 'all';
+  String _sortMode = 'name';
+
+  @override
+  void dispose() {
+    _queryController.dispose();
+    super.dispose();
+  }
+
+  List<SecretEntry> get _genericSecrets {
+    final String q = _queryController.text.trim().toLowerCase();
+    List<SecretEntry> out = _secrets
+        .where((SecretEntry s) => s.name != wakeSmtpSecretName)
+        .where((SecretEntry s) =>
+            q.isEmpty || s.name.toLowerCase().contains(q))
+        .where((SecretEntry s) => switch (_filterMode) {
+              'expired' => s.expired,
+              'expiring' => !s.expired && s.expiresAt != null,
+              'granted' => s.agentIds.isNotEmpty,
+              _ => true,
+            })
+        .toList();
+    switch (_sortMode) {
+      case 'updated':
+        out.sort((a, b) =>
+            (b.updatedAt ?? DateTime(0)).compareTo(a.updatedAt ?? DateTime(0)));
+      case 'expiry':
+        out.sort((a, b) => (a.expiresAt ?? DateTime(9999))
+            .compareTo(b.expiresAt ?? DateTime(9999)));
+      default:
+        out.sort((a, b) => a.name.compareTo(b.name));
+    }
+    return out;
+  }
 
   List<SecretEntry> _secrets = const <SecretEntry>[];
   List<Agent> _agents = const <Agent>[];
@@ -190,6 +222,42 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
         _buildReminderBanner(theme),
         if (_reminders.isNotEmpty) const SizedBox(height: AppSpacing.md),
         _buildWakeSmtpCard(theme),
+        const SizedBox(height: AppSpacing.md),
+        Row(children: <Widget>[
+          Expanded(
+            child: TextField(
+              key: const Key('secrets-search-input'),
+              controller: _queryController,
+              decoration: InputDecoration(
+                labelText: tr('搜索密钥名'),
+                prefixIcon: const Icon(Icons.search),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          DropdownButton<String>(
+            value: _filterMode,
+            items: <DropdownMenuItem<String>>[
+              DropdownMenuItem(value: 'all', child: Text(tr('全部'))),
+              DropdownMenuItem(value: 'expired', child: Text(tr('已过期'))),
+              DropdownMenuItem(value: 'expiring', child: Text(tr('有到期日'))),
+              DropdownMenuItem(value: 'granted', child: Text(tr('已授权'))),
+            ],
+            onChanged: (String? v) =>
+                setState(() => _filterMode = v ?? 'all'),
+          ),
+          DropdownButton<String>(
+            value: _sortMode,
+            items: <DropdownMenuItem<String>>[
+              DropdownMenuItem(value: 'name', child: Text(tr('名称'))),
+              DropdownMenuItem(value: 'updated', child: Text(tr('最近更新'))),
+              DropdownMenuItem(value: 'expiry', child: Text(tr('到期日'))),
+            ],
+            onChanged: (String? v) =>
+                setState(() => _sortMode = v ?? 'name'),
+          ),
+        ]),
         const SizedBox(height: AppSpacing.md),
         if (_genericSecrets.isEmpty)
           SizedBox(

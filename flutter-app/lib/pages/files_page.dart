@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api_client.dart';
@@ -21,7 +22,10 @@ import '../core/app_log.dart';
 /// GET /files 返回为准 (单文件 25 MiB / 租户 500 MiB / 1000 个 /
 /// 类型白名单), 超限时 Hub 返回中文原因, 这里原样提示。
 class FilesPage extends ConsumerStatefulWidget {
-  const FilesPage({super.key, this.visitGeneration = 0});
+  const FilesPage({super.key, this.visitGeneration = 0, this.highlightFileId});
+
+  /// 从搜索结果进来时定位高亮的文件 id (A3)。
+  final String? highlightFileId;
 
   /// 顶层导航 visit 代际 (壳层切回本页时 +1): 保活后切回靠
   /// didUpdateWidget 察觉代际变化静默重拉, 不转圈不丢 State。
@@ -39,6 +43,43 @@ class _FilesPageState extends ConsumerState<FilesPage> {
   int _loadSeq = 0;
   bool _hasLoaded = false;
   final Set<String> _busyIds = <String>{};
+  final TextEditingController _queryController = TextEditingController();
+  String _sortMode = 'newest';
+  String _projectFilter = '';
+  final Set<String> _selectedIds = <String>{};
+
+  @override
+  void dispose() {
+    _queryController.dispose();
+    super.dispose();
+  }
+
+  List<SharedFile> get _visibleFiles {
+    final String q = _queryController.text.trim().toLowerCase();
+    List<SharedFile> out = (_snapshot?.files ?? const <SharedFile>[])
+        .where((SharedFile f) =>
+            q.isEmpty || f.name.toLowerCase().contains(q))
+        .toList();
+    switch (_sortMode) {
+      case 'name':
+        out.sort((a, b) => a.name.compareTo(b.name));
+      case 'size':
+        out.sort((a, b) => b.size.compareTo(a.size));
+      case 'oldest':
+        out.sort((a, b) =>
+            (a.createdAt ?? DateTime(0)).compareTo(b.createdAt ?? DateTime(0)));
+      default:
+        out.sort((a, b) =>
+            (b.createdAt ?? DateTime(0)).compareTo(a.createdAt ?? DateTime(0)));
+    }
+    // 高亮文件排最前定位。
+    final String? hl = widget.highlightFileId;
+    if (hl != null && hl.isNotEmpty) {
+      out.sort((a, b) =>
+          (b.fileId == hl ? 1 : 0).compareTo(a.fileId == hl ? 1 : 0));
+    }
+    return out;
+  }
 
   @override
   void initState() {
@@ -64,7 +105,7 @@ class _FilesPageState extends ConsumerState<FilesPage> {
     }
     try {
       final SharedFilesSnapshot snapshot =
-          await ref.read(apiClientProvider).listSharedFiles();
+          await ref.read(apiClientProvider).listSharedFiles(projectId: _projectFilter.isEmpty ? null : _projectFilter);
       if (!mounted || seq != _loadSeq) return;
       setState(() {
         _snapshot = snapshot;
@@ -101,40 +142,47 @@ class _FilesPageState extends ConsumerState<FilesPage> {
     final FilePickerResult? picked;
     try {
       picked = await FilePicker.platform
-          .pickFiles(allowMultiple: false, withData: true);
+          .pickFiles(allowMultiple: true, withData: true);
     } catch (_swE, _swSt) { logSwallowed('files_page.dart', _swE, _swSt);
       if (mounted) _snack(tr('上传失败: 无法打开文件选择'));
       return;
     }
     if (picked == null || picked.files.isEmpty || !mounted) return;
-    final PlatformFile file = picked.files.single;
-    final SharedFilesSnapshot? snapshot = _snapshot;
-    if (snapshot != null && file.size > snapshot.maxFileBytes) {
-      _snack(trf('文件太大: 单个文件最多 {0}, ', <Object?>[formatFileSize(snapshot.maxFileBytes)]) +
-          trf('这个文件有 {0}', <Object?>[formatFileSize(file.size)]));
-      return;
-    }
-    final Uint8List? bytes = file.bytes;
-    if (bytes == null) {
-      _snack(tr('上传失败: 无法读取文件内容'));
-      return;
-    }
     setState(() => _uploading = true);
-    try {
-      final SharedFile saved = await ref.read(apiClientProvider).uploadSharedFile(
-            name: file.name,
-            bytes: bytes,
-            contentType: uploadMimeFor(file.name),
-          );
-      if (!mounted) return;
-      _snack(trf('已上传 {0} ({1})', <Object?>[saved.name, formatFileSize(saved.size)]));
+    int ok = 0;
+    String? lastError;
+    for (final PlatformFile file in picked.files) {
+      final SharedFilesSnapshot? snapshot = _snapshot;
+      if (snapshot != null && file.size > snapshot.maxFileBytes) {
+        lastError = trf('文件太大: {0}', <Object?>[file.name]);
+        continue;
+      }
+      final Uint8List? bytes = file.bytes;
+      if (bytes == null) {
+        lastError = trf('无法读取 {0}', <Object?>[file.name]);
+        continue;
+      }
+      try {
+        await ref.read(apiClientProvider).uploadSharedFile(
+              name: file.name,
+              bytes: bytes,
+              contentType: uploadMimeFor(file.name),
+              projectId: _projectFilter.isEmpty ? null : _projectFilter,
+            );
+        ok++;
+      } on ApiException catch (e) {
+        lastError = e.message;
+      } catch (_swE, _swSt) {
+        logSwallowed('files_page.dart', _swE, _swSt);
+        lastError = tr('上传失败, 请重试');
+      }
+    }
+    if (mounted) {
+      setState(() => _uploading = false);
+      _snack(lastError == null
+          ? trf('已上传 {0} 个文件', <Object?>[ok])
+          : trf('已上传 {0} 个, 失败: {1}', <Object?>[ok, lastError]));
       await _load();
-    } on ApiException catch (e) {
-      if (mounted) _snack(trf('上传失败: {0}', <Object?>[e.message]));
-    } catch (_swE, _swSt) { logSwallowed('files_page.dart', _swE, _swSt);
-      if (mounted) _snack(tr('上传失败, 请重试'));
-    } finally {
-      if (mounted) setState(() => _uploading = false);
     }
   }
 
@@ -199,6 +247,91 @@ class _FilesPageState extends ConsumerState<FilesPage> {
     }
   }
 
+  Future<void> _rename(SharedFile file) async {
+    final TextEditingController ctl = TextEditingController(text: file.name);
+    final String? name = await showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(tr('改名')),
+        content: TextField(controller: ctl, autofocus: true),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(tr('取消'))),
+          FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(ctl.text.trim()),
+              child: Text(tr('保存'))),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty || name == file.name || !mounted) return;
+    try {
+      await ref.read(apiClientProvider).renameSharedFile(file.fileId, name);
+      _snack(tr('已改名'));
+      await _load();
+    } on ApiException catch (e) {
+      if (mounted) _snack(trf('改名失败: {0}', <Object?>[e.message]));
+    } catch (_) {
+      if (mounted) _snack(tr('改名失败, 请重试'));
+    }
+  }
+
+  void _preview(SharedFile file) {
+    showDialog<void>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(file.name),
+        content: SelectableText(<String>[
+          trf('大小: {0}', <Object?>[formatFileSize(file.size)]),
+          trf('类型: {0}', <Object?>[file.contentType]),
+          trf('上传者: {0}', <Object?>[file.uploaderLabel]),
+          if (file.projectId != null && file.projectId!.isNotEmpty)
+            trf('项目: {0}', <Object?>[file.projectId]),
+          if (file.sourceUrl.isNotEmpty) file.sourceUrl,
+          if (file.sha256.isNotEmpty) 'sha256: ${file.sha256}',
+        ].join('\n')),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(
+                  text: file.sourceUrl.isNotEmpty
+                      ? file.sourceUrl
+                      : file.fileId));
+              if (ctx.mounted) Navigator.of(ctx).pop();
+              _snack(tr('已复制链接/编号'));
+            },
+            child: Text(tr('复制链接')),
+          ),
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(tr('关闭'))),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _batchDelete() async {
+    int ok = 0;
+    for (final String id in _selectedIds.toList()) {
+      try {
+        await ref.read(apiClientProvider).deleteSharedFile(id);
+        ok++;
+      } catch (_) {}
+    }
+    _selectedIds.clear();
+    _snack(trf('已批量删除 {0} 个文件', <Object?>[ok]));
+    await _load();
+  }
+
+  Future<void> _batchDownload() async {
+    final List<SharedFile> files = _visibleFiles
+        .where((SharedFile f) => _selectedIds.contains(f.fileId))
+        .toList();
+    for (final SharedFile f in files) {
+      await _download(f);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
@@ -230,6 +363,58 @@ class _FilesPageState extends ConsumerState<FilesPage> {
                 ),
               ],
             ),
+            const SizedBox(height: AppSpacing.sm),
+            Row(children: <Widget>[
+              Expanded(
+                child: TextField(
+                  key: const Key('files-search-input'),
+                  controller: _queryController,
+                  decoration: InputDecoration(
+                    labelText: tr('搜索文件名'),
+                    prefixIcon: const Icon(Icons.search),
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              DropdownButton<String>(
+                value: _sortMode,
+                items: <DropdownMenuItem<String>>[
+                  DropdownMenuItem(value: 'newest', child: Text(tr('最新'))),
+                  DropdownMenuItem(value: 'oldest', child: Text(tr('最早'))),
+                  DropdownMenuItem(value: 'name', child: Text(tr('名称'))),
+                  DropdownMenuItem(value: 'size', child: Text(tr('大小'))),
+                ],
+                onChanged: (String? v) =>
+                    setState(() => _sortMode = v ?? 'newest'),
+              ),
+              DropdownButton<String>(
+                value: _projectFilter,
+                items: <DropdownMenuItem<String>>[
+                  DropdownMenuItem(value: '', child: Text(tr('全部项目'))),
+                  for (final String pid in (_snapshot?.files ??
+                          const <SharedFile>[])
+                      .map((SharedFile f) => f.projectId ?? '')
+                      .where((String p) => p.isNotEmpty)
+                      .toSet())
+                    DropdownMenuItem(value: pid, child: Text(pid)),
+                ],
+                onChanged: (String? v) {
+                  setState(() => _projectFilter = v ?? '');
+                  _load();
+                },
+              ),
+              if (_selectedIds.isNotEmpty) ...<Widget>[
+                OutlinedButton(
+                    onPressed: _batchDownload,
+                    child: Text(trf('批量下载 ({0})',
+                        <Object?>[_selectedIds.length]))),
+                FilledButton(
+                    onPressed: _batchDelete,
+                    child: Text(trf('批量删除 ({0})',
+                        <Object?>[_selectedIds.length]))),
+              ],
+            ]),
             const SizedBox(height: AppSpacing.md),
             Expanded(child: _buildBody(theme)),
           ],
@@ -261,18 +446,18 @@ class _FilesPageState extends ConsumerState<FilesPage> {
         _buildLimitsPanel(theme, snapshot),
         const SizedBox(height: AppSpacing.md),
         Expanded(
-          child: snapshot.files.isEmpty
+          child: _visibleFiles.isEmpty
               ? EmptyState(
                   icon: Icons.folder_outlined,
                   title: tr('还没有文件'),
                   hint: tr('点右上角上传文件, agent 也能往这里放文件'),
                 )
               : ListView.separated(
-                  itemCount: snapshot.files.length,
+                  itemCount: _visibleFiles.length,
                   separatorBuilder: (_, __) =>
                       const SizedBox(height: AppSpacing.sm),
                   itemBuilder: (BuildContext context, int index) =>
-                      _buildFileRow(theme, snapshot.files[index]),
+                      _buildFileRow(theme, _visibleFiles[index]),
                 ),
         ),
       ],
@@ -327,6 +512,7 @@ class _FilesPageState extends ConsumerState<FilesPage> {
 
   Widget _buildFileRow(ThemeData theme, SharedFile file) {
     final bool busy = _busyIds.contains(file.fileId);
+    final bool highlighted = widget.highlightFileId == file.fileId;
     return GlassPanel(
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.md,
@@ -334,17 +520,33 @@ class _FilesPageState extends ConsumerState<FilesPage> {
       ),
       child: Row(
         children: <Widget>[
-          Icon(_iconFor(file.name), color: AppColors.brandPurple),
+          Checkbox(
+            value: _selectedIds.contains(file.fileId),
+            onChanged: (bool? v) => setState(() {
+              if (v == true) {
+                _selectedIds.add(file.fileId);
+              } else {
+                _selectedIds.remove(file.fileId);
+              }
+            }),
+          ),
+          Icon(_iconFor(file.name),
+              color: highlighted ? AppColors.accent : AppColors.brandPurple),
+          if (highlighted)
+            Chip(label: Text(tr('搜索命中')), visualDensity: VisualDensity.compact),
           const SizedBox(width: AppSpacing.md),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(
+                InkWell(
+                  onTap: () => _preview(file),
+                  child: Text(
                   file.name,
                   style: theme.textTheme.titleSmall,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -367,6 +569,22 @@ class _FilesPageState extends ConsumerState<FilesPage> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.download_outlined),
+          ),
+          IconButton(
+            tooltip: tr('改名'),
+            onPressed: busy ? null : () => _rename(file),
+            icon: const Icon(Icons.drive_file_rename_outline),
+          ),
+          IconButton(
+            tooltip: tr('复制链接'),
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(
+                  text: file.sourceUrl.isNotEmpty
+                      ? file.sourceUrl
+                      : file.fileId));
+              _snack(tr('已复制链接/编号'));
+            },
+            icon: const Icon(Icons.link_outlined),
           ),
           IconButton(
             tooltip: tr('删除'),

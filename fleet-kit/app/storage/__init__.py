@@ -7308,6 +7308,30 @@ def search_tasks(tenant_id, pattern, participant_agent_id=None, limit=20):
     return [dict(r) for r in rows]
 
 
+def rename_shared_file(file_id, tenant_id, name):
+    """Rename display name only (tenant-scoped); returns row or None."""
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM shared_files WHERE file_id = ? AND tenant_id = ?",
+            (file_id, tenant_id),
+        ).fetchone()
+        if row is None:
+            conn.rollback()
+            return None
+        conn.execute(
+            "UPDATE shared_files SET name = ? "
+            "WHERE file_id = ? AND tenant_id = ?",
+            (name, file_id, tenant_id),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM shared_files WHERE file_id = ? AND tenant_id = ?",
+            (file_id, tenant_id),
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
 def delete_shared_file(file_id, tenant_id):
     """Delete the metadata row (tenant-scoped); returns the deleted row
     so the caller can unlink the bytes, or None when nothing matched."""

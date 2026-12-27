@@ -6702,6 +6702,23 @@ def download_shared_file(file_id: str, auth=Depends(require_api_key)):
     )
 
 
+@app.patch("/files/{file_id}")
+def rename_shared_file(file_id: str, body: dict = Body(...),
+                       auth=Depends(require_api_key)):
+    """Rename display name only; visibility same as delete path."""
+    _visible_file_row(auth, file_id, for_delete=True)
+    meta = _file_call(
+        shared_file_service.rename_file, auth["tenant_id"], file_id,
+        body.get("name") if isinstance(body, dict) else "")
+    audit.record(auth["tenant_id"], "file.rename", file_id, {
+        "tenant_id": auth["tenant_id"],
+        "principal": audit.principal(auth),
+        "name": meta["name"],
+        "project_id": meta.get("project_id"),
+    })
+    return meta
+
+
 @app.delete("/files/{file_id}")
 def delete_shared_file(file_id: str, auth=Depends(require_api_key)):
     _visible_file_row(auth, file_id, for_delete=True)

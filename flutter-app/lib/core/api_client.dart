@@ -1135,6 +1135,20 @@ class ApiClient {
     }
   }
 
+  /// PATCH /files/{id}: 改显示名 (审计第四节文件改名)。
+  Future<SharedFile> renameSharedFile(String fileId, String name) async {
+    _invalidateGetCache();
+    try {
+      final Map<String, dynamic> data = await patch(
+        '/files/${_enc(fileId)}',
+        data: <String, dynamic>{'name': name},
+      );
+      return SharedFile.fromJson(data);
+    } finally {
+      _invalidateGetCache();
+    }
+  }
+
   /// 共享记忆库 (docs/shared-memory.md): 程序端用租户 key 管理三层;
   /// agent 用自己的 key 只见共享层 + 自己的私有/临时。
   Future<List<MemoryEntry>> listMemories({
@@ -1213,6 +1227,33 @@ class ApiClient {
   Future<Map<String, dynamic>> undoMemory(String memoryId) async {
     return post('/memories/${_enc(memoryId)}/undo',
         data: <String, dynamic>{});
+  }
+
+  /// 归档一条记忆 (后端 POST /memories/{id}/archive)。
+  Future<MemoryEntry> archiveMemory(String memoryId) async {
+    return MemoryEntry.fromJson(
+      await post('/memories/${_enc(memoryId)}/archive',
+          data: <String, dynamic>{}),
+    );
+  }
+
+  /// 历史版本列表 (后端 GET /memories/{id}/revisions)。
+  Future<List<Map<String, dynamic>>> memoryRevisions(String memoryId) async {
+    final Map<String, dynamic> data =
+        await get('/memories/${_enc(memoryId)}/revisions');
+    final Object? raw = data['revisions'] ?? data['items'] ?? data['history'];
+    if (raw is List) {
+      return raw.map((dynamic e) => asJsonMap(e)).toList();
+    }
+    return const <Map<String, dynamic>>[];
+  }
+
+  /// 回滚到指定版本 (后端 POST /memories/{id}/rollback)。
+  Future<MemoryEntry> rollbackMemory(String memoryId, int version) async {
+    return MemoryEntry.fromJson(
+      await post('/memories/${_enc(memoryId)}/rollback',
+          data: <String, dynamic>{'version': version}),
+    );
   }
 
   /// 类型化接口: 审批与预算。
@@ -1831,6 +1872,17 @@ class ApiClient {
     return asJsonList(data['installs'])
         .map((dynamic e) => SkillInstallRecord.fromJson(asJsonMap(e)))
         .toList();
+  }
+
+  /// DELETE /skills/{slug}/install: 卸载 (不带 agentId = 全舰队)。
+  Future<int> uninstallSkill(String slug, {String? agentId}) async {
+    final String q = (agentId == null || agentId.isEmpty)
+        ? ''
+        : '?agent_id=${Uri.encodeQueryComponent(agentId)}';
+    final Map<String, dynamic> data =
+        await delete('/skills/${_enc(slug)}/install$q');
+    final Object? removed = data['removed'];
+    return removed is num ? removed.toInt() : 0;
   }
 
   /// GET /search?q=&types=&limit=: 全局搜索任务 (标题+正文)、任务

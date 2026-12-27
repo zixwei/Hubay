@@ -816,3 +816,22 @@ def test_agent_timeline_audit_page_no_hidden_material_leak(client):
     assert isinstance(body["chain"]["latest_seq"], int)
     assert body["chain"]["latest_hash"]
     assert all("seq" in e for e in body["audit_entries"])
+
+
+def test_rename_file(client):
+    r = _upload(client, "old.txt", b"hello")
+    assert r.status_code == 201, r.text
+    fid = r.json()["file_id"]
+    r = client.patch(f"/files/{fid}", json={"name": "new-name.txt"},
+                     headers=ADMIN)
+    assert r.status_code == 200, r.text
+    assert r.json()["name"] == "new-name.txt"
+    r = client.get("/files", headers=ADMIN)
+    assert [f["name"] for f in r.json()["files"]] == ["new-name.txt"]
+    # Bad extension and cross-tenant are refused.
+    r = client.patch(f"/files/{fid}", json={"name": "evil.exe"},
+                     headers=ADMIN)
+    assert r.status_code == 400, r.text
+    r = client.patch(f"/files/{fid}", json={"name": "x.txt"},
+                     headers=ADMIN_B)
+    assert r.status_code == 404, r.text
