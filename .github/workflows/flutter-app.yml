@@ -144,10 +144,26 @@ jobs:
               if (-not $parsed.$sec) { throw "$sec section missing in oauth_config.json" }
               if ($parsed.$sec.client_secret) { throw "$sec client_secret in oauth_config.json" }
             }
-            $knownAll = @($env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET, $env:GMAIL_OAUTH_CLIENT_SECRET, $env:YOUTUBE_OAUTH_CLIENT_SECRET, $env:NOTION_OAUTH_CLIENT_SECRET) | Where-Object { $_ }
-            if (-not $knownAll) { throw "no known connector secrets configured; scan must not pass vacuously" }
+            # B-C1 r3: every connector provider secret is
+            # required for the scan; a single unset provider
+            # fails explicitly instead of passing vacuously
+            # for that provider.
+            $knownByProvider = [ordered]@{
+              google_workspace = $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET
+              gmail = $env:GMAIL_OAUTH_CLIENT_SECRET
+              youtube = $env:YOUTUBE_OAUTH_CLIENT_SECRET
+              notion = $env:NOTION_OAUTH_CLIENT_SECRET
+            }
+            foreach ($name in $knownByProvider.Keys) {
+              if (-not $knownByProvider[$name]) { throw "connector secret not configured for $name; scan must not pass vacuously (explicit skip is a failure)" }
+            }
+            $knownAll = @($knownByProvider.Values)
             $cfgBytes = [IO.File]::ReadAllBytes("flutter-app/assets/oauth_config.json")
-            $utf16 = [Text.Encoding]::Unicode.GetString($cfgBytes) + [Text.Encoding]::BigEndianUnicode.GetString($cfgBytes)
+            # B-C1 r3: UTF16 at both byte alignments (offset
+            # 0 and offset 1), LE and BE; a secret embedded
+            # at an odd offset must not slip the scan.
+            $cfgShifted = if ($cfgBytes.Length -gt 1) { [byte[]]($cfgBytes[1..($cfgBytes.Length - 1)]) } else { [byte[]]@() }
+            $utf16 = [Text.Encoding]::Unicode.GetString($cfgBytes) + [Text.Encoding]::BigEndianUnicode.GetString($cfgBytes) + [Text.Encoding]::Unicode.GetString($cfgShifted) + [Text.Encoding]::BigEndianUnicode.GetString($cfgShifted)
             foreach ($known in $knownAll) {
               if ($utf16.Contains($known)) { throw "known connector secret value (UTF16) in oauth_config.json" }
               if ($known -and $raw.Contains($known)) { throw "known connector secret value in oauth_config.json" }
@@ -184,12 +200,25 @@ jobs:
           YOUTUBE_OAUTH_CLIENT_SECRET: ${{ secrets.YOUTUBE_OAUTH_CLIENT_SECRET }}
           NOTION_OAUTH_CLIENT_SECRET: ${{ secrets.NOTION_OAUTH_CLIENT_SECRET }}
         run: |
-          $known = @($env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET, $env:GMAIL_OAUTH_CLIENT_SECRET, $env:YOUTUBE_OAUTH_CLIENT_SECRET, $env:NOTION_OAUTH_CLIENT_SECRET) | Where-Object { $_ }
-          if (-not $known) { throw "no known connector secrets configured; scan must not pass vacuously" }
+          # B-C1 r3: per-provider secret required, same as
+          # the config scan; one unset provider fails the
+          # artifact scan explicitly, never vacuously.
+          $knownByProvider = [ordered]@{
+            google_workspace = $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET
+            gmail = $env:GMAIL_OAUTH_CLIENT_SECRET
+            youtube = $env:YOUTUBE_OAUTH_CLIENT_SECRET
+            notion = $env:NOTION_OAUTH_CLIENT_SECRET
+          }
+          foreach ($name in $knownByProvider.Keys) {
+            if (-not $knownByProvider[$name]) { throw "connector secret not configured for $name; scan must not pass vacuously (explicit skip is a failure)" }
+          }
+          $known = @($knownByProvider.Values)
           $bad = @()
           Get-ChildItem -Recurse -File flutter-app/build/windows/x64/runner/Release | ForEach-Object {
             $bytes = [IO.File]::ReadAllBytes($_.FullName)
-            $text = [Text.Encoding]::ASCII.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::BigEndianUnicode.GetString($bytes)
+            # UTF16 both alignments (offset 0 and 1), LE+BE.
+            $shifted = if ($bytes.Length -gt 1) { [byte[]]($bytes[1..($bytes.Length - 1)]) } else { [byte[]]@() }
+            $text = [Text.Encoding]::ASCII.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::BigEndianUnicode.GetString($bytes) + [Text.Encoding]::Unicode.GetString($shifted) + [Text.Encoding]::BigEndianUnicode.GetString($shifted)
             foreach ($k in $known) { if ($text.Contains($k)) { $bad += $_.FullName } }
             if ($text.Contains("refresh_token") -and $_.Name -eq "oauth_config.json") { $bad += $_.FullName }
           }
