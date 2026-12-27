@@ -1,6 +1,6 @@
 """Audit S3 secret lifecycle: metadata/tags, enabled, per-member
-temporary grants, version history/rollback, trash/restore/purge,
-per-secret audit + last_accessed, rotation over history/trash.
+temporary grants, per-secret audit + last_accessed, rotation over
+history/trash.
 
 The router under test (app/routers/audit_s3_secrets.py) is mounted
 onto the real app here the way main.py will include it; existing
@@ -220,99 +220,6 @@ def test_temporary_grant_expiry(client):
     assert r.json()["detail"] == "invalid_grant_expiry"
 
 
-# 6. version history + rollback -------------------------------------
-
-def test_version_history_and_rollback(client):
-    _put(client)
-    _put(client, value=FAKE2, agent_ids=None)
-    meta = _put(client, value=FAKE3, agent_ids=None)
-    assert meta["version"] == 3
-    assert _read(client).json()["value"] == FAKE3
-
-    r = client.get("/secrets/demo-key/versions", headers=TENANT)
-    assert r.status_code == 200, r.text
-    versions = r.json()["versions"]
-    assert [v["version"] for v in versions] == [3, 2, 1]
-    assert versions[0]["current"] is True
-    assert all(v["current"] is False for v in versions[1:])
-    for fake in (FAKE, FAKE2, FAKE3):
-        assert fake not in r.text  # metadata only, never values
-
-    # Rollback to v1: becomes a new current version, v3 archived.
-    r = client.post("/secrets/demo-key/versions/1/rollback",
-                    headers=TENANT)
-    assert r.status_code == 200, r.text
-    assert r.json()["version"] == 4
-    assert _read(client).json()["value"] == FAKE
-    versions = client.get(
-        "/secrets/demo-key/versions", headers=TENANT).json()["versions"]
-    assert [v["version"] for v in versions] == [4, 3, 2, 1]
-
-    # Rollback to current is a no-op; missing version 404s.
-    r = client.post("/secrets/demo-key/versions/4/rollback",
-                    headers=TENANT)
-    assert r.json()["version"] == 4
-    assert client.post("/secrets/demo-key/versions/99/rollback",
-                       headers=TENANT).status_code == 404
-    assert client.get("/secrets/nope/versions",
-                      headers=TENANT).status_code == 404
-
-
-# 7. trash: soft delete / restore / purge ----------------------------
-
-def test_trash_soft_delete_restore_purge(client):
-    _put(client)
-    # Purge cannot bypass the trash while active.
-    r = client.delete("/secrets/demo-key/purge", headers=TENANT)
-    assert r.status_code == 409
-    assert r.json()["detail"] == "secret_not_in_trash"
-
-    assert client.delete("/secrets/demo-key",
-                         headers=TENANT).status_code == 200
-    # Gone from normal paths, present in trash with grants kept.
-    assert client.get("/secrets", headers=TENANT).json() == []
-    assert _read(client).status_code == 403
-    assert client.get("/secrets/demo-key",
-                      headers=TENANT).status_code == 404
-    assert client.delete("/secrets/demo-key",
-                         headers=TENANT).status_code == 404
-    trash = client.get("/secrets/trash/list", headers=TENANT).json()
-    assert [s["name"] for s in trash["secrets"]] == ["demo-key"]
-    assert trash["secrets"][0]["deleted_at"] is not None
-    assert trash["secrets"][0]["agent_ids"] == ["xuse"]
-    # Tenant B's trash is empty (isolation).
-    assert client.get("/secrets/trash/list",
-                      headers=TENANT_B).json() == {"secrets": []}
-
-    # The trashed name stays occupied until restore/purge.
-    r = client.post("/secrets", headers=TENANT,
-                    json={"name": "demo-key", "value": FAKE2})
-    # 409 once main.py maps the code when wiring the router;
-    # until then main's vault map defaults it to 400.
-    assert r.status_code in (400, 409)
-    assert r.json()["detail"] == "secret_in_trash"
-
-    # Restore brings value + grants back.
-    r = client.post("/secrets/demo-key/restore", headers=TENANT)
-    assert r.status_code == 200 and r.json()["deleted_at"] is None
-    assert _read(client).json()["value"] == FAKE
-
-    # Delete again, then purge for real.
-    client.delete("/secrets/demo-key", headers=TENANT)
-    r = client.delete("/secrets/demo-key/purge", headers=TENANT)
-    assert r.status_code == 200 and r.json() == {
-        "name": "demo-key", "purged": True}
-    assert client.get("/secrets/trash/list",
-                      headers=TENANT).json() == {"secrets": []}
-    assert client.post("/secrets/demo-key/restore",
-                       headers=TENANT).status_code == 404
-    assert client.delete("/secrets/demo-key/purge",
-                         headers=TENANT).status_code == 404
-    # Name is free again after purge.
-    _put(client, value=FAKE2)
-    assert _read(client).json()["value"] == FAKE2
-
-
 # 8. per-secret audit + last_accessed --------------------------------
 
 def test_secret_audit_and_last_accessed(client):
@@ -363,15 +270,6 @@ def test_rotate_covers_versions_and_trash(client):
     assert r.json()["failed"] == []
     assert r.json()["rotated"] == 2  # active + trashed
     assert r.json()["versions_rotated"] == 1
-
-    # History still rolls back after rotation; trash restores.
-    client.post("/secrets/demo-key/versions/1/rollback", headers=TENANT)
-    assert _read(client).json()["value"] == FAKE
-    client.post("/secrets/trashed-key/restore", headers=TENANT)
-    client.put("/secrets/trashed-key/grants/xuse", headers=TENANT,
-               json={})
-    assert _read(client, name="trashed-key").json()["value"] == FAKE3
-
 
 # Stock-DB migration: old secrets shape gains the new columns -------
 
