@@ -150,16 +150,25 @@ def test_callback_wrong_session_expired_and_demoted(hub, monkeypatch):
                            lambda t: True)
 
 
-def test_cross_tenant_and_same_tenant_rebind_refused(hub):
+def test_cross_tenant_rebind_refused_same_tenant_reauth(hub):
     oauth_hub, _ = hub
     _bind(hub, "tenant-a")
-    for tenant in ("tenant-a", "tenant-b"):
-        _, session, state = _start(hub, tenant)
-        with pytest.raises(oauth_hub.OAuthError) as e:
-            oauth_hub.callback("notion", "code-1", state, session,
-                               lambda t: True)
-        assert e.value.code == "oauth_already_bound"
-        assert "tenant-a" not in e.value.code
+    # Cross-tenant rebind refused, other tenant never named.
+    _, session, state = _start(hub, "tenant-b")
+    with pytest.raises(oauth_hub.OAuthError) as e:
+        oauth_hub.callback("notion", "code-1", state, session,
+                           lambda t: True)
+    assert e.value.code == "oauth_already_bound"
+    assert "tenant-a" not in e.value.code
+    # B-WIRE r3: same-tenant reauthorization updates the
+    # binding and bumps token_version so the client poll
+    # returns instead of timing out on a known account.
+    _, session, state = _start(hub, "tenant-a")
+    result = oauth_hub.callback("notion", "code-1", state, session,
+                                lambda t: True)
+    assert result["account"] == "ws-1"
+    rows = oauth_hub.list_bindings("tenant-a")
+    assert len(rows) == 1 and rows[0]["token_version"] == 2
 
 
 def test_account_unresolved_refused_no_binding(hub, monkeypatch):
