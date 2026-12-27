@@ -1094,6 +1094,37 @@ async def _start_probes():
     _PROBE_TASK = asyncio.create_task(_probe_loop())
 
 
+_OAUTH_REFRESH_TASK: asyncio.Task | None = None
+
+
+async def _oauth_refresh_loop():
+    """B-WIRE: Hub-side pre-renewal scheduler. refresh_due is
+    sync (transport), so it runs in a thread; failures surface
+    in its result list, never crash the loop."""
+    import os as _os
+    interval = float(_os.environ.get(
+        "OAUTH_REFRESH_DUE_INTERVAL_SECONDS", "300"))
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            await asyncio.to_thread(
+                oauth_service.refresh_due,
+                audit_hook=_oauth_audit_hook("oauth.refresh"),
+                replay_audit_hook=_oauth_audit_hook(
+                    "oauth.refresh_replay_revoked"))
+        except Exception:
+            pass  # next tick retries; bindings keep their status
+
+
+@app.on_event("startup")
+async def _start_oauth_refresh():
+    global _OAUTH_REFRESH_TASK
+    if _OAUTH_REFRESH_TASK is not None \
+            and not _OAUTH_REFRESH_TASK.done():
+        _OAUTH_REFRESH_TASK.cancel()
+    _OAUTH_REFRESH_TASK = asyncio.create_task(_oauth_refresh_loop())
+
+
 @app.on_event("shutdown")
 def shutdown():
     # Close the current denial window so its counts reach the audit log.
@@ -2023,6 +2054,47 @@ def oauth_paste(provider: str, body: OAuthPasteIn,
     return JSONResponse(result, headers=_OAUTH_NO_STORE)
 
 
+@app.post("/oauth/{provider}/advanced-credential")
+def oauth_advanced(provider: str, body: OAuthPasteIn,
+                   auth=Depends(require_tenant_auth)):
+    # B-WIRE/C5: long-term credential advanced fallback, Hub
+    # envelope only, never presented as OAuth-connected.
+    try:
+        result = oauth_service.advanced_credential(
+            auth["tenant_id"], provider,
+            body.account if isinstance(body.account, str) else "",
+            body.token if isinstance(body.token, str) else "",
+            audit_hook=_oauth_audit_hook(
+                "oauth.advanced_bind", audit.principal(auth)))
+    except oauth_service.OAuthError as exc:
+        raise _oauth_http(exc)
+    return JSONResponse(result, headers=_OAUTH_NO_STORE)
+
+
+class OAuthSecretSwitchIn(BaseModel):
+    old_secret: object = None
+    new_secret: object = None
+
+
+@app.post("/oauth/{provider}/secret-switch")
+def oauth_secret_switch(provider: str, body: OAuthSecretSwitchIn,
+                        auth=Depends(require_tenant_auth)):
+    # B-C7: record 72h dual-read window (hashes only) + audit.
+    try:
+        result = oauth_service.begin_secret_switch(
+            provider,
+            body.old_secret if isinstance(body.old_secret, str)
+            else "",
+            body.new_secret if isinstance(body.new_secret, str)
+            else "",
+            audit.principal(auth),
+            audit_hook=_oauth_audit_hook(
+                "oauth.secret_switch", audit.principal(auth)))
+    except oauth_service.OAuthError as exc:
+        raise _oauth_http(exc)
+    return JSONResponse(result, headers=_OAUTH_NO_STORE)
+
+
 @app.post("/oauth/{provider}/refresh")
 def oauth_refresh(provider: str, body: OAuthPasteIn,
                   auth=Depends(require_tenant_auth)):
@@ -2031,7 +2103,10 @@ def oauth_refresh(provider: str, body: OAuthPasteIn,
             auth["tenant_id"], provider,
             body.account if isinstance(body.account, str) else "",
             audit_hook=_oauth_audit_hook(
-                "oauth.refresh", audit.principal(auth)))
+                "oauth.refresh", audit.principal(auth)),
+            replay_audit_hook=_oauth_audit_hook(
+                "oauth.refresh_replay_revoked",
+                audit.principal(auth)))
     except oauth_service.OAuthError as exc:
         raise _oauth_http(exc)
     return JSONResponse(result, headers=_OAUTH_NO_STORE)
