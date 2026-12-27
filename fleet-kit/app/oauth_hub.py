@@ -142,7 +142,8 @@ CREATE TABLE IF NOT EXISTS oauth_refresh_consumed (
   tenant_id TEXT NOT NULL,
   provider TEXT NOT NULL,
   account TEXT NOT NULL,
-  created_at REAL NOT NULL
+  created_at REAL NOT NULL,
+  still_current INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS oauth_secret_switch (
   provider TEXT PRIMARY KEY,
@@ -186,6 +187,12 @@ def _b64url(raw):
 
 def ensure_schema(conn):
     conn.executescript(_SCHEMA)
+    cols = {r[1] for r in conn.execute(
+        "PRAGMA table_info(oauth_refresh_consumed)")}
+    if "still_current" not in cols:
+        conn.execute(
+            "ALTER TABLE oauth_refresh_consumed ADD COLUMN "
+            "still_current INTEGER NOT NULL DEFAULT 0")
 
 
 # --- key material ---------------------------------------------------
@@ -264,12 +271,12 @@ def provider_config(provider):
             "OCTOPUS_OAUTH_GOOGLE_CLIENT_ID", "")
         cfg["client_secret"] = cfg["client_secret"] or os.environ.get(
             "OCTOPUS_OAUTH_GOOGLE_CLIENT_SECRET", "")
-    for field in ("auth_url", "token_url", "revoke_url"):
-        cfg[field] = os.environ.get(
-            prefix + field.upper(), cfg[field])
-    # Scope is pinned in code (B-C4/C6): an env override must
-    # never widen a logical provider into a scope union.
-    cfg["scope"] = _DEFAULTS[provider]["scope"]
+    # B-C4/C6 r2: auth/token/revoke URLs are pinned in code
+    # too; env can never redirect the secret-bearing exchange
+    # to another host. Scope likewise pinned: an env override
+    # must never widen a logical provider into a scope union.
+    for field in ("auth_url", "token_url", "revoke_url", "scope"):
+        cfg[field] = _DEFAULTS[provider][field]
     return cfg
 
 
@@ -331,10 +338,20 @@ def _exchange(provider, cfg, form, _allow_old=True):
         # failed exchange with the new secret retries once with
         # the old Hub-env secret. Outside the window the old
         # secret is dead and never retried (no rollback).
-        if _allow_old:
+        auth_failure = status in (400, 401) and isinstance(
+            body, dict) and body.get("error") in ("invalid_client", "unauthorized_client")
+        if _allow_old and auth_failure:
+            # Env name pinned (B-C7): per-provider
+            # OCTOPUS_OAUTH_<P>_CLIENT_SECRET_OLD, with the
+            # shared Google client fallback name for the
+            # google_workspace/gmail/youtube logical providers.
             old_secret = os.environ.get(
                 f"OCTOPUS_OAUTH_{provider.upper()}"
                 "_CLIENT_SECRET_OLD", "")
+            if not old_secret and provider in GOOGLE_FAMILY \
+                    and provider != "google":
+                old_secret = os.environ.get(
+                    "OCTOPUS_OAUTH_GOOGLE_CLIENT_SECRET_OLD", "")
             if old_secret and old_secret != cfg["client_secret"] \
                     and secret_accepted(provider, old_secret):
                 retry_cfg = {**cfg, "client_secret": old_secret}
@@ -345,7 +362,10 @@ def _exchange(provider, cfg, form, _allow_old=True):
 
 
 def _check_granted_scope(provider, body):
-    granted = set((body.get("scope") or "").split())
+    raw_scope = body.get("scope")
+    if raw_scope is not None and not isinstance(raw_scope, str):
+        raise OAuthError("oauth_scope_invalid", 403)
+    granted = set((raw_scope or "").split())
     ceiling = _PINNED_SCOPE.get(provider, frozenset())
     if ceiling and not granted.issubset(ceiling):
         raise OAuthError("oauth_scope_exceeded", 403)
@@ -812,7 +832,8 @@ def refresh(tenant_id, provider, account, audit_hook=None,
             ensure_schema(conn)
             replay = conn.execute(
                 "SELECT 1 FROM oauth_refresh_consumed WHERE "
-                "refresh_hash=?", (_hash(refresh_token),)).fetchone()
+                "refresh_hash=? AND still_current=0",
+                (_hash(refresh_token),)).fetchone()
         if replay is not None:
             # C3 replay: whole-chain revocation, not just refusing
             # this request. Delete envelope + tombstone + alert
@@ -860,15 +881,16 @@ def refresh(tenant_id, provider, account, audit_hook=None,
         _finish_refresh(attempt_id, tenant_id, provider, account,
                         "lost")
         raise
-    if body.get("scope"):
-        # B-C4/C6: granted scope re-checked against the pinned
-        # ceiling on every refresh, not only at bind time.
-        try:
-            _check_granted_scope(provider, body)
-        except OAuthError:
-            _finish_refresh(attempt_id, tenant_id, provider,
-                            account, "needs_reauth")
-            raise
+    # B-C4/C6 r2: granted scope re-checked on EVERY refresh;
+    # a refresh response with no scope is refused for the
+    # A-class providers (required scope missing), never
+    # silently kept from the previous envelope.
+    try:
+        _check_granted_scope(provider, body)
+    except OAuthError:
+        _finish_refresh(attempt_id, tenant_id, provider,
+                        account, "needs_reauth")
+        raise
     new_payload = {
         "access_token": body["access_token"],
         "refresh_token": body.get("refresh_token", refresh_token),
@@ -900,13 +922,21 @@ def refresh(tenant_id, provider, account, audit_hook=None,
         conn.execute(
             "UPDATE oauth_refresh_journal SET status='committed', "
             "updated_at=? WHERE attempt_id=?", (_now(), attempt_id))
-        if body.get("refresh_token") and \
-                body["refresh_token"] != refresh_token:
-            conn.execute(
-                "INSERT OR IGNORE INTO oauth_refresh_consumed "
-                "VALUES (?,?,?,?,?)",
-                (_hash(refresh_token), tenant_id, provider,
-                 account, _now()))
+        # B-C3 r2: the presented refresh token is recorded
+        # consumed on every successful refresh, including when
+        # the provider returns the same token (or none, Google
+        # style). still_current=1 only while that exact token
+        # remains the stored one, so a non-rotating provider is
+        # not self-revoked; once a later refresh rotates away
+        # from it the row flips to 0 and any resurfacing is
+        # replay -> whole-chain revocation + alert audit.
+        new_refresh = body.get("refresh_token") or refresh_token
+        conn.execute(
+            "INSERT INTO oauth_refresh_consumed VALUES "
+            "(?,?,?,?,?,?) ON CONFLICT(refresh_hash) DO UPDATE "
+            "SET still_current=excluded.still_current",
+            (_hash(refresh_token), tenant_id, provider, account,
+             _now(), 1 if new_refresh == refresh_token else 0))
         if isinstance(body.get("expires_in"), (int, float)):
             conn.execute(
                 "UPDATE oauth_bindings SET expires_at=? WHERE "
@@ -1021,6 +1051,12 @@ def begin_secret_switch(provider, old_secret, new_secret,
     if not old_secret or not new_secret or old_secret == new_secret:
         raise OAuthError("oauth_secret_switch_invalid", 400)
     now = _now() if now is None else now
+    existing = _switch_row(provider)
+    if existing is not None and \
+            rollback_allowed(existing[0], now):
+        # B-C7 r2: an open 72h window cannot be reset/extended
+        # by beginning another switch; wait it out, then reissue.
+        raise OAuthError("oauth_secret_switch_active", 409)
     if audit_hook is not None:
         try:
             audit_hook("", provider, operator or "")
@@ -1047,10 +1083,17 @@ def _switch_row(provider):
 
 
 def secret_accepted(provider, secret, now=None):
-    """New secret always; old secret only inside the 72h window.
-    No switch row means no old secret is ever accepted."""
+    """Current Hub-env secret always; the switch row's new
+    secret always; old secret only inside the 72h window.
+    No switch row means no OLD secret is ever accepted (the
+    current secret is not an old secret)."""
+    if not secret:
+        return False
+    if secret == provider_config(provider)["client_secret"] \
+            and secret:
+        return True
     row = _switch_row(provider)
-    if row is None or not secret:
+    if row is None:
         return False
     started, old_hash, new_hash = row
     if _hash(secret) == new_hash:
