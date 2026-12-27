@@ -62,6 +62,8 @@ class _TasksPageState extends ConsumerState<TasksPage> {
   bool _boardExpanded = false; // agent 五视图默认折叠
   String? _expandedTaskId; // 三格一行摘要展开 (同时一条)
   String? _errorMessage;
+  String _query = '';
+  Timer? _searchDebounce;
 
   // 实时推送: 收到任务相关事件即刷新列表; 30s 轮询只在 SSE 断开超过
   // AppConfig.eventStreamFallbackAfter 未恢复时才启用 (回退)。
@@ -91,6 +93,7 @@ class _TasksPageState extends ConsumerState<TasksPage> {
   @override
   void dispose() {
     _refreshDebounce?.cancel();
+    _searchDebounce?.cancel();
     _clockTimer?.cancel();
     _fallback.dispose();
     unawaited(_eventSubscription?.cancel());
@@ -127,6 +130,7 @@ class _TasksPageState extends ConsumerState<TasksPage> {
   void _scheduleRefresh() {
     ref.read(apiClientProvider).invalidateGetCache();
     _refreshDebounce?.cancel();
+    _searchDebounce?.cancel();
     _refreshDebounce = Timer(const Duration(milliseconds: 300), () {
       if (!mounted) return;
       _loadTasks(showSpinner: false);
@@ -142,7 +146,7 @@ class _TasksPageState extends ConsumerState<TasksPage> {
     }
     try {
       final apiClient = ref.read(apiClientProvider);
-      final tasks = await apiClient.listTasks();
+      final tasks = await apiClient.listTasks(query: _query);
       if (!mounted) return;
       setState(() {
         _tasks = tasks;
@@ -666,6 +670,62 @@ class _TasksPageState extends ConsumerState<TasksPage> {
     }
   }
 
+  Future<void> _taskAction(TaskItem task, String action) async {
+    final api = ref.read(apiClientProvider);
+    try {
+      if (action == 'edit') {
+        final ctl = TextEditingController(text: task.title);
+        final String? title = await showDialog<String>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(tr('编辑任务')),
+            content: TextField(controller: ctl, autofocus: true,
+                decoration: InputDecoration(labelText: tr('标题'))),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx),
+                  child: Text(tr('取消'))),
+              FilledButton(
+                  onPressed: () => Navigator.pop(ctx, ctl.text.trim()),
+                  child: Text(tr('保存'))),
+            ],
+          ),
+        );
+        if (title == null || title.isEmpty || title == task.title) return;
+        await api.editTask(task.taskId, <String, dynamic>{'title': title});
+      } else if (action == 'assign') {
+        final agents = await _loadAgents();
+        if (!mounted) return;
+        final String? agentId = await showDialog<String>(
+          context: context,
+          builder: (ctx) => SimpleDialog(
+            title: Text(tr('改派给')),
+            children: [
+              for (final a in agents)
+                SimpleDialogOption(
+                  onPressed: () =>
+                      Navigator.pop(ctx, a['agent_id']?.toString()),
+                  child: Text(a['name']?.toString() ??
+                      a['agent_id']?.toString() ?? ''),
+                ),
+            ],
+          ),
+        );
+        if (agentId == null || agentId.isEmpty) return;
+        await api.assignTask(task.taskId, agentId);
+      } else if (action == 'copy') {
+        await api.copyTask(task.taskId);
+      } else if (action == 'retry') {
+        await api.retryTask(task.taskId);
+      }
+      await _loadTasks(showSpinner: false);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(trf('操作失败: {0}', <Object?>[e]))));
+      }
+    }
+  }
+
   Future<void> _batch(bool delete) async {
     final List<String> ids = _selected.toList();
     if (ids.isEmpty) return;
@@ -703,6 +763,26 @@ class _TasksPageState extends ConsumerState<TasksPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        TextField(
+          decoration: InputDecoration(
+            hintText: tr('搜索任务标题'),
+            prefixIcon: const Icon(Icons.search),
+            isDense: true,
+          ),
+          onChanged: (String v) {
+            _searchDebounce?.cancel();
+            _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+              _query = v.trim();
+              _loadTasks(showSpinner: false);
+            });
+          },
+          onSubmitted: (String v) {
+            _searchDebounce?.cancel();
+            _query = v.trim();
+            _loadTasks(showSpinner: false);
+          },
+        ),
+        const SizedBox(height: AppSpacing.sm),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(children: [
@@ -1040,6 +1120,7 @@ class _TasksPageState extends ConsumerState<TasksPage> {
                           _selected.remove(task.taskId);
                         }
                       }),
+                      onAction: (String a) => _taskAction(task, a),
                       onArchive: () => _archiveOne(task, !task.isArchived),
                       onDelete: () => _deleteOne(task),
                       onTap: () async {
@@ -1091,6 +1172,7 @@ class _TaskListItem extends StatelessWidget {
     this.onSelect,
     this.onArchive,
     this.onDelete,
+    this.onAction,
   });
 
   final TaskItem task;
@@ -1100,6 +1182,7 @@ class _TaskListItem extends StatelessWidget {
   final ValueChanged<bool?>? onSelect;
   final VoidCallback? onArchive;
   final VoidCallback? onDelete;
+  final ValueChanged<String>? onAction;
 
   @override
   Widget build(BuildContext context) {
@@ -1128,8 +1211,22 @@ class _TaskListItem extends StatelessWidget {
                     onSelected: (String v) {
                       if (v == 'archive') onArchive?.call();
                       if (v == 'delete') onDelete?.call();
+                      if (v != 'archive' && v != 'delete') onAction?.call(v);
                     },
                     itemBuilder: (_) => [
+                      if (!task.isArchived &&
+                          task.status != 'completed' &&
+                          task.status != 'cancelled') ...[
+                        PopupMenuItem<String>(
+                            value: 'edit', child: Text(tr('编辑'))),
+                        PopupMenuItem<String>(
+                            value: 'assign', child: Text(tr('改派'))),
+                      ],
+                      PopupMenuItem<String>(
+                          value: 'copy', child: Text(tr('复制'))),
+                      if (task.status == 'failed' && !task.isArchived)
+                        PopupMenuItem<String>(
+                            value: 'retry', child: Text(tr('重试'))),
                       PopupMenuItem<String>(
                         value: 'archive',
                         child: Text(task.isArchived ? tr('取消归档') : tr('归档')),
