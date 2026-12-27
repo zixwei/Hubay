@@ -2289,8 +2289,9 @@ bool isRetryableUpdateDownloadError(DioExceptionType type, int? statusCode) {
 /// `bytes */total`; total 为 * 时为 null; 格式不对返回 null。
 ({int? start, int? end, int? total})? parseContentRange(String? value) {
   if (value == null) return null;
+  // 206 是 bytes start-end/total, 416 是 bytes */total (无横杠)。
   final RegExpMatch? m =
-      RegExp(r'^bytes (\d+|\*)-(\d+|\*)/(\d+|\*)$')
+      RegExp(r'^bytes (?:(\d+)-(\d+)|\*)/(\d+|\*)$')
           .firstMatch(value.trim());
   if (m == null) return null;
   int? num(String? v) => v == null || v == '*' ? null : int.tryParse(v);
