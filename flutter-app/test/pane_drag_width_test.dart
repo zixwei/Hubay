@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:octopus/core/vendor_logos.dart';
 import 'package:octopus/pages/agents_page.dart';
+import 'package:octopus/theme/app_theme.dart';
 
 void main() {
   test('左右缝隙收窄到正常分隔 (主人 2026-12-27)', () {
@@ -134,6 +135,49 @@ void main() {
       final r = resolve(total: 900, contacts: 480, boardOpen: false);
       expect(900 - r.contacts - 24,
           greaterThanOrEqualTo(kCenterMinWidth));
+    });
+  });
+
+  group('defaultPaneWidths 三栏比例 (主人 2026-12-27 1918 截图)', () {
+    test('1918 窗口三栏区约 1810: 左右放大, 中栏约 55% 不空', () {
+      final d = defaultPaneWidths(totalWidth: 1810, boardOpen: true);
+      expect(d.contacts, closeTo(380.1, 0.01));
+      expect(d.board, closeTo(416.3, 0.01));
+      final double center = 1810 - d.contacts - d.board - 16;
+      expect(center / 1810, inInclusiveRange(0.50, 0.60));
+      expect(AppLayout.bubbleMaxWidth / center, greaterThan(0.65));
+    });
+    test('1400 与 1160 宽屏档比例合理', () {
+      final a = defaultPaneWidths(totalWidth: 1400, boardOpen: true);
+      expect(a.contacts, 316);
+      expect(a.board, closeTo(322, 0.01));
+      final b = defaultPaneWidths(totalWidth: 1160, boardOpen: true);
+      expect(b.contacts, 316);
+      expect(b.board, 304);
+    });
+    test('超宽封顶不无限放大左右栏', () {
+      final d = defaultPaneWidths(totalWidth: 3200, boardOpen: true);
+      expect(d.contacts, 400);
+      expect(d.board, 440);
+    });
+    test('980-1160 保持旧值不回归', () {
+      final d = defaultPaneWidths(totalWidth: 1000, boardOpen: true);
+      expect(d.contacts, 292);
+      expect(d.board, 284);
+    });
+    test('窄屏看板折叠时左栏随窄收缩, 中栏保底', () {
+      final a = defaultPaneWidths(totalWidth: 800, boardOpen: false);
+      expect(a.contacts, 304);
+      final b = defaultPaneWidths(totalWidth: 640, boardOpen: false);
+      expect(b.contacts, closeTo(243.2, 0.01));
+      expect(640 - b.contacts - 8, greaterThanOrEqualTo(kCenterMinWidth));
+    });
+    test('坏总宽回退旧默认不崩', () {
+      for (final double bad in <double>[0, -100, double.nan]) {
+        final d = defaultPaneWidths(totalWidth: bad, boardOpen: true);
+        expect(d.contacts, 316);
+        expect(d.board, 304);
+      }
     });
   });
 

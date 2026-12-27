@@ -105,6 +105,8 @@ def sanitize_filename(raw):
     leading dots/spaces; refuses empty names, ".env*", Windows reserved
     names and names over MAX_NAME_CHARS. The result is metadata only --
     it is never used as a disk path."""
+    if raw is not None and not isinstance(raw, str):
+        raise FileLibraryError(400, "文件名必须是文本")
     name = (raw or "").replace("\\", "/").rsplit("/", 1)[-1]
     if _CONTROL_CHARS.sub("", name).strip().lower().startswith(".env"):
         raise FileLibraryError(

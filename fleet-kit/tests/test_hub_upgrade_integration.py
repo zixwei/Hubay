@@ -142,6 +142,7 @@ def _load_wired_modules():
     storage.list_agents = lambda tenant_id=None: [
         {"agent_id": a, "name": a, "status": "Active"} for a in ("alice", "bob", "carol")]
     storage.insert_ledger_in_txn = lambda conn, **kw: None
+    storage.touch_secret_access = lambda *a: None
     storage.SECRET_EXPIRY_KEEP = object()
     storage.list_granted_secrets = lambda t, a: [
         {"name": "granted-one", "updated_at": "2026-12-25T00:00:00Z", "expires_at": None}]

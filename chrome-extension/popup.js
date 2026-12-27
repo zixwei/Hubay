@@ -183,6 +183,10 @@ function approvalStatusLabel(status) {
   if (lower === 'pending') return '待处理';
   if (lower === 'granted') return '已批准';
   if (lower === 'denied') return '已拒绝';
+  if (lower === 'needs_info') return '待补充';
+  if (lower === 'revoked') return '已撤销';
+  if (lower === 'withdrawn') return '已撤回';
+  if (lower === 'expired') return '已过期';
   return (status ?? '-').toString();
 }
 
@@ -1409,7 +1413,9 @@ function renderApprovals() {
     const expanded = expandedApproval.id === id;
     let actionHtml = '';
     if (lower === 'pending') {
-      actionHtml = `<button class="primary" data-action="approve-approval" data-id="${escapeHtml(id)}">批准</button><button class="secondary" data-action="deny-approval" data-id="${escapeHtml(id)}">拒绝</button>`;
+      actionHtml = `<button class="primary" data-action="approve-approval" data-id="${escapeHtml(id)}">批准</button><button class="secondary" data-action="deny-approval" data-id="${escapeHtml(id)}">拒绝</button><button class="secondary" data-action="withdraw-approval" data-id="${escapeHtml(id)}">撤回</button>`;
+    } else if (lower === 'granted' && !item.used) {
+      actionHtml = `<button class="secondary" data-action="revoke-approval" data-id="${escapeHtml(id)}">撤销批准</button>`;
     }
     return `
 <div class="card approval-card">
@@ -1431,9 +1437,67 @@ ${expanded ? renderApprovalDetail(item) : ''}
   }).join('');
 }
 
-function toggleApprovalExpand(id) {
+async function toggleApprovalExpand(id) {
   expandedApproval.id = expandedApproval.id === id ? null : id;
   renderApprovals();
+  if (expandedApproval.id !== id) return;
+  // 展开时拉单条最新详情 (getApproval), 不只靠列表缓存。
+  try {
+    const fresh = await hub.getApproval(id);
+    const idx = dataCache.approvals.findIndex(
+      (a) => (a.approval_id ?? a.id) === id);
+    if (idx >= 0 && fresh) dataCache.approvals[idx] = { ...dataCache.approvals[idx], ...fresh };
+    renderApprovals();
+  } catch (e) {
+    showError('approvals', `加载审批详情失败: ${errMsg(e)}`);
+  }
+}
+
+async function handleNewApproval() {
+  const operation = prompt('操作名 (如 budget.limit.set):', '');
+  if (!operation) return;
+  const target = prompt('目标:', '') ?? '';
+  const reason = prompt('原因:', '') ?? '';
+  try {
+    clearError('approvals');
+    await hub.createApproval({ operation, target, reason });
+    await refreshApprovals();
+  } catch (e) {
+    showError('approvals', `新建审批失败: ${errMsg(e)}`);
+  }
+}
+
+async function handleNewAgent() {
+  const agentId = prompt('成员 id:', '');
+  if (!agentId) return;
+  const name = prompt('成员名字:', agentId) ?? agentId;
+  try {
+    clearError('agents');
+    await hub.createAgent({ agent_id: agentId, name, endpoint: '' });
+    await refreshAgents();
+  } catch (e) {
+    showError('agents', `新建成员失败: ${errMsg(e)}`);
+  }
+}
+
+async function handleMemberMenuAction(action, id) {
+  if (!id) return;
+  try {
+    clearError('agents');
+    if (action === 'view-agent') {
+      const agent = await hub.getAgent(id);
+      alert(`${agent.name || id}\n状态: ${agent.status ?? '-'}\nID: ${id}`);
+    } else if (action === 'approve-agent') {
+      await hub.approveAgent(id);
+      await refreshAgents();
+    } else if (action === 'suspend-agent') {
+      if (!confirm(`暂停成员 ${id}? 暂停后它的钥匙失效。`)) return;
+      await hub.suspendAgent(id);
+      await refreshAgents();
+    }
+  } catch (e) {
+    showError('agents', `成员操作失败: ${errMsg(e)}`);
+  }
 }
 
 async function handleApprovalDecision(id, action, btn) {
@@ -1637,10 +1701,18 @@ function bindEvents() {
     showMemberMenu(row.dataset.id, e.clientX, e.clientY);
   });
   ctxMenuEl.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-action="set-main"]');
-    if (btn) setMainSlot(ctxMenuEl.dataset.id);
+    const btn = e.target.closest('[data-action]');
+    if (btn) {
+      const action = btn.dataset.action;
+      if (action === 'set-main') setMainSlot(ctxMenuEl.dataset.id);
+      else handleMemberMenuAction(action, ctxMenuEl.dataset.id);
+    }
     hideMemberMenu();
   });
+  const newAgentBtn = document.getElementById('newAgentBtn');
+  if (newAgentBtn) newAgentBtn.addEventListener('click', handleNewAgent);
+  const newApprovalBtn = document.getElementById('newApprovalBtn');
+  if (newApprovalBtn) newApprovalBtn.addEventListener('click', handleNewApproval);
   document.addEventListener('click', (e) => {
     if (!ctxMenuEl.contains(e.target)) hideMemberMenu();
   });
@@ -1740,6 +1812,11 @@ function bindEvents() {
       handleApprovalDecision(id, 'approve', actionEl);
     } else if (action === 'deny-approval') {
       handleApprovalDecision(id, 'deny', actionEl);
+    } else if (action === 'revoke-approval' || action === 'withdraw-approval') {
+      const verb = action === 'revoke-approval' ? 'revoke' : 'withdraw';
+      hub.post(`/approvals/${encodeURIComponent(id)}/${verb}`, {})
+        .then(() => refreshApprovals())
+        .catch((e) => showError('approvals', `操作失败: ${errMsg(e)}`));
     }
   });
 

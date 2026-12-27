@@ -14,6 +14,7 @@ import '../core/models.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_top_bar.dart';
 import '../core/l10n.dart';
+import '../core/app_log.dart';
 
 /// 共享记忆库页 (docs/shared-memory.md): 全队一本账, 分三层。
 /// 共享层所有 agent 可读; 私有层默认私有只有本人; 临时层是单任务
@@ -405,15 +406,42 @@ class _MemoryPageState extends ConsumerState<MemoryPage> {
 
   Future<void> _deleteSelected() async {
     if (_selectedIds.isEmpty) return;
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(tr('删除记忆')),
+        content: Text(trf('确定批量删除选中的 {0} 条记忆吗? 删除后无法恢复。',
+            <Object?>[_selectedIds.length])),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(tr('删除')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     int ok = 0;
+    final List<String> failed = <String>[];
     for (final String id in _selectedIds.toList()) {
       try {
         await ref.read(apiClientProvider).deleteMemory(id);
         ok++;
-      } catch (_) {}
+      } catch (_swE, _swSt) {
+        logSwallowed('memory_page.dart', _swE, _swSt);
+        failed.add(id);
+      }
     }
-    _selectedIds.clear();
-    _snack(trf('已批量删除 {0} 条', <Object?>[ok]));
+    _selectedIds
+      ..clear()
+      ..addAll(failed);
+    _snack(failed.isEmpty
+        ? trf('已批量删除 {0} 条', <Object?>[ok])
+        : trf('已批量删除 {0} 条, {1} 条失败', <Object?>[ok, failed.length]));
     await _load();
   }
 

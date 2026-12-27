@@ -1224,6 +1224,12 @@ class Connector {
     this.testEvidence = '',
     this.knownLimits = '',
     this.status = '',
+    this.createdAt,
+    this.updatedAt,
+    this.lastCheckedAt,
+    this.lastCheckStatus = '',
+    this.lastCheckError = '',
+    this.vaultRef = '',
   });
 
   final String connectorId;
@@ -1237,6 +1243,14 @@ class Connector {
   final String testEvidence;
   final String knownLimits;
   final String status;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+  final DateTime? lastCheckedAt;
+  final String lastCheckStatus;
+  final String lastCheckError;
+
+  /// 密钥库引用名 (reauth 只存名字, 永不存密钥值)。
+  final String vaultRef;
 
   factory Connector.fromJson(Map<String, dynamic> json) {
     return Connector(
@@ -1251,6 +1265,12 @@ class Connector {
       testEvidence: readString(json, 'test_evidence') ?? '',
       knownLimits: readString(json, 'known_limits') ?? '',
       status: readString(json, 'status') ?? '',
+      createdAt: _parseDateTime(json['created_at']),
+      updatedAt: _parseDateTime(json['updated_at']),
+      lastCheckedAt: _parseDateTime(json['last_checked_at']),
+      lastCheckStatus: readString(json, 'last_check_status') ?? '',
+      lastCheckError: readString(json, 'last_check_error') ?? '',
+      vaultRef: readString(json, 'vault_ref') ?? '',
     );
   }
 
@@ -1266,6 +1286,12 @@ class Connector {
         'test_evidence': testEvidence,
         'known_limits': knownLimits,
         'status': status,
+        'created_at': createdAt?.toIso8601String(),
+        'updated_at': updatedAt?.toIso8601String(),
+        'last_checked_at': lastCheckedAt?.toIso8601String(),
+        'last_check_status': lastCheckStatus,
+        'last_check_error': lastCheckError,
+        'vault_ref': vaultRef,
       };
 }
 
@@ -3406,6 +3432,14 @@ class SecretEntry {
     this.expired = false,
     this.daysRemaining,
     this.nextReminderAt,
+    this.note = '',
+    this.tags = const <String>[],
+    this.enabled = true,
+    this.deletedAt,
+    this.version = 1,
+    this.lastAccessedAt,
+    this.lastAccessedBy,
+    this.grants = const <SecretGrant>[],
   });
 
   final String name;
@@ -3425,7 +3459,28 @@ class SecretEntry {
   final int? daysRemaining;
   final DateTime? nextReminderAt;
 
+  /// 主人备注与标签 (PATCH /secrets/{name}/metadata)。
+  final String note;
+  final List<String> tags;
+
+  /// 停用后成员取不到 (同过期拒绝); 旧 Hub 无此字段按启用。
+  final bool enabled;
+
+  /// 回收站软删时刻; null = 正常。回收站列表行才有值。
+  final DateTime? deletedAt;
+
+  /// 当前值版本号 (历史见 GET /secrets/{name}/versions)。
+  final int version;
+
+  /// 最近一次成员成功取用时刻与成员 id。
+  final DateTime? lastAccessedAt;
+  final String? lastAccessedBy;
+
+  /// 逐成员授权详情 (含临时授权到期); 旧 Hub 无此字段为空。
+  final List<SecretGrant> grants;
+
   factory SecretEntry.fromJson(Map<String, dynamic> json) {
+    final Object? rawGrants = json['grants'];
     return SecretEntry(
       name: readString(json, 'name') ?? '',
       agentIds: _parseStringList(json['agent_ids']),
@@ -3438,6 +3493,100 @@ class SecretEntry {
       daysRemaining:
           json['days_remaining'] is int ? json['days_remaining'] as int : null,
       nextReminderAt: _parseDateTime(json['next_reminder_at']),
+      note: readString(json, 'note') ?? '',
+      tags: _parseStringList(json['tags']),
+      enabled: json['enabled'] != false,
+      deletedAt: _parseDateTime(json['deleted_at']),
+      version: json['version'] is int ? json['version'] as int : 1,
+      lastAccessedAt: _parseDateTime(json['last_accessed_at']),
+      lastAccessedBy: readString(json, 'last_accessed_by'),
+      grants: rawGrants is List
+          ? rawGrants
+              .whereType<Map<String, dynamic>>()
+              .map(SecretGrant.fromJson)
+              .toList()
+          : const <SecretGrant>[],
+    );
+  }
+}
+
+/// 一条逐成员授权 (grants 数组行): expiresAt 非空 = 临时授权,
+/// 到期后该成员取不到; expired 为 Hub 判定结果。
+class SecretGrant {
+  const SecretGrant({
+    required this.agentId,
+    this.grantedAt,
+    this.expiresAt,
+    this.expired = false,
+  });
+
+  final String agentId;
+  final DateTime? grantedAt;
+  final DateTime? expiresAt;
+  final bool expired;
+
+  factory SecretGrant.fromJson(Map<String, dynamic> json) {
+    return SecretGrant(
+      agentId: readString(json, 'agent_id') ?? '',
+      grantedAt: _parseDateTime(json['granted_at']),
+      expiresAt: _parseDateTime(json['expires_at']),
+      expired: json['expired'] == true,
+    );
+  }
+}
+
+/// 一条版本历史 (GET /secrets/{name}/versions): 只有元数据,
+/// Hub 永不发回历史值; current 行是当前版本。
+class SecretVersion {
+  const SecretVersion({
+    required this.version,
+    this.keyId = '',
+    this.createdAt,
+    this.archivedAt,
+    this.current = false,
+  });
+
+  final int version;
+  final String keyId;
+  final DateTime? createdAt;
+  final DateTime? archivedAt;
+  final bool current;
+
+  factory SecretVersion.fromJson(Map<String, dynamic> json) {
+    return SecretVersion(
+      version: json['version'] is int ? json['version'] as int : 0,
+      keyId: readString(json, 'key_id') ?? '',
+      createdAt: _parseDateTime(json['created_at']),
+      archivedAt: _parseDateTime(json['archived_at']),
+      current: json['current'] == true,
+    );
+  }
+}
+
+/// 一条单密钥审计 (GET /secrets/{name}/audit entries 行)。
+class SecretAuditEntry {
+  const SecretAuditEntry({
+    required this.action,
+    this.createdAt,
+    this.agentId,
+  });
+
+  final String action;
+  final DateTime? createdAt;
+
+  /// 操作者成员 id (detail.principal.agent_id); 主人操作为 null。
+  final String? agentId;
+
+  factory SecretAuditEntry.fromJson(Map<String, dynamic> json) {
+    final Object? detail = json['detail'];
+    final Object? principal =
+        detail is Map<String, dynamic> ? detail['principal'] : null;
+    return SecretAuditEntry(
+      action: readString(json, 'action') ?? '',
+      createdAt: _parseDateTime(json['created_at']),
+      agentId: principal is Map<String, dynamic>
+          ? readString(principal, 'agent_id')
+          : null,
     );
   }
 }

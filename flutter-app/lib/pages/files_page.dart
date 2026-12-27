@@ -311,15 +311,43 @@ class _FilesPageState extends ConsumerState<FilesPage> {
   }
 
   Future<void> _batchDelete() async {
+    if (_selectedIds.isEmpty) return;
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(tr('删除文件')),
+        content: Text(trf('确定批量删除选中的 {0} 个文件吗? 删除后无法恢复, agent 也下载不到了。',
+            <Object?>[_selectedIds.length])),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(tr('删除')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     int ok = 0;
+    final List<String> failed = <String>[];
     for (final String id in _selectedIds.toList()) {
       try {
         await ref.read(apiClientProvider).deleteSharedFile(id);
         ok++;
-      } catch (_) {}
+      } catch (_swE, _swSt) {
+        logSwallowed('files_page.dart', _swE, _swSt);
+        failed.add(id);
+      }
     }
-    _selectedIds.clear();
-    _snack(trf('已批量删除 {0} 个文件', <Object?>[ok]));
+    _selectedIds
+      ..clear()
+      ..addAll(failed);
+    _snack(failed.isEmpty
+        ? trf('已批量删除 {0} 个文件', <Object?>[ok])
+        : trf('已批量删除 {0} 个文件, {1} 个失败', <Object?>[ok, failed.length]));
     await _load();
   }
 

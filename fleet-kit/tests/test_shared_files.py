@@ -835,3 +835,10 @@ def test_rename_file(client):
     r = client.patch(f"/files/{fid}", json={"name": "x.txt"},
                      headers=ADMIN_B)
     assert r.status_code == 404, r.text
+    # Non-string name is 400, never 500, and changes nothing.
+    for bad in (123, ["a.txt"], {"x": 1}, True):
+        r = client.patch(f"/files/{fid}", json={"name": bad},
+                         headers=ADMIN)
+        assert r.status_code == 400, (bad, r.text)
+    r = client.get("/files", headers=ADMIN)
+    assert [f["name"] for f in r.json()["files"]] == ["new-name.txt"]

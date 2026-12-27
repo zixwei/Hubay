@@ -39,6 +39,9 @@ class _FakeMemoryApiClient extends ApiClient {
     ),
   ];
   final List<String> confirmedIds = <String>[];
+  final List<String> attemptedIds = <String>[];
+  final List<String> deletedIds = <String>[];
+  final Set<String> failIds = <String>{};
   final List<Map<String, dynamic>> createdBodies = <Map<String, dynamic>>[];
 
   @override
@@ -54,6 +57,16 @@ class _FakeMemoryApiClient extends ApiClient {
     bool includeArchived = false,
   }) async {
     return entries;
+  }
+
+  @override
+  Future<void> deleteMemory(String memoryId) async {
+    attemptedIds.add(memoryId);
+    if (failIds.contains(memoryId)) throw StateError('boom');
+    deletedIds.add(memoryId);
+    entries = entries
+        .where((MemoryEntry e) => e.memoryId != memoryId)
+        .toList();
   }
 
   @override
@@ -134,5 +147,31 @@ void main() {
     expect(client.createdBodies, hasLength(1));
     expect(client.createdBodies.single['layer'], 'ephemeral');
     expect(client.createdBodies.single['task_id'], 'T-123');
+  });
+  testWidgets('批量删除: 取消零调用, 部分失败报失败数', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final _FakeMemoryApiClient client = _FakeMemoryApiClient()
+      ..failIds.add('m-2');
+    await tester.pumpWidget(_wrap(client));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Checkbox).at(0));
+    await tester.tap(find.byType(Checkbox).at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('批量删除 (2)'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('无法恢复'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(client.attemptedIds, isEmpty);
+    await tester.tap(find.text('批量删除 (2)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(client.deletedIds, <String>['m-1']);
+    expect(find.text('已批量删除 1 条, 1 条失败'), findsOneWidget);
+    expect(find.text('xuse 管 Octopus'), findsNothing);
+    expect(find.text('等用户确认'), findsOneWidget);
   });
 }

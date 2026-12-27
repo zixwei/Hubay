@@ -85,6 +85,32 @@ class _FakeApiClient extends ApiClient {
   }
 
   @override
+  Future<Map<String, dynamic>> get(String path,
+      {Map<String, dynamic>? queryParameters}) async {
+    if (path == '/connectors') {
+      return <String, dynamic>{
+        'connectors': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'connector_id': 'conn-1',
+            'vendor': 'test-vendor',
+            'api_type': 'REST',
+            'protocol_version': '1.0',
+            'sdk_version': '2.0',
+            'connector_version': '0.1.0',
+            'auth_method': 'api-key',
+            'endpoint': 'https://example.invalid/v1',
+            'test_evidence': 'smoke',
+            'known_limits': 'none',
+            'status': 'Active',
+          },
+        ],
+        'total': 1,
+      };
+    }
+    return super.get(path, queryParameters: queryParameters);
+  }
+
+  @override
   Future<List<TaskItem>> listTasks({String? groupId, String? query}) async {
     return <TaskItem>[
       TaskItem(
@@ -1078,7 +1104,9 @@ void main() {
     expect(find.text('连接 agent'), findsNothing);
   });
 
-  testWidgets('批准页待接入本体未支持成员: 说明不支持, 按钮禁用不发码',
+  // muse 2026-12-27 定版: 不能操作的待审不进权限页, 本体未支持
+  // 成员生成不了连接码, 整卡隐藏不计数, 更不发码。
+  testWidgets('批准页待接入本体未支持成员: 隐藏不显示不发码',
       (WidgetTester tester) async {
     _tallView(tester);
     final _PendingUnsupportedFakeApiClient client =
@@ -1086,15 +1114,11 @@ void main() {
     await tester.pumpWidget(_wrap(const ApprovalsPage(), client));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.textContaining('成员准入 · Gemini'), findsOneWidget);
-    expect(find.textContaining('成员准入 · Perplexity'), findsOneWidget);
+    expect(find.textContaining('成员准入 · Gemini'), findsNothing);
+    expect(find.textContaining('成员准入 · Perplexity'), findsNothing);
     expect(find.textContaining('本体未支持: 这里不建成员档案'),
-        findsNWidgets(3));
-    final Iterable<FilledButton> buttons = tester
-        .widgetList<FilledButton>(
-            find.widgetWithText(FilledButton, '生成连接码'));
-    expect(buttons.length, 3);
-    expect(buttons.every((FilledButton b) => b.onPressed == null), isTrue);
+        findsNothing);
+    expect(find.widgetWithText(FilledButton, '生成连接码'), findsNothing);
     expect(client.connectCodeCalls, 0);
   });
 

@@ -731,11 +731,19 @@ from app.routers import adapters as _adapters_router
 from app.routers import dispatch_score as _dispatch_score_router
 from app.routers import inbox as _inbox_router
 from app.routers import plugins as _plugins_router
+from app.routers import audit_s3_connectors as _s3c
+from app.routers import audit_s3_perms as _s3p
+from app.routers import audit_s3_secrets as _s3s
+from app.routers import audit_s3_thirdparty as _s3t
 
 app.include_router(_inbox_router.router)
 app.include_router(_dispatch_score_router.router)
 app.include_router(_adapters_router.router)
 app.include_router(_plugins_router.router)
+app.include_router(_s3c.router)
+app.include_router(_s3p.router)
+app.include_router(_s3s.router)
+app.include_router(_s3t.router)
 logger = logging.getLogger("agent_fleet_hub")
 
 
@@ -1831,6 +1839,8 @@ _VAULT_ERROR_STATUS = {
     "managed_secret": 400,
     "managed_secret_expiry": 400,
     "managed_secret_delete_protected": 409,
+    "managed_secret_rename_protected": 409,
+    "secret_name_exists": 409,
     "secret_vault_unavailable": 503,
     "secret_decrypt_failed": 503,
 }
@@ -2161,6 +2171,24 @@ class SecretExpiryIn(BaseModel):
     # explicit null clears it. Absent is refused, so a client bug
     # cannot silently clear a timer the owner set.
     validity_days: object = None
+
+
+class SecretRenameIn(BaseModel):
+    new_name: object = None
+
+
+@app.put("/secrets/{name}/rename")
+def rename_secret(name: str, body: SecretRenameIn,
+                  auth=Depends(require_tenant_auth)):
+    try:
+        meta = vault_service.rename_secret(
+            auth["tenant_id"], name, body.new_name)
+    except vault_service.VaultError as exc:
+        raise _vault_http(exc)
+    audit.record(auth["tenant_id"], "secret.rename", meta["name"],
+                 {"old_name": name,
+                  "principal": audit.principal(auth)})
+    return meta
 
 
 @app.put("/secrets/{name}/expiry")
