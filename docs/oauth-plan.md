@@ -265,20 +265,23 @@ docs/connectors-youtube.md 或并入 connectors-mail 同级,
 
 | Clause | Mechanism | Named test (red when broken) |
 |---|---|---|
-| C1 secret Hub-only | env-only secret, CI config+artifact known-value scan, gmail/youtube sections, google login exception pinned | test_workflow_no_notion_secret_injection; CI scan steps in flutter-app.yml |
-| C2 state/PKCE/redirect | S256 Google, Notion no PKCE, verbatim redirect, one-time state | test_google_workspace_pkce_s256_offline_readonly; test_p3_oauth_hub state/redirect tests |
-| C3 refresh rotation/replay/revoke | journal+CAS, replay whole-chain revoke + alert audit, disconnect status, fallback never revoked | test_refresh_replay_whole_chain_revocation; test_b_c3_replay_audit_failure_not_swallowed; test_b_c3_disconnect_status_and_fallback_no_revoke; test_b_c3_disconnect_provider_5xx_reported |
+| C1 secret Hub-only | env-only secret, CI config+artifact known-value scan incl. gmail/youtube values + UTF16, empty-secret scan never passes vacuously, google login exception pinned, secret names scan-only | test_workflow_no_notion_secret_injection; test_b_c1_workflow_scan_gmail_youtube_utf16_no_vacuous |
+| C2 state/PKCE/redirect | S256 Google, Notion no PKCE, verbatim redirect, one-time state | test_google_workspace_pkce_s256_offline_readonly; test_start_state_pkce_and_hash_only; test_redirect_mismatch_refused; test_state_replay_and_concurrent_consume_one_winner |
+| C3 refresh rotation/replay/revoke | journal+CAS, replay whole-chain revoke + alert audit, disconnect status, fallback never revoked | test_refresh_replay_whole_chain_revocation; test_b_c3_replay_audit_failure_not_swallowed; test_b_c3_disconnect_status_and_fallback_no_revoke; test_b_c3_disconnect_provider_5xx_reported; test_b_c3_same_token_consumed_then_replay_audited |
 | C4 logical providers | google_workspace/gmail/youtube/notion separate binding/scope/disconnect | test_gmail_independent_binding_same_sub; test_youtube_channel_identity |
-| C5 fallback labelling | paste 24h manual_token, advanced_credential, neither counts connected; unconfigured greyed wording; fill-key collapsed | test_paste_and_advanced_not_connected; test_unconfigured_status_wording; flutter ConnectorConnectDialog oauthConfigured |
-| C6 scope ceiling | pinned scope sets, env cannot widen, granted ceiling at bind+refresh | test_b_c4c6_env_scope_cannot_widen; test_b_c4c6_granted_superset_refused; test_b_c4c6_refresh_scope_superset_refused; test_granted_scope_missing_no_binding |
-| C7 audit + secret switch | audit hooks incl. replay/switch; 72h dual-read hash-only, rollback refused outside window | test_b_c7_secret_switch_window; test_b_c3_replay_audit_failure_not_swallowed |
-| C8 docs 7 places | same-PR doc updates | doc diff in PR465 (7 files) |
+| C5 fallback labelling | paste 24h manual_token, advanced_credential, neither counts connected; unconfigured greyed from Hub /oauth/providers; fill-key collapsed; notion/gmail/youtube Hub flow, no local secret/refresh | test_paste_and_advanced_not_connected; test_unconfigured_status_wording; test_b_wire_client_hub_flow_no_local_secret; flutter notion_oauth_test Hub flow tests |
+| C6 scope ceiling | pinned scope sets, env cannot widen, granted ceiling at bind+refresh | test_b_c4c6_env_scope_cannot_widen; test_b_c4c6_granted_superset_refused; test_b_c4c6_refresh_scope_superset_refused; test_granted_scope_missing_no_binding; test_b_c4c6_refresh_no_scope_refused; test_b_c4c6_non_string_scope_refused; test_b_c4c6_env_urls_pinned |
+| C7 audit + secret switch | audit hooks incl. replay/switch/rollback; 72h dual-read hash-only, window cannot be reset, rollback route, old-secret retry only on auth failure, env OCTOPUS_OAUTH_<P>_CLIENT_SECRET_OLD (shared Google fallback OCTOPUS_OAUTH_GOOGLE_CLIENT_SECRET_OLD), secret_accepted current-secret fix | test_b_c7_secret_switch_window; test_b_c7_switch_cannot_reset_and_accepted; test_b_c7_old_secret_retry_only_auth_failure; test_b_c3_replay_audit_failure_not_swallowed |
+| C8 docs 7 places | same-PR doc updates | test_b_c8_docs_seven_places_present |
 | WIRE | advanced-credential + secret-switch routes, refresh_due scheduler loop | test_b_wire_routes_and_scheduler_registered; test_refresh_due_scan |
 
 Run evidence: `pytest tests/test_oauth_a_class.py
-tests/test_p3_oauth_hub.py -q` -> 128 passed (2026-12-27 ET,
+tests/test_p3_oauth_hub.py -q` -> 137 passed (2026-12-27 ET,
 local venv; CI exact-head must also be green before merge).
 Real-account flow remains UNKNOWN; no "connected" claim.
-Client-side legacy refresh/secret removal: dialog grey/collapse/
-labels landed; full client switch to Hub flow is follow-up,
-legacy local bundles are not uploaded (section 1).
+Client Hub flow (r2): notion/gmail/youtube/google-workspace
+grey state from Hub /oauth/providers, sign-in via Hub start +
+bindings poll, notion_oauth.dart carries no local secret or
+refresh; legacy local bundles are not uploaded (section 1).
+Same-token refresh is recorded consumed with still_current=1
+while it remains stored, flipping to 0 on rotation away.
