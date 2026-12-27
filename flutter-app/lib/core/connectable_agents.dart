@@ -4,7 +4,7 @@ import 'unicode_fold.dart';
 ///
 /// 这里列的是 agent 产品本身, 不是第三方应用连接器: 入口只在 Agents 页,
 /// 点开看接入指引, 再走添加成员 + 连接码 redeem 成为成员。连接器页只留
-/// GitHub / Google Workspace / Notion / Slack / Crosswalk /
+/// GitHub / Google Workspace / Notion / Slack /
 /// 自定义这类给 agent 用的第三方服务。
 ///
 /// 统一成员模板 (各家共用, 形态差异写在各自 guide 里):
@@ -36,7 +36,6 @@ class ConnectableAgentDef {
     required this.form,
     required this.guide,
     required this.docPath,
-    this.hasLegacyApiKeyCleanup = false,
     this.bodyStatus = 'not-audited',
     this.nativeOnly = false,
   });
@@ -57,11 +56,6 @@ class ConnectableAgentDef {
   /// 仓库内详细文档路径。
   final String docPath;
 
-  /// 是否留有旧版模型 API 密钥的清理入口 (仅 Gemini): 旧入口已移除,
-  /// 这里只允许删掉以前存进本机安全存储的密钥, 不再接受新填入。
-  /// API 密钥是模型凭据, 不是 agent 本体连接, 不要混填。
-  final bool hasLegacyApiKeyCleanup;
-
   /// 本体适配判定 (最高指令审计): 'unsupported' = 本体未支持,
   /// 只有 API 模型/通用成员兜底; 'body-guide-unverified' = 有本体
   /// 连接引导 (连接码交给 agent 本体 / 官方 MCP), 但无握手验证
@@ -74,8 +68,7 @@ class ConnectableAgentDef {
   /// 不发给产品, 未握手不算已连接, 更不能改成 API 模型档冒充。
   final bool nativeOnly;
 
-  /// 本体未支持 (真机自相矛盾修复): 入口只说明不支持 + 清理旧
-  /// 密钥, 不建成员档案、不生成连接码。判定只认注册表这一处,
+  /// 本体未支持 (真机自相矛盾修复): 入口只说明不支持, 不建成员档案、不生成连接码。判定只认注册表这一处,
   /// 指引弹窗、添加成员入口、注册弹窗守卫都读它, 不各写一套。
   bool get isBodyUnsupported => bodyStatus == 'unsupported';
 
@@ -94,7 +87,6 @@ List<ConnectableAgentDef> get connectableAgentCatalog =>
     vendorLabel: 'Google',
     form: tr('本体未支持: API 模型/CLI 通用成员不是 Gemini 本体'),
     docPath: 'docs/gemini-antigravity-connect.md',
-    hasLegacyApiKeyCleanup: true,
     bodyStatus: 'unsupported',
     guide: tr('Gemini 本体未支持。Hubay 没有官方通道把你 Gemini App ') +
         tr('里的历史会话、任务和 Google 身份带进来, 也做不到会话恢复、') +
@@ -102,13 +94,13 @@ List<ConnectableAgentDef> get connectableAgentCatalog =>
         tr('两条旧路都不是本体, 已降级标注: (1) Gemini API 密钥 / ') +
         tr('chat completions 只是模型能力, 填了 key 也只是多一个模型') +
         tr('聊天窗口, 不带你的历史会话; Agents 页已移除填 key 入口, ') +
-        tr('以前存过的密钥可在下方删掉。(2) 连接码交给 Gemini CLI/运行') +
+        tr('(2) 连接码交给 Gemini CLI/运行') +
         tr('环境 redeem 只是通用成员兜底: 产品是自报的, Hub 不验证它') +
         tr('真是 Gemini 本体, 连上 Active 也不带 App 历史会话/任务。') +
         tr('Gemini App 网页版没有 shell, 不能自己 redeem。\n\n') +
         tr('这里不建成员档案、不生成连接码: 本体未支持还发通用成员') +
-        tr('连接码, 就是拿通用成员冒充 Gemini 本体。下方只留旧密钥') +
-        tr('清理入口。详细判定见 docs/gemini-antigravity-connect.md。'),
+        tr('连接码, 就是拿通用成员冒充 Gemini 本体。详细判定见 ') +
+        tr('docs/gemini-antigravity-connect.md。'),
   ),
   ConnectableAgentDef(
     id: 'antigravity',
