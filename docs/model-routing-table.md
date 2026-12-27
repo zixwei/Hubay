@@ -59,7 +59,7 @@ AMD 三白名单 (Qwen4-35B-A3B / DeepSeek-V4.1-Flash / Gemma-4-31B-IT)
 | 恢复 | 降级模型须 >=20 对新样本通过率 >=80% 且与首选差 <=10 个百分点才可回升 |
 | 记录 | 每轮抽检与每次降级/回升都写变更审计 (样本量与通过率) |
 
-## 成本账口径 (与 cost_calls.py 对齐, 摘要)
+## 成本账口径 (历史摘要; cost_calls.py 已于 2026-12-27 后端审计修复删除, 生产零引用, 本节仅留口径记录不再有实现)
 
 每笔 attempt 一行: agent/任务/模型/tokens_in/tokens_out/点数/美元/
 GPU 小时/时间/来源 (hub_metered/self_reported), 单位分开、NULL 不记 0、

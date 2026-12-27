@@ -66,6 +66,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from app.outbound import OutboundRejected, check_outbound_url
 from datetime import datetime, timezone
 from email.message import EmailMessage
 
@@ -835,7 +837,18 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _post_webhook(url, secret, payload):
-    """POST the signed, content-free wake body. Returns (status, error)."""
+    """POST the signed, content-free wake body. Returns (status, error).
+
+    Owner-private exception: loopback/private listeners stay allowed
+    (the owner/agent set its own URL; a local listener is the main
+    use case), but metadata/link-local destinations are refused at
+    send time via the unified outbound check, so a registered URL
+    can never turn the Hub into a metadata-endpoint client."""
+    try:
+        check_outbound_url(url, purpose="wake_webhook",
+                           allow_private=True)
+    except OutboundRejected as exc:
+        return "failed", f"webhook destination refused: {exc}"
     body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
     timestamp = str(int(time.time()))
     headers = {

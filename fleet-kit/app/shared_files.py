@@ -66,6 +66,29 @@ ALLOWED_EXTENSIONLESS = frozenset({
 
 MAX_NAME_CHARS = 180
 
+_TEXTUAL_EXTENSIONS = frozenset({
+    "txt", "md", "markdown", "rst", "log", "csv", "tsv", "json",
+    "jsonl", "xml", "yaml", "yml", "toml", "ini", "cfg", "svg",
+    "py", "js", "ts", "tsx", "jsx", "dart", "html", "htm", "css",
+    "scss", "sh", "bash", "zsh", "sql", "c", "h", "cpp", "hpp",
+    "java", "go", "rs", "rb", "php", "swift", "kt", "diff", "patch",
+    "url",
+})
+
+
+def _looks_textual(name, content_type):
+    """Whether an upload should pass the secret-scan gate: textual
+    extension/extensionless name, or a text/* / json / xml type."""
+    lowered = str(name or "").lower()
+    if lowered in ALLOWED_EXTENSIONLESS:
+        return True
+    ext = lowered.rsplit(".", 1)[-1] if "." in lowered else ""
+    if ext in _TEXTUAL_EXTENSIONS:
+        return True
+    ctype = str(content_type or "").lower()
+    return ctype.startswith("text/") or ctype in (
+        "application/json", "application/xml")
+
 _WINDOWS_RESERVED = frozenset(
     {"con", "prn", "aux", "nul"}
     | {f"com{i}" for i in range(1, 10)}
@@ -244,6 +267,26 @@ def finalize_upload(auth, name, content_type, temp_path, size, sha256,
     failure removes both the row and the temp bytes. Returns the public
     metadata dict."""
     tenant_id = auth["tenant_id"]
+    # Secret-scan gate (2026-12-27 backend audit fix): a shared text
+    # file is readable by every fleet member, so a pasted credential
+    # must not land there. Reject with pattern names only -- never
+    # the value. Binary content is not scanned (decode must succeed
+    # as UTF-8 and the declared type must look textual).
+    if _looks_textual(name, content_type):
+        try:
+            text = Path(temp_path).read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            text = None
+        if text is not None:
+            from app.secret_scan import scan_text
+            hits = scan_text(text)
+            if hits:
+                Path(temp_path).unlink(missing_ok=True)
+                kinds = ", ".join(sorted({h[0] for h in hits}))
+                raise FileLibraryError(
+                    400,
+                    "文件里疑似含有密钥 (" + kinds + "), 已拒绝保存; "
+                    "密钥请放密钥库, 不要放共享文件")
     file_id = str(uuid.uuid4())
     try:
         row = storage.insert_shared_file(

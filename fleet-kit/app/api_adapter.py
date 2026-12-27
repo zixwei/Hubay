@@ -46,6 +46,7 @@ from datetime import datetime, timezone
 import logging
 
 from app import native_agents, secret_vault, storage
+from app.outbound import check_outbound_url
 from app.messaging import loads_stored_json
 from app.messaging.bus import bus
 
@@ -575,6 +576,14 @@ def _provider_call(base_url, model, secret, system_prompt, prompt,
     url = base_url.rstrip("/")
     if not url.endswith("/chat/completions"):
         url += "/chat/completions"
+    # Call-time revalidation (config-time check is in _check_base_url):
+    # a name that resolved public at save time and private now is
+    # refused before the key rides anywhere. localhost stays allowed
+    # for local models, same caliber as _check_base_url.
+    _host = urllib.parse.urlsplit(url).hostname
+    check_outbound_url(
+        url, purpose="api_adapter",
+        allow_private=_host in ("localhost", "127.0.0.1", "::1"))
     payload = json.dumps({
         "model": model,
         "max_tokens": max_tokens,
