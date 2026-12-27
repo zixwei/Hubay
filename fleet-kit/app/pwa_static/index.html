@@ -530,6 +530,7 @@
 
   // 状态灯 (主人 2026-12-21 定, 与 Windows 端一致): 空闲绿, 运行中黄,
   // 等批准橙, 离线红。派生与 flutter deriveAgentState 同序 (§4.3):
+  // PWA 审批只读: 仅状态灯, 决策请到 App 权限页。
   // suspended 离线; pending/有待批准指向自己 等批准 (优先于运行中);
   // 非 active 离线; presence 离线/租约到期 离线; 有 working 任务,
   // 心跳 working/blocked 且 35 分钟内新鲜, 或持有未到期租约 运行中;
