@@ -124,21 +124,19 @@ cd flutter-app && flutter pub get && flutter analyze --no-fatal-infos && flutter
   加测试用户, 或者发布应用。
 - **防火墙弹窗**: 回调只监听 `127.0.0.1`, 不对外开放端口; 一般不会弹, 弹了选"取消"也不影响本机回调。
 
-## Google Workspace 连接器一键登录
+## Google Workspace connector (A-class, Hub backend)
 
-连接器页 Google Workspace 卡点「连接」后, 表单顶部有「用 Google 登录连接」:
-系统浏览器选 Google 账号 -> loopback PKCE 回调 -> 连上显示邮箱。申请权限
-只读起步: openid/email/profile + Drive/Gmail/Calendar readonly, 表单明示。
-offline access 拿 refresh_token, 令牌包只存本机安全存储 (连接器账号密钥位),
-不发 Hub; access_token 过期可续期。支持多账号: 「再连接一个」选另一个
-Google 账号, 按邮箱分条目独立断开。粘贴访问令牌备路保留。
+Workspace/Gmail/YouTube are A-class logical providers
+(docs/oauth-plan.md C1-C8): authorization via Hub
+/oauth/{provider}/start -> callback, secret and token envelope
+only in Hub backend env/storage, refresh only Hub-side. The
+client holds no client_secret, refresh_token, or token bundle;
+oauth_config.json connector sections carry client_id only
+(CI scan-pinned). Legacy local token bundles are not uploaded;
+rebind via the Hub flow and delete the old bundle. Unconfigured
+providers show the greyed button with explicit wording.
 
-客户端是同一项目 octopus-517503 的桌面客户端 Hubay Workspace, 配置在
-oauth_config.json 的 google_workspace 段, CI 从仓库 Secrets
-GOOGLE_WORKSPACE_OAUTH_CLIENT_ID / GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET
-注入, 不进 git。同意屏幕仍是测试状态时只有测试用户能登。
-
-## A类定版口径 (2026-12-27 ET, docs/oauth-plan.md C1-C8)
+## A-class final (2026-12-27 ET, docs/oauth-plan.md C1-C8)
 
 本节 supersede 上文与之冲突的本机口径: secret/令牌包只 Hub
 后端 env/envelope, refresh 只 Hub 后端续期, 客户端不存
