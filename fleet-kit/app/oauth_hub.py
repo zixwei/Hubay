@@ -35,7 +35,21 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app import storage as db
 
-PROVIDERS = ("notion", "google")
+PROVIDERS = ("notion", "google", "google_workspace", "gmail",
+             "youtube")
+# A-class logical providers (docs/oauth-plan.md C4): the three
+# Google connectors share endpoints and may share one Hub env
+# client, but binding/envelope/refresh/disconnect stay separate
+# so scopes never union and disconnecting one spares the others.
+# Legacy "google" remains for existing bindings.
+GOOGLE_FAMILY = ("google", "google_workspace", "gmail", "youtube")
+_REQUIRED_SCOPE = {
+    "google_workspace": {
+        "https://www.googleapis.com/auth/drive.readonly",
+        "https://www.googleapis.com/auth/calendar.readonly"},
+    "gmail": {"https://www.googleapis.com/auth/gmail.readonly"},
+    "youtube": {"https://www.googleapis.com/auth/youtube.readonly"},
+}
 STATE_TTL_SECONDS = 600
 PASTE_TTL_SECONDS = 24 * 3600
 REFRESH_LEASE_SECONDS = 30
@@ -54,6 +68,28 @@ _DEFAULTS = {
         "token_url": "https://oauth2.googleapis.com/token",
         "revoke_url": "https://oauth2.googleapis.com/revoke",
         "scope": "openid email",
+    },
+    "google_workspace": {
+        "auth_url": "https://accounts.google.com/o/oauth2/v2/auth",
+        "token_url": "https://oauth2.googleapis.com/token",
+        "revoke_url": "https://oauth2.googleapis.com/revoke",
+        "scope": "openid email profile "
+                 "https://www.googleapis.com/auth/drive.readonly "
+                 "https://www.googleapis.com/auth/calendar.readonly",
+    },
+    "gmail": {
+        "auth_url": "https://accounts.google.com/o/oauth2/v2/auth",
+        "token_url": "https://oauth2.googleapis.com/token",
+        "revoke_url": "https://oauth2.googleapis.com/revoke",
+        "scope": "openid email "
+                 "https://www.googleapis.com/auth/gmail.readonly",
+    },
+    "youtube": {
+        "auth_url": "https://accounts.google.com/o/oauth2/v2/auth",
+        "token_url": "https://oauth2.googleapis.com/token",
+        "revoke_url": "https://oauth2.googleapis.com/revoke",
+        "scope": "openid email "
+                 "https://www.googleapis.com/auth/youtube.readonly",
     },
 }
 
@@ -96,6 +132,13 @@ CREATE TABLE IF NOT EXISTS oauth_tombstones (
   account TEXT NOT NULL,
   created_at REAL NOT NULL,
   PRIMARY KEY (tenant_id, provider, account)
+);
+CREATE TABLE IF NOT EXISTS oauth_refresh_consumed (
+  refresh_hash TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  account TEXT NOT NULL,
+  created_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS oauth_refresh_journal (
   attempt_id TEXT PRIMARY KEY,
@@ -202,10 +245,28 @@ def provider_config(provider):
     cfg["client_id"] = os.environ.get(prefix + "CLIENT_ID", "")
     cfg["client_secret"] = os.environ.get(prefix + "CLIENT_SECRET", "")
     cfg["redirect_uri"] = os.environ.get(prefix + "REDIRECT_URI", "")
+    if provider in GOOGLE_FAMILY and provider != "google":
+        # Shared Hub client fallback (C1: secret only in Hub env);
+        # redirect stays per logical provider, never inherited.
+        cfg["client_id"] = cfg["client_id"] or os.environ.get(
+            "OCTOPUS_OAUTH_GOOGLE_CLIENT_ID", "")
+        cfg["client_secret"] = cfg["client_secret"] or os.environ.get(
+            "OCTOPUS_OAUTH_GOOGLE_CLIENT_SECRET", "")
     for field in ("auth_url", "token_url", "revoke_url", "scope"):
         cfg[field] = os.environ.get(
             prefix + field.upper(), cfg[field])
     return cfg
+
+
+def provider_status(provider):
+    """C5 unconfigured state: client greys the button with this
+    wording instead of offering a click that errors."""
+    cfg = provider_config(provider)
+    configured = bool(cfg["client_id"] and cfg["client_secret"]
+                      and cfg["redirect_uri"])
+    return {"provider": provider, "configured": configured,
+            "message": "" if configured else
+            f"未配置: 管理员尚未配置 {provider} OAuth, 暂不可连接"}
 
 
 def _default_transport(method, url, headers, form):
@@ -255,6 +316,15 @@ def _exchange(provider, cfg, form):
     return body
 
 
+def _check_granted_scope(provider, body):
+    required = _REQUIRED_SCOPE.get(provider)
+    if not required:
+        return
+    granted = set((body.get("scope") or "").split())
+    if not required.issubset(granted):
+        raise OAuthError("oauth_scope_missing", 403)
+
+
 def _resolve_account(provider, body):
     """Stable account id or None; never a token hash."""
     if provider == "notion":
@@ -277,7 +347,27 @@ def _resolve_account(provider, body):
         except Exception:
             return None
         sub = claims.get("sub")
-        return str(sub) if sub else None
+        if not sub:
+            return None
+        if provider != "youtube":
+            return str(sub)
+        # Exclusive channel identity (plan section 3): resolve the
+        # channel Hub-side with the fresh access token; the token
+        # itself is never returned or logged.
+        try:
+            status, channels = transport(
+                "GET",
+                "https://www.googleapis.com/youtube/v3/channels"
+                "?part=id&mine=true",
+                {"Authorization": "Bearer " + body["access_token"],
+                 "Accept": "application/json"}, None)
+        except Exception:
+            return None
+        items = channels.get("items") if isinstance(
+            channels, dict) else None
+        if status != 200 or not items or not items[0].get("id"):
+            return None
+        return f"youtube-channel:{items[0]['id']}"
     return None
 
 
@@ -330,14 +420,17 @@ def start(tenant_id, provider, redirect_uri=None, audit_hook=None):
         "redirect_uri": cfg["redirect_uri"],
         "response_type": "code",
         "state": state,
-        "code_challenge": challenge,
-        "code_challenge_method": "S256",
     }
+    if provider != "notion":
+        # Google family: PKCE S256 (C2). Notion has no PKCE;
+        # state + Hub-side secret exchange only, never claimed.
+        params["code_challenge"] = challenge
+        params["code_challenge_method"] = "S256"
     if cfg["scope"]:
         params["scope"] = cfg["scope"]
     if provider == "notion":
         params["owner"] = "user"
-    if provider == "google":
+    if provider in GOOGLE_FAMILY:
         params["access_type"] = "offline"
         params["prompt"] = "consent"
     url = cfg["auth_url"] + "?" + urllib.parse.urlencode(params)
@@ -386,12 +479,12 @@ def callback(provider, code, state, session_cookie, admin_check,
     if _hash(verifier) != verifier_hash:
         raise OAuthError("oauth_state_invalid", 400)
     cfg = provider_config(provider)
-    body = _exchange(provider, cfg, {
-        "grant_type": "authorization_code",
-        "code": code,
-        "redirect_uri": redirect_uri,
-        "code_verifier": verifier,
-    })
+    form = {"grant_type": "authorization_code", "code": code,
+            "redirect_uri": redirect_uri}
+    if provider != "notion":
+        form["code_verifier"] = verifier
+    body = _exchange(provider, cfg, form)
+    _check_granted_scope(provider, body)
     account = _resolve_account(provider, body)
     if not account:
         raise OAuthError("oauth_account_unresolved", 502)
@@ -401,8 +494,12 @@ def callback(provider, code, state, session_cookie, admin_check,
         "token_type": body.get("token_type", "Bearer"),
         "scope": body.get("scope", ""),
     }
+    expires_in = body.get("expires_in")
     _bind(tenant_id, provider, account, payload, origin="oauth",
-          scope_policy="connector", expires_at=None,
+          scope_policy="connector",
+          expires_at=(_now() + float(expires_in)
+                      if isinstance(expires_in, (int, float))
+                      else None),
           audit_hook=audit_hook)
     return {"tenant_id": tenant_id, "provider": provider,
             "account": account}
@@ -477,13 +574,34 @@ def paste_token(tenant_id, provider, account, token,
             "expires_in": PASTE_TTL_SECONDS}
 
 
+def advanced_credential(tenant_id, provider, account, credential,
+                        audit_hook=None):
+    """C5 long-term credential advanced fallback: Hub envelope
+    only, never echoed, never presented as OAuth-connected."""
+    if provider not in PROVIDERS:
+        raise OAuthError("oauth_provider_unknown", 404)
+    if not isinstance(account, str) or not re.fullmatch(
+            r"[A-Za-z0-9._@-]{1,128}", account or "") \
+            or not credential or len(credential) < 8:
+        raise OAuthError("oauth_paste_invalid", 400)
+    _bind(tenant_id, provider, account,
+          {"access_token": credential, "refresh_token": "",
+           "token_type": "Bearer", "scope": "readonly"},
+          origin="advanced", scope_policy="readonly",
+          expires_at=None, audit_hook=audit_hook)
+    return {"provider": provider, "account": account,
+            "connection_state": "advanced_credential",
+            "counts_as_connected": False}
+
+
 def get_token(tenant_id, provider, account, write=False):
     """Use-time enforcement: paste bindings are read-only and
     expire at read time, not by sweeper alone."""
     with db.connect() as conn:
         ensure_schema(conn)
         row = conn.execute(
-            "SELECT envelope, key_version, scope_policy, expires_at "
+            "SELECT envelope, key_version, scope_policy, expires_at, "
+            "origin "
             "FROM oauth_bindings WHERE tenant_id=? AND provider=? "
             "AND account=?", (tenant_id, provider, account)).fetchone()
         tomb = conn.execute(
@@ -492,10 +610,11 @@ def get_token(tenant_id, provider, account, write=False):
             (tenant_id, provider, account)).fetchone()
     if row is None or tomb is not None:
         raise OAuthError("oauth_not_bound", 404)
-    envelope, version, scope_policy, expires_at = row
+    envelope, version, scope_policy, expires_at, origin = row
     if write and scope_policy == "readonly":
         raise OAuthError("oauth_readonly_scope", 403)
-    if expires_at is not None and expires_at <= _now():
+    if origin == "paste" and expires_at is not None \
+            and expires_at <= _now():
         raise OAuthError("oauth_token_expired", 410)
     return _decrypt(tenant_id, provider, account, envelope, version)
 
@@ -508,10 +627,17 @@ def list_bindings(tenant_id):
             "token_version, key_version, expires_at, refresh_status "
             "FROM oauth_bindings WHERE tenant_id=? ORDER BY provider, "
             "account", (tenant_id,)).fetchall()
+    # C5: paste/advanced fallback is never presented as an OAuth
+    # connection and never counts as connected.
+    states = {"oauth": "connected", "paste": "manual_token",
+              "advanced": "advanced_credential"}
     return [{"provider": r[0], "account": r[1], "origin": r[2],
              "scope_policy": r[3], "token_version": r[4],
              "key_version": r[5], "expires_at": r[6],
-             "refresh_status": r[7]} for r in rows]
+             "refresh_status": r[7],
+             "connection_state": states.get(r[2], r[2]),
+             "counts_as_connected": r[2] == "oauth"}
+            for r in rows]
 
 
 # --- disconnect / tombstone -------------------------------------------
@@ -524,6 +650,7 @@ def disconnect(tenant_id, provider, account,
         payload = get_token(tenant_id, provider, account)
     except OAuthError:
         payload = None
+    revoke_status = "unknown_no_revoke_endpoint"
     if payload and cfg["revoke_url"]:
         try:
             transport("POST", cfg["revoke_url"],
@@ -531,8 +658,10 @@ def disconnect(tenant_id, provider, account,
                        "application/x-www-form-urlencoded"},
                       {"token": payload.get("refresh_token")
                        or payload.get("access_token", "")})
+            revoke_status = "revoke_requested_unmeasured"
         except Exception:
-            pass  # tombstone still lands; token is dead locally
+            revoke_status = "revoke_failed_unmeasured"
+            # tombstone still lands; token is dead locally
     now = _now()
     audit_failed = False
     if audit_hook is not None:
@@ -556,7 +685,10 @@ def disconnect(tenant_id, provider, account,
         conn.execute("COMMIT")
     if audit_failed:
         raise OAuthError("oauth_audit_failed", 503)
-    return {"disconnected": deleted == 1}
+    # C3: measured old-token invalidation needs a real account;
+    # until then revoke is reported unmeasured, never as proven.
+    return {"disconnected": deleted == 1,
+            "revoke_status": revoke_status}
 
 
 # --- refresh: single-flight journal + CAS ------------------------------
@@ -628,6 +760,37 @@ def refresh(tenant_id, provider, account, audit_hook=None):
     payload = _decrypt(tenant_id, provider, account, envelope,
                        key_version)
     refresh_token = payload.get("refresh_token", "")
+    if refresh_token:
+        with db.connect() as conn:
+            ensure_schema(conn)
+            replay = conn.execute(
+                "SELECT 1 FROM oauth_refresh_consumed WHERE "
+                "refresh_hash=?", (_hash(refresh_token),)).fetchone()
+        if replay is not None:
+            # C3 replay: whole-chain revocation, not just refusing
+            # this request. Delete envelope + tombstone + audit.
+            if audit_hook is not None:
+                try:
+                    audit_hook(tenant_id, provider, account)
+                except Exception:
+                    pass
+            with db.connect() as conn:
+                ensure_schema(conn)
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    "DELETE FROM oauth_bindings WHERE tenant_id=? "
+                    "AND provider=? AND account=?",
+                    (tenant_id, provider, account))
+                conn.execute(
+                    "INSERT OR REPLACE INTO oauth_tombstones "
+                    "VALUES (?,?,?,?)",
+                    (tenant_id, provider, account, _now()))
+                conn.execute(
+                    "UPDATE oauth_refresh_journal SET "
+                    "status='lost', updated_at=? WHERE attempt_id=?",
+                    (_now(), attempt_id))
+                conn.execute("COMMIT")
+            raise OAuthError("oauth_reauth_required", 409)
     if not refresh_token:
         _finish_refresh(attempt_id, tenant_id, provider, account,
                         "needs_reauth")
@@ -675,6 +838,19 @@ def refresh(tenant_id, provider, account, audit_hook=None):
         conn.execute(
             "UPDATE oauth_refresh_journal SET status='committed', "
             "updated_at=? WHERE attempt_id=?", (_now(), attempt_id))
+        if body.get("refresh_token") and \
+                body["refresh_token"] != refresh_token:
+            conn.execute(
+                "INSERT OR IGNORE INTO oauth_refresh_consumed "
+                "VALUES (?,?,?,?,?)",
+                (_hash(refresh_token), tenant_id, provider,
+                 account, _now()))
+        if isinstance(body.get("expires_in"), (int, float)):
+            conn.execute(
+                "UPDATE oauth_bindings SET expires_at=? WHERE "
+                "tenant_id=? AND provider=? AND account=?",
+                (_now() + float(body["expires_in"]), tenant_id,
+                 provider, account))
         if audit_failed:
             # Provider may already have rotated the token; neither
             # old nor new envelope may stay usable unaudited.
@@ -691,6 +867,32 @@ def refresh(tenant_id, provider, account, audit_hook=None):
         raise OAuthError("oauth_audit_failed", 503)
     return {"provider": provider, "account": account,
             "token_version": version + 1}
+
+
+def refresh_due(within_seconds=600, audit_hook=None):
+    """Hub-side pre-renewal scan (plan section 2 gap): refresh
+    OAuth bindings expiring soon; failures surface as status,
+    never silently, and old refresh tokens are never replayed
+    (refresh() journal/CAS rules apply unchanged)."""
+    horizon = _now() + within_seconds
+    with db.connect() as conn:
+        ensure_schema(conn)
+        rows = conn.execute(
+            "SELECT tenant_id, provider, account FROM "
+            "oauth_bindings WHERE origin='oauth' AND "
+            "expires_at IS NOT NULL AND expires_at<=? AND "
+            "refresh_status='idle'", (horizon,)).fetchall()
+    results = []
+    for tenant_id, provider, account in rows:
+        try:
+            refresh(tenant_id, provider, account,
+                    audit_hook=audit_hook)
+            results.append({"provider": provider,
+                            "account": account, "result": "refreshed"})
+        except OAuthError as exc:
+            results.append({"provider": provider,
+                            "account": account, "result": exc.code})
+    return results
 
 
 def _finish_refresh(attempt_id, tenant_id, provider, account, status):
