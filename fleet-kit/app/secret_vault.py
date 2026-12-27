@@ -417,8 +417,8 @@ def _parse_tags(raw) -> list:
 
 def _metadata(row, agent_ids) -> dict:
     """What management endpoints may show: never the value.
-    Audit S3 fields ride along with old-row defaults (enabled,
-    not trashed, v1) so pre-migration rows read sensibly."""
+    Audit S3 fields ride along with old-row defaults (enabled)
+    so pre-migration rows read sensibly."""
     get = row.get if hasattr(row, "get") else lambda k, d=None: d
     return {
         "name": row["name"],
@@ -428,8 +428,6 @@ def _metadata(row, agent_ids) -> dict:
         "note": get("note") or "",
         "tags": _parse_tags(get("tags")),
         "enabled": get("enabled") is None or bool(get("enabled")),
-        "deleted_at": get("deleted_at"),
-        "version": get("version") or 1,
         "last_accessed_at": get("last_accessed_at"),
         "last_accessed_by": get("last_accessed_by"),
         **_expiry_fields(row),
@@ -461,10 +459,9 @@ def _metadata_full(tenant_id, row, grant_rows=None) -> dict:
 
 
 def _active_row(tenant_id, name):
-    """Row iff it exists and is not in the trash, else VaultError
-    secret_not_found (trashed reads as gone to normal paths)."""
+    """Row iff it exists, else VaultError secret_not_found."""
     row = db.get_secret(tenant_id, name)
-    if row is None or row.get("deleted_at"):
+    if row is None:
         raise VaultError("secret_not_found")
     return row
 
@@ -1258,13 +1255,9 @@ def put_secret(tenant_id: str, name: str, value: str,
     nonce, ciphertext, kid = _encrypt(
         current_master_key(), tenant_id, name, value)
     now = now_iso()
-    try:
-        created = db.upsert_secret(
-            tenant_id, name, nonce, ciphertext, kid, now,
-            agent_ids=grants, expiry=expiry, archive_previous=True)
-    except ValueError:
-        # Name is in the trash: restore or purge it first.
-        raise VaultError("secret_in_trash") from None
+    created = db.upsert_secret(
+        tenant_id, name, nonce, ciphertext, kid, now,
+        agent_ids=grants, expiry=expiry)
     row = db.get_secret(tenant_id, name)
     return _metadata_full(tenant_id, row), created
 
@@ -1306,8 +1299,6 @@ def get_detail(tenant_id: str, name: str) -> dict:
         if row is None:
             raise VaultError("secret_not_found")
         keys = [current_master_key(), *_old_master_keys()]
-    if row.get("deleted_at"):
-        raise VaultError("secret_not_found")
     data = _parse_json_object(_decrypt(keys, tenant_id, name, row))
     detail = _metadata_full(tenant_id, row)
     if data is None:
@@ -1385,15 +1376,10 @@ def delete_secret(tenant_id: str, name: str) -> bool:
     if parsed is not None:
         # Credential delete: fence first, so deleting a legacy
         # credential leaves a migrationFence waterline behind
-        # instead of an unknown pair. Connector credentials stay
-        # hard deletes: the pair semantics (tombstone/waterline)
-        # are their trash, a soft-deleted credential row would
-        # break eff-stamp judging.
+        # instead of an unknown pair.
         _ensure_backfill(tenant_id)
-        return db.delete_secret(tenant_id, name)
-    # Audit S3 trash: plain secrets soft-delete (restore/purge
-    # via the trash endpoints); already-trashed reads as absent.
-    return db.soft_delete_secret(tenant_id, name, now_iso())
+    # Hard delete (plain and credential alike): row + grants go.
+    return db.delete_secret(tenant_id, name)
 
 
 def set_grants(tenant_id: str, name: str, agent_ids) -> dict:
@@ -1438,8 +1424,7 @@ def list_for_agent(tenant_id: str, agent_id: str, requester_tenant_id=None) -> l
     out = []
     for row in db.list_granted_secrets(tenant_id, agent_id):
         if (row["name"] in HUB_ONLY_SECRETS
-                or _is_pair_record_name(row["name"])
-                or row.get("deleted_at")):
+                or _is_pair_record_name(row["name"])):
             continue
         grant = _grant_view(
             {"agent_id": agent_id,
@@ -1452,7 +1437,6 @@ def list_for_agent(tenant_id: str, agent_id: str, requester_tenant_id=None) -> l
             "name": row["name"], "updated_at": row["updated_at"],
             "enabled": row.get("enabled") is None
             or bool(row.get("enabled")),
-            "version": row.get("version") or 1,
             "grant_expires_at": grant["expires_at"],
             **_expiry_fields(row, now)})
     return out
@@ -1474,9 +1458,8 @@ def get_for_agent(tenant_id: str, agent_id: str, name: str, requester_tenant_id=
          "expires_at": row.get("grant_expires_at") if row else None}
     )["expired"]
     if (row is None or _is_expired(row) or grant_expired
-            or row.get("deleted_at")
             or not (row.get("enabled") is None or row.get("enabled"))):
-        # Expired / disabled / trashed / lapsed-temp-grant reads
+        # Expired / disabled / lapsed-temp-grant reads
         # answer exactly like ungranted/nonexistent: no existence
         # oracle, and the key stops working the moment any of
         # those states lands.
@@ -1498,7 +1481,7 @@ def get_for_hub(tenant_id: str, name: str) -> str | None:
     if name not in HUB_ONLY_SECRETS:
         raise VaultError("hub_only_secret")
     row = db.get_secret(tenant_id, name)
-    if (row is None or _is_expired(row) or row.get("deleted_at")
+    if (row is None or _is_expired(row)
             or not (row.get("enabled") is None or row.get("enabled"))):
         return None
     keys = [current_master_key(), *_old_master_keys()]
@@ -1512,10 +1495,7 @@ def rotate(tenant_id: str) -> dict:
     current = current_master_key()
     keys = [current, *_old_master_keys()]
     rotated, failed = 0, []
-    # Trashed rows rotate too: restoring after the old key is
-    # dropped must not strand the secret undecryptable.
-    for row in db.list_secrets(
-            tenant_id, with_ciphertext=True, include_deleted=True):
+    for row in db.list_secrets(tenant_id, with_ciphertext=True):
         try:
             value = _decrypt(keys, tenant_id, row["name"], row)
         except VaultError:
@@ -1534,34 +1514,10 @@ def rotate(tenant_id: str) -> dict:
             # Value changed under us; the newer write already used the
             # current key (or a later rotation will catch it).
             failed.append(row["name"])
-    # Archived versions rotate as well, or rollback after the old
-    # key is dropped would fail closed on undecryptable history.
-    versions_rotated = 0
-    for vrow in db.list_all_secret_versions(tenant_id):
-        try:
-            value = _decrypt(keys, tenant_id, vrow["name"], vrow)
-        except VaultError:
-            failed.append(f"{vrow['name']}@v{vrow['version']}")
-            continue
-        nonce, ciphertext, kid = _encrypt(
-            current, tenant_id, vrow["name"], value)
-        if db.update_secret_version_ciphertext(
-                tenant_id, vrow["name"], vrow["version"], nonce,
-                ciphertext, kid,
-                expected_ciphertext=vrow["ciphertext"]):
-            versions_rotated += 1
-        else:
-            failed.append(f"{vrow['name']}@v{vrow['version']}")
-    result = {"rotated": rotated, "failed": sorted(failed)}
-    if versions_rotated:
-        # Only when history existed: the plain response shape
-        # stays byte-identical for vaults without versions.
-        result["versions_rotated"] = versions_rotated
-    return result
+    return {"rotated": rotated, "failed": sorted(failed)}
 
-
-# --- Audit S3: metadata / enabled / temp grants / versions /
-# trash / per-secret audit. Management-only (tenant key) service
+# --- Audit S3: metadata / enabled / temp grants / per-secret
+# audit. Management-only (tenant key) service
 # functions behind app/routers/audit_s3_secrets.py; agent reads
 # enforce the same states in get_for_agent above.
 
@@ -1620,7 +1576,7 @@ def update_metadata(tenant_id: str, name: str,
 
 def set_enabled(tenant_id: str, name: str, enabled) -> dict:
     """Disable/enable: disabled refuses agent + Hub reads exactly
-    like expired, value/grants/history untouched."""
+    like expired, value/grants untouched."""
     if not valid_secret_name(name):
         raise VaultError("invalid_secret_name")
     if not isinstance(enabled, bool):
@@ -1667,91 +1623,11 @@ def remove_grant(tenant_id: str, name: str, agent_id) -> dict:
     return _metadata_full(tenant_id, db.get_secret(tenant_id, name))
 
 
-def list_versions(tenant_id: str, name: str) -> dict:
-    """Version history metadata only (never values/ciphertext):
-    archived versions plus the current one marked current."""
-    if not valid_secret_name(name):
-        raise VaultError("invalid_secret_name")
-    row = _active_row(tenant_id, name)
-    versions = [{
-        "version": row.get("version") or 1,
-        "key_id": row["key_id"],
-        "created_at": row["updated_at"],
-        "archived_at": None,
-        "current": True,
-    }]
-    for vrow in db.list_secret_versions(tenant_id, name):
-        versions.append({
-            "version": vrow["version"],
-            "key_id": vrow["key_id"],
-            "created_at": vrow["created_at"],
-            "archived_at": vrow["archived_at"],
-            "current": False,
-        })
-    versions.sort(key=lambda v: v["version"], reverse=True)
-    return {"name": name, "versions": versions}
-
-
-def rollback_version(tenant_id: str, name: str, version) -> dict:
-    """Restore an archived value as a NEW current version (the
-    outgoing value is archived first, so rollback itself is
-    undoable). Grants/metadata/expiry/enabled stay as they are.
-    The archived value is decrypted and re-encrypted under the
-    current master key, so a version written before a rotation
-    still rolls back while an old key is configured."""
-    if not valid_secret_name(name):
-        raise VaultError("invalid_secret_name")
-    if isinstance(version, bool) or not isinstance(version, int) \
-            or version < 1:
-        raise VaultError("secret_version_not_found")
-    row = _active_row(tenant_id, name)
-    if version == (row.get("version") or 1):
-        return _metadata_full(tenant_id, row)
-    vrow = db.get_secret_version(tenant_id, name, version)
-    if vrow is None:
-        raise VaultError("secret_version_not_found")
-    keys = [current_master_key(), *_old_master_keys()]
-    value = _decrypt(keys, tenant_id, name, vrow)
-    nonce, ciphertext, kid = _encrypt(
-        current_master_key(), tenant_id, name, value)
-    if db.rollback_secret_version(
-            tenant_id, name, nonce, ciphertext, kid, now_iso()) is None:
-        raise VaultError("secret_not_found")
-    return _metadata_full(tenant_id, db.get_secret(tenant_id, name))
-
-
-def list_trash(tenant_id: str) -> list[dict]:
-    grants = db.list_all_secret_grants_detailed(tenant_id)
-    return [_metadata_full(tenant_id, row, grants.get(row["name"], []))
-            for row in db.list_trashed_secrets(tenant_id)]
-
-
-def restore_secret(tenant_id: str, name: str) -> dict:
-    if not valid_secret_name(name):
-        raise VaultError("invalid_secret_name")
-    if not db.restore_secret(tenant_id, name, now_iso()):
-        raise VaultError("secret_not_found")
-    return _metadata_full(tenant_id, db.get_secret(tenant_id, name))
-
-
-def purge_secret(tenant_id: str, name: str) -> dict:
-    """Permanent delete from the trash only; purging an active
-    secret is refused so purge never bypasses soft delete."""
-    if not valid_secret_name(name):
-        raise VaultError("invalid_secret_name")
-    result = db.purge_secret(tenant_id, name)
-    if result == "not_found":
-        raise VaultError("secret_not_found")
-    if result == "not_in_trash":
-        raise VaultError("secret_not_in_trash")
-    return {"name": name, "purged": True}
-
-
 def secret_audit(tenant_id: str, name: str, limit: int = 100) -> dict:
     """Per-secret audit trail (secret.* entries for this name,
-    newest first) + last successful agent take. Works for trashed
-    and even purged secrets while audit entries remain; a name
-    with neither a row nor entries is secret_not_found."""
+    newest first) + last successful agent take. Works for deleted
+    secrets while audit entries remain; a name with neither a row
+    nor entries is secret_not_found."""
     if not valid_secret_name(name):
         raise VaultError("invalid_secret_name")
     limit = max(1, min(int(limit or 100), 500))
