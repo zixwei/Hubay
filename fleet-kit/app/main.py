@@ -731,11 +731,19 @@ from app.routers import adapters as _adapters_router
 from app.routers import dispatch_score as _dispatch_score_router
 from app.routers import inbox as _inbox_router
 from app.routers import plugins as _plugins_router
+from app.routers import audit_s3_connectors as _s3c
+from app.routers import audit_s3_perms as _s3p
+from app.routers import audit_s3_secrets as _s3s
+from app.routers import audit_s3_thirdparty as _s3t
 
 app.include_router(_inbox_router.router)
 app.include_router(_dispatch_score_router.router)
 app.include_router(_adapters_router.router)
 app.include_router(_plugins_router.router)
+app.include_router(_s3c.router)
+app.include_router(_s3p.router)
+app.include_router(_s3s.router)
+app.include_router(_s3t.router)
 logger = logging.getLogger("agent_fleet_hub")
 
 

@@ -567,6 +567,9 @@ testWidgets('审批先渲染, 慢 /agents 不阻塞整页', (WidgetTester tester
     expect(find.textContaining('成员准入'), findsOneWidget);
 
     // 批准触发静默 reload: 审批 granted, 成员刷新失败。
+    // 页头检索/筛选/一键行 + 成员卡把批准按钮推过首屏, 先滚入。
+    await tester.ensureVisible(find.text('批准'));
+    await tester.pump();
     await tester.tap(find.text('批准'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 700));
@@ -678,6 +681,9 @@ testWidgets('审批先渲染, 慢 /agents 不阻塞整页', (WidgetTester tester
     expect(find.textContaining('已设为始终允许'), findsOneWidget);
     expect(find.text('撤销'), findsOneWidget);
 
+    // 授权卡在审批列表下方, 滚入后再点撤销。
+    await tester.ensureVisible(find.text('撤销'));
+    await tester.pump();
     await tester.tap(find.text('撤销'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));

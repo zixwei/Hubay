@@ -75,7 +75,7 @@ def _try_standing_grant(*, tenant_id, requested_by, tool, operation,
     or otherwise ineligible operations (the approvals service enforces
     eligibility on lookup)."""
     grant = approvals_service.standing_grant_for(
-        tenant_id, requested_by, operation)
+        tenant_id, requested_by, operation, target=target)
     if grant is None:
         return None
     row = approvals_service.request_approval(

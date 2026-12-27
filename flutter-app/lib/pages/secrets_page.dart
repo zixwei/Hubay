@@ -50,6 +50,12 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
 
   List<SecretEntry> _secrets = const <SecretEntry>[];
   List<Agent> _agents = const <Agent>[];
+  // 回收站 (软删) 列表; 旧 Hub 无此接口时为空, 不挡页面。
+  // 搜索 / 筛选 / 排序全在前端对已拉列表做, 不发请求。
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+  String _filter = 'all';
+  String _sort = 'name';
   // 本次打开页面领到的到期提醒 (到期前 7/3/1 天各一条, 只发一次)。
   List<SecretExpiryReminder> _reminders = const <SecretExpiryReminder>[];
   bool _loading = true;
@@ -61,6 +67,12 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   @override
@@ -128,6 +140,38 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
         '${two(local.hour)}:${two(local.minute)}';
   }
 
+  /// 到期状态一行: 已过期 (Hub 判定, 或到期时刻已过) 明说成员
+  /// 取不到、须填新有效期续期; expires_at 解析不出时用无日期版,
+  /// 绝不误报「永不过期」。未过期有到期时刻报剩余天数 (Hub 给的
+  /// days_remaining 优先, 缺失时本地按到期时刻向上取整); 无到期
+  /// 时刻才是永不过期。
+  String _expiryLabel(SecretEntry secret) {
+    final DateTime? expiresAt = secret.expiresAt;
+    if (secret.expired ||
+        (expiresAt != null && !expiresAt.isAfter(DateTime.now()))) {
+      return expiresAt == null
+          ? tr('已过期, 成员已取不到, 须填新有效期续期 (只更新值不恢复)。')
+          : trf('已过期 (到期 {0}), 成员已取不到, 须填新有效期续期 (只更新值不恢复)。',
+              <Object?>[_formatTime(expiresAt)]);
+    }
+    if (expiresAt == null) return tr('永不过期');
+    final int days = secret.daysRemaining ??
+        (expiresAt.difference(DateTime.now()).inMinutes / (60 * 24)).ceil();
+    return trf('还剩 {0} 天到期 ({1}), 到期前 7/3/1 天各提醒一次。',
+        <Object?>[days, _formatTime(expiresAt)]);
+  }
+
+  /// 有效期输入解析: 留空返回 null (新建=永不过期, 更新=保持
+  /// 原到期时间, 由调用方按场景解释); 1 到 3650 的整数原样
+  /// 返回; 非数字/小数/越界返回 -1 哨兵, 调用方据此报错不保存。
+  int? _parseValidityDays(String text) {
+    final String trimmed = text.trim();
+    if (trimmed.isEmpty) return null;
+    final int? days = int.tryParse(trimmed);
+    if (days == null || days < 1 || days > 3650) return -1;
+    return days;
+  }
+
   void _showError(Object e) {
     if (!mounted) return;
     final String message =
@@ -149,6 +193,11 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
               title: tr('密钥库'),
               subtitle: tr('密钥加密存在 Hub 里; 点已保存项看内容, 密码不回显、留空保留。'),
               actions: <Widget>[
+                IconButton(
+                  tooltip: tr('轮换主密钥'),
+                  onPressed: _loading ? null : _confirmRotate,
+                  icon: const Icon(Icons.autorenew),
+                ),
                 IconButton(
                   tooltip: tr('刷新'),
                   onPressed: _loading ? null : () => _load(),
@@ -185,12 +234,19 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
         ),
       );
     }
-    return ListView(
-      children: <Widget>[
+    final List<SecretEntry> visible = _visibleSecrets;
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
         _buildReminderBanner(theme),
         if (_reminders.isNotEmpty) const SizedBox(height: AppSpacing.md),
         _buildWakeSmtpCard(theme),
         const SizedBox(height: AppSpacing.md),
+        if (_genericSecrets.isNotEmpty) ...<Widget>[
+          _buildSearchBar(theme),
+          const SizedBox(height: AppSpacing.md),
+        ],
         if (_genericSecrets.isEmpty)
           SizedBox(
             height: 220,
@@ -200,39 +256,139 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
               hint: tr('点右上角「新增密钥」, 存好后授权给需要用的成员。'),
             ),
           )
+        else if (visible.isEmpty)
+          SizedBox(
+            height: 160,
+            child: EmptyState(
+              icon: Icons.search_off_outlined,
+              title: tr('没有符合条件的密钥'),
+              hint: tr('换个关键词, 或清掉筛选再看。'),
+            ),
+          )
         else
-          for (final SecretEntry secret in _genericSecrets) ...<Widget>[
+          for (final SecretEntry secret in visible) ...<Widget>[
             _buildSecretCard(theme, secret),
             const SizedBox(height: AppSpacing.sm),
           ],
-      ],
+        ],
+      ),
     );
   }
 
-  /// 有效期输入解析: 空 = 没填 (null), 合法正整数 1-3650 = 天数,
-  /// 其余返回 -1 表示填错了。
-  static int? _parseValidityDays(String text) {
-    final String trimmed = text.trim();
-    if (trimmed.isEmpty) return null;
-    final int? days = int.tryParse(trimmed);
-    if (days == null || days < 1 || days > 3650) return -1;
-    return days;
+  /// 前端搜索 (名字/备注/标签/成员) + 筛选 + 排序, 不发请求。
+  List<SecretEntry> get _visibleSecrets {
+    final String query = _query.trim().toLowerCase();
+    final List<SecretEntry> list = _genericSecrets.where((SecretEntry s) {
+      final bool filterOk = switch (_filter) {
+        'enabled' => s.enabled,
+        'disabled' => !s.enabled,
+        'expired' => s.expired,
+        'granted' => s.agentIds.isNotEmpty,
+        'ungranted' => s.agentIds.isEmpty,
+        _ => true,
+      };
+      if (!filterOk) return false;
+      if (query.isEmpty) return true;
+      final String haystack = <String>[
+        s.name,
+        s.note,
+        ...s.tags,
+        ...s.agentIds,
+        for (final String id in s.agentIds) _agentLabel(id),
+      ].join(' ').toLowerCase();
+      return haystack.contains(query);
+    }).toList();
+    int byTime(DateTime? a, DateTime? b, {bool desc = false}) {
+      if (a == null && b == null) return 0;
+      if (a == null) return 1; // 无时间排最后
+      if (b == null) return -1;
+      return desc ? b.compareTo(a) : a.compareTo(b);
+    }
+
+    switch (_sort) {
+      case 'updatedDesc':
+        list.sort((SecretEntry a, SecretEntry b) =>
+            byTime(a.updatedAt, b.updatedAt, desc: true));
+      case 'updatedAsc':
+        list.sort((SecretEntry a, SecretEntry b) =>
+            byTime(a.updatedAt, b.updatedAt));
+      case 'expiry':
+        list.sort((SecretEntry a, SecretEntry b) =>
+            byTime(a.expiresAt, b.expiresAt));
+      default:
+        list.sort((SecretEntry a, SecretEntry b) =>
+            a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    }
+    return list;
   }
 
-  String _expiryLabel(SecretEntry secret) {
-    // expired first: a malformed stored expires_at parses to null
-    // here while the Hub already refuses agent reads, so checking
-    // expiresAt first would wrongly say "never expires".
-    if (secret.expired) {
-      if (secret.expiresAt == null) {
-        return tr('已过期, 成员已取不到, 须填新有效期续期 (只更新值不恢复)。');
-      }
-      return trf('已过期 (到期 {0}), 成员已取不到, 须填新有效期续期 (只更新值不恢复)。',
-          <Object?>[_formatTime(secret.expiresAt)]);
-    }
-    if (secret.expiresAt == null) return tr('永不过期');
-    return trf('还剩 {0} 天到期 ({1}), 到期前 7/3/1 天各提醒一次。',
-        <Object?>[secret.daysRemaining ?? '', _formatTime(secret.expiresAt)]);
+  Widget _buildSearchBar(ThemeData theme) {
+    final List<(String, String)> filters = <(String, String)>[
+      ('all', tr('全部')),
+      ('enabled', tr('启用中')),
+      ('disabled', tr('已停用')),
+      ('expired', tr('已过期')),
+      ('granted', tr('已授权')),
+      ('ungranted', tr('未授权')),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: TextField(
+                controller: _searchController,
+                onChanged: (String v) => setState(() => _query = v),
+                decoration: InputDecoration(
+                  labelText: tr('搜索密钥'),
+                  hintText: tr('名字、备注、标签或成员'),
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: tr('清空搜索'),
+                          icon: const Icon(Icons.clear),
+                          onPressed: () => setState(() {
+                            _query = '';
+                            _searchController.clear();
+                          }),
+                        ),
+                ),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            DropdownButton<String>(
+              value: _sort,
+              onChanged: (String? v) =>
+                  setState(() => _sort = v ?? 'name'),
+              items: <DropdownMenuItem<String>>[
+                DropdownMenuItem<String>(
+                    value: 'name', child: Text(tr('按名字'))),
+                DropdownMenuItem<String>(
+                    value: 'updatedDesc', child: Text(tr('最近更新'))),
+                DropdownMenuItem<String>(
+                    value: 'updatedAsc', child: Text(tr('最早更新'))),
+                DropdownMenuItem<String>(
+                    value: 'expiry', child: Text(tr('到期优先'))),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Wrap(
+          spacing: AppSpacing.sm,
+          children: <Widget>[
+            for (final (String value, String label) in filters)
+              ChoiceChip(
+                label: Text(label),
+                selected: _filter == value,
+                onSelected: (_) => setState(() => _filter = value),
+              ),
+          ],
+        ),
+      ],
+    );
   }
 
   Widget _buildReminderBanner(ThemeData theme) {
@@ -739,13 +895,30 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
                   for (final String agentId in secret.agentIds)
                     Chip(
                       label: AgentIdentityRow(
-                        name: _agentLabel(agentId),
+                        name: _grantChipLabel(secret, agentId),
                         product: _agentProduct(agentId),
                         logoSize: 18,
                       ),
                     ),
                 ],
               ),
+            if (secret.note.isNotEmpty || secret.tags.isNotEmpty) ...<Widget>[
+              const SizedBox(height: AppSpacing.sm),
+              if (secret.note.isNotEmpty)
+                Text(secret.note, style: theme.textTheme.bodySmall),
+              if (secret.tags.isNotEmpty)
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  runSpacing: AppSpacing.xs,
+                  children: <Widget>[
+                    for (final String tag in secret.tags)
+                      Chip(
+                        label: Text(tag),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                  ],
+                ),
+            ],
             const SizedBox(height: AppSpacing.sm),
             Row(
               children: <Widget>[
@@ -768,13 +941,45 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
                 ),
               ],
             ),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              <String>[
+                if (!secret.enabled) tr('已停用, 成员取不到'),
+                if (secret.lastAccessedAt != null)
+                  trf('最近取用 {0} ({1})', <Object?>[
+                    _formatTime(secret.lastAccessedAt),
+                    _agentLabel(secret.lastAccessedBy ?? ''),
+                  ])
+                else
+                  tr('还没被取用过'),
+              ].join(' · '),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: secret.enabled ? null : theme.colorScheme.error,
+              ),
+            ),
             const SizedBox(height: AppSpacing.sm),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+            Wrap(
+              alignment: WrapAlignment.end,
               children: <Widget>[
                 TextButton(
                   onPressed: () => _openGrantsDialog(secret),
                   child: Text(tr('授权')),
+                ),
+                TextButton(
+                  onPressed: () => _openTempGrantsDialog(secret),
+                  child: Text(tr('临时授权')),
+                ),
+                TextButton(
+                  onPressed: () => _openMetadataDialog(secret),
+                  child: Text(tr('备注标签')),
+                ),
+                TextButton(
+                  onPressed: () => _toggleEnabled(secret),
+                  child: Text(secret.enabled ? tr('停用') : tr('启用')),
+                ),
+                TextButton(
+                  onPressed: () => _openAuditDialog(secret),
+                  child: Text(tr('审计')),
                 ),
                 TextButton(
                   onPressed: () => _openUpdateValueDialog(secret),
@@ -1186,13 +1391,432 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
     );
   }
 
+  String _enc(String name) => Uri.encodeComponent(name);
+
+  String _grantChipLabel(SecretEntry secret, String agentId) {
+    for (final SecretGrant grant in secret.grants) {
+      if (grant.agentId != agentId || grant.expiresAt == null) continue;
+      if (grant.expired) {
+        return trf('{0} (临时授权已到期)', <Object?>[_agentLabel(agentId)]);
+      }
+      return trf('{0} (临时至 {1})',
+          <Object?>[_agentLabel(agentId), _formatTime(grant.expiresAt)]);
+    }
+    return _agentLabel(agentId);
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// 轮换主密钥入口: Hub 把全部密钥用当前
+  /// 主密钥重新加密。换主密钥前先在 Hub 配置新旧密钥, 再点这里。
+  Future<void> _confirmRotate() async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: Text(tr('轮换主密钥?')),
+          content: Text(tr('Hub 会把全部密钥用当前主密钥重新加密。') +
+              tr('换了主密钥时, 先确认 Hub 已配置新密钥和旧密钥, 再轮换; ') +
+              tr('轮换后旧密钥即可移除。')),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(tr('取消')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(tr('开始轮换')),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true) return;
+    try {
+      final Map<String, dynamic> result = await ref
+          .read(apiClientProvider)
+          .post('/secrets/rotate', data: <String, dynamic>{});
+      final Object? failed = result['failed'];
+      _showMessage(trf('轮换完成: {0} 条, 失败 {1} 条。',
+          <Object?>[
+            result['rotated'] ?? 0,
+            failed is List ? failed.length : 0,
+          ]));
+      await _load();
+    } catch (e) {
+      _showError(e);
+    }
+  }
+
+  Future<void> _toggleEnabled(SecretEntry secret) async {
+    try {
+      await ref.read(apiClientProvider).patch(
+        '/secrets/${_enc(secret.name)}/enabled',
+        data: <String, dynamic>{'enabled': !secret.enabled},
+      );
+      _showMessage(secret.enabled
+          ? trf('已停用 {0}, 成员取不到了。', <Object?>[secret.name])
+          : trf('已启用 {0}。', <Object?>[secret.name]));
+      await _load();
+    } catch (e) {
+      _showError(e);
+    }
+  }
+
+  Future<void> _openMetadataDialog(SecretEntry secret) async {
+    final TextEditingController noteController =
+        TextEditingController(text: secret.note);
+    final TextEditingController tagsController =
+        TextEditingController(text: secret.tags.join(', '));
+    bool saving = false;
+    String? dialogError;
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return StatefulBuilder(
+          builder: (BuildContext context, StateSetter setDialogState) {
+            return AlertDialog(
+              title: Text(trf('备注标签 {0}', <Object?>[secret.name])),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    TextField(
+                      controller: noteController,
+                      maxLines: 3,
+                      decoration: InputDecoration(labelText: tr('备注')),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    TextField(
+                      controller: tagsController,
+                      decoration: InputDecoration(
+                        labelText: tr('标签'),
+                        hintText: tr('用逗号分隔, 如 ai, prod'),
+                      ),
+                    ),
+                    if (dialogError != null) ...<Widget>[
+                      const SizedBox(height: AppSpacing.sm),
+                      Text(dialogError!,
+                          style: TextStyle(
+                              color: Theme.of(context).colorScheme.error)),
+                    ],
+                  ],
+                ),
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed:
+                      saving ? null : () => Navigator.of(dialogContext).pop(),
+                  child: Text(tr('取消')),
+                ),
+                FilledButton(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          final List<String> tags = tagsController.text
+                              .split(RegExp(r'[,\uFF0C\u3001]'))
+                              .map((String t) => t.trim())
+                              .where((String t) => t.isNotEmpty)
+                              .toList();
+                          setDialogState(() {
+                            saving = true;
+                            dialogError = null;
+                          });
+                          try {
+                            await ref.read(apiClientProvider).patch(
+                              '/secrets/${_enc(secret.name)}/metadata',
+                              data: <String, dynamic>{
+                                'note': noteController.text,
+                                'tags': tags,
+                              },
+                            );
+                            if (dialogContext.mounted) {
+                              Navigator.of(dialogContext).pop();
+                            }
+                            await _load();
+                          } catch (e) {
+                            if (!dialogContext.mounted) return;
+                            setDialogState(() {
+                              saving = false;
+                              dialogError = e is ApiException
+                                  ? e.message
+                                  : tr('保存失败, 请稍后重试。');
+                            });
+                          }
+                        },
+                  child: Text(tr('保存')),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    unawaited(Future<void>.delayed(const Duration(milliseconds: 400), () {
+      noteController.dispose();
+      tagsController.dispose();
+    }));
+  }
+
+  /// 单成员临时授权: 给某个成员限时取用, 到期自动失效; 也可把
+  /// 已有授权改成临时/永久, 或单独收回某个成员。
+  Future<void> _openTempGrantsDialog(SecretEntry secret) async {
+    SecretEntry current = secret;
+    String? selectedAgent =
+        _agents.isEmpty ? null : _agents.first.agentId;
+    final TextEditingController hoursController = TextEditingController();
+    bool saving = false;
+    String? dialogError;
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return StatefulBuilder(
+          builder: (BuildContext context, StateSetter setDialogState) {
+            Future<void> run(Future<Map<String, dynamic>> Function() op) async {
+              setDialogState(() {
+                saving = true;
+                dialogError = null;
+              });
+              try {
+                final Map<String, dynamic> data = await op();
+                if (!dialogContext.mounted) return;
+                setDialogState(() {
+                  current = SecretEntry.fromJson(data);
+                  saving = false;
+                });
+              } catch (e) {
+                if (!dialogContext.mounted) return;
+                setDialogState(() {
+                  saving = false;
+                  dialogError =
+                      e is ApiException ? e.message : tr('操作失败, 请稍后重试。');
+                });
+              }
+            }
+
+            return AlertDialog(
+              title: Text(trf('临时授权 {0}', <Object?>[secret.name])),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(tr('临时授权到期后, 该成员自动取不到; 不填时长为永久授权。')),
+                    const SizedBox(height: AppSpacing.sm),
+                    if (current.grants.isEmpty)
+                      Text(tr('还没授权给任何成员, 谁都取不到。'))
+                    else
+                      for (final SecretGrant grant in current.grants)
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                grant.expiresAt == null
+                                    ? trf('{0} · 永久', <Object?>[
+                                        _agentLabel(grant.agentId)
+                                      ])
+                                    : grant.expired
+                                        ? trf('{0} · 临时授权已到期 ({1})',
+                                            <Object?>[
+                                              _agentLabel(grant.agentId),
+                                              _formatTime(grant.expiresAt),
+                                            ])
+                                        : trf('{0} · 临时至 {1}', <Object?>[
+                                            _agentLabel(grant.agentId),
+                                            _formatTime(grant.expiresAt),
+                                          ]),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: tr('收回授权'),
+                              onPressed: saving
+                                  ? null
+                                  : () => run(() => ref
+                                      .read(apiClientProvider)
+                                      .delete(
+                                          '/secrets/${_enc(secret.name)}/grants/${_enc(grant.agentId)}')),
+                              icon: const Icon(Icons.person_remove_outlined),
+                            ),
+                          ],
+                        ),
+                    const Divider(),
+                    if (_agents.isEmpty)
+                      Text(tr('还没有接入的成员, 先在 Agents 页接入, 再回来授权。'))
+                    else ...<Widget>[
+                      DropdownButton<String>(
+                        value: selectedAgent,
+                        isExpanded: true,
+                        onChanged: (String? v) =>
+                            setDialogState(() => selectedAgent = v),
+                        items: <DropdownMenuItem<String>>[
+                          for (final Agent agent in _agents)
+                            DropdownMenuItem<String>(
+                              value: agent.agentId,
+                              child: Text(agent.displayName),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      TextField(
+                        controller: hoursController,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(
+                          labelText: tr('授权时长 (小时, 可不填)'),
+                          hintText: tr('如 24; 不填为永久授权'),
+                        ),
+                      ),
+                    ],
+                    if (dialogError != null) ...<Widget>[
+                      const SizedBox(height: AppSpacing.sm),
+                      Text(dialogError!,
+                          style: TextStyle(
+                              color: Theme.of(context).colorScheme.error)),
+                    ],
+                  ],
+                ),
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed:
+                      saving ? null : () => Navigator.of(dialogContext).pop(),
+                  child: Text(tr('关闭')),
+                ),
+                FilledButton(
+                  onPressed: saving || selectedAgent == null
+                      ? null
+                      : () {
+                          final String text = hoursController.text.trim();
+                          final int? hours =
+                              text.isEmpty ? null : int.tryParse(text);
+                          if (text.isNotEmpty &&
+                              (hours == null || hours < 1)) {
+                            setDialogState(() => dialogError =
+                                tr('授权时长填正整数小时, 或留空为永久授权。'));
+                            return;
+                          }
+                          final String agentId = selectedAgent!;
+                          run(() => ref.read(apiClientProvider).put(
+                                '/secrets/${_enc(secret.name)}/grants/${_enc(agentId)}',
+                                data: <String, dynamic>{
+                                  'expires_at': hours == null
+                                      ? null
+                                      : DateTime.now()
+                                          .toUtc()
+                                          .add(Duration(hours: hours))
+                                          .toIso8601String(),
+                                },
+                              ));
+                        },
+                  child: Text(tr('授权')),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    unawaited(Future<void>.delayed(
+        const Duration(milliseconds: 400), hoursController.dispose));
+    await _load(silent: true);
+  }
+
+  String _auditActionLabel(String action) {
+    return switch (action) {
+      'secret.create' => tr('创建'),
+      'secret.update' => tr('更新值'),
+      'secret.access' => tr('成员取用'),
+      'secret.detail_view' => tr('查看详情'),
+      'secret.grants' => tr('授权变更'),
+      'secret.expiry' => tr('有效期变更'),
+      'secret.metadata' => tr('备注标签变更'),
+      'secret.enabled' => tr('启用'),
+      'secret.disabled' => tr('停用'),
+      'secret.rollback' => tr('版本回滚'),
+      'secret.delete' => tr('移入回收站'),
+      'secret.restore' => tr('从回收站恢复'),
+      'secret.purge' => tr('彻底删除'),
+      'secret.rotate' => tr('主密钥轮换'),
+      _ => action,
+    };
+  }
+
+  Future<void> _openAuditDialog(SecretEntry secret) async {
+    Map<String, dynamic> data;
+    try {
+      data = await ref
+          .read(apiClientProvider)
+          .get('/secrets/${_enc(secret.name)}/audit');
+    } catch (e) {
+      _showError(e);
+      return;
+    }
+    if (!mounted) return;
+    final Object? raw = data['entries'];
+    final List<SecretAuditEntry> entries = raw is List
+        ? raw
+            .whereType<Map<String, dynamic>>()
+            .map(SecretAuditEntry.fromJson)
+            .toList()
+        : const <SecretAuditEntry>[];
+    final DateTime? lastAccessedAt =
+        DateTime.tryParse('${data['last_accessed_at'] ?? ''}');
+    final Object? lastBy = data['last_accessed_by'];
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: Text(trf('审计 {0}', <Object?>[secret.name])),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(lastAccessedAt == null
+                    ? tr('还没被取用过')
+                    : trf('最近取用 {0} ({1}), 共取用 {2} 次', <Object?>[
+                        _formatTime(lastAccessedAt),
+                        _agentLabel(lastBy is String ? lastBy : ''),
+                        data['access_count'] ?? 0,
+                      ])),
+                const SizedBox(height: AppSpacing.sm),
+                if (entries.isEmpty)
+                  Text(tr('暂无审计记录'))
+                else
+                  for (final SecretAuditEntry entry in entries)
+                    Text(
+                      <String>[
+                        _formatTime(entry.createdAt),
+                        _auditActionLabel(entry.action),
+                        if (entry.agentId != null)
+                          _agentLabel(entry.agentId!),
+                      ].join(' · '),
+                    ),
+              ],
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(tr('关闭')),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   Future<void> _confirmDelete(SecretEntry secret) async {
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) {
         return AlertDialog(
           title: Text(trf('删除 {0}?', <Object?>[secret.name])),
-          content: Text(tr('删掉后被授权的成员也取不到了, 找不回来。')),
+          content: Text(tr('删掉后成员取不到, 无法恢复。')),
           actions: <Widget>[
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),

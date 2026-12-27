@@ -314,10 +314,46 @@ def is_blacklisted(operation) -> bool:
                         for ctx in _CHARGE_BENIGN_CONTEXT))
 
 
-def emergency_stop_active() -> bool:
+def emergency_stop_env_active() -> bool:
     """Fail closed: any non-empty value outside {0,false,no,off} stops."""
     raw = os.environ.get(EMERGENCY_STOP_ENV, "")
     return str(raw).strip().lower() not in _FALSY
+
+
+def emergency_stop_state() -> dict:
+    """Effective stop state: the operator env flag only. There is no
+    DB/UI switch; flipping it needs host access + restart/redeploy."""
+    env_active = emergency_stop_env_active()
+    return {"active": env_active, "env_active": env_active}
+
+
+def emergency_stop_active() -> bool:
+    return emergency_stop_state()["active"]
+
+
+def policy_snapshot() -> dict:
+    """Read-only MCP policy view for the permissions UI (item 5).
+    No secrets, no mutation surface: tiers, gated variants, the DENY
+    classes in plain words, approval TTL and the stop state."""
+    return {
+        "tiers": [DENY, CONFIRM, ALLOW],
+        "confirm_tools": sorted(CONFIRM_TOOLS),
+        "confirm_variants": {
+            "update_task_status": "status=cancelled",
+            "post_blackboard": "kind=rule and pinned=true",
+        },
+        "deny_classes": [
+            "delete/remove/close/destroy/terminate account|tenant|user",
+            "cancel subscription",
+            "password change|reset",
+            "credential|secret export",
+            "payment|checkout|refund|purge|wipe|chargeback|payout",
+        ],
+        "unknown_tool": DENY,
+        "approval_ttl_minutes": int(APPROVAL_TTL.total_seconds() // 60),
+        "emergency_stop": emergency_stop_state(),
+        "read_only": True,
+    }
 
 
 def _clean(value) -> str:

@@ -85,6 +85,32 @@ class _FakeApiClient extends ApiClient {
   }
 
   @override
+  Future<Map<String, dynamic>> get(String path,
+      {Map<String, dynamic>? queryParameters}) async {
+    if (path == '/connectors') {
+      return <String, dynamic>{
+        'connectors': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'connector_id': 'conn-1',
+            'vendor': 'test-vendor',
+            'api_type': 'REST',
+            'protocol_version': '1.0',
+            'sdk_version': '2.0',
+            'connector_version': '0.1.0',
+            'auth_method': 'api-key',
+            'endpoint': 'https://example.invalid/v1',
+            'test_evidence': 'smoke',
+            'known_limits': 'none',
+            'status': 'Active',
+          },
+        ],
+        'total': 1,
+      };
+    }
+    return super.get(path, queryParameters: queryParameters);
+  }
+
+  @override
   Future<List<TaskItem>> listTasks({String? groupId, String? query}) async {
     return <TaskItem>[
       TaskItem(

@@ -999,7 +999,8 @@ def on_approval_decided(approval):
         # reconcile after a lost hook applies it the same way.
         advance(run_id)
         return
-    note = f"：{approval['reason']}" if approval.get("reason") else ""
+    _dr = approval.get("decision_reason") or approval.get("reason")
+    note = f"：{_dr}" if _dr else ""
     if approval["operation"] == OP_DISPATCH:
         if approval["status"] == "denied":
             reason = f"派发审批被拒绝{note}"
@@ -1515,7 +1516,7 @@ def _settle_review(run, workflow, step, step_def):
         return False
     order = step["step_order"]
     expect = {"status": STEP_AWAITING_REVIEW, "approval_id": approval["approval_id"]}
-    note = (approval.get("reason") or "")[:500]
+    note = (approval.get("decision_reason") or approval.get("reason") or "")[:500]
     result = _loads_acceptance(step.get("acceptance"))
     result["review"] = dict(result.get("review") or {}, status=approval["status"],
                             decided_by=approval["decided_by"], note=note)
