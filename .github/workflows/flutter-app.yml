@@ -148,10 +148,17 @@ jobs:
             # required for the scan; a single unset provider
             # fails explicitly instead of passing vacuously
             # for that provider.
+            # gmail/youtube are logical providers sharing the
+            # Google connector client (provider_config shared
+            # fallback); the repo configures no separate
+            # gmail/youtube secret, so their scan value falls
+            # back to the shared workspace connector secret.
+            # A separately configured secret takes precedence
+            # and is scanned; neither set still throws below.
             $knownByProvider = [ordered]@{
               google_workspace = $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET
-              gmail = $env:GMAIL_OAUTH_CLIENT_SECRET
-              youtube = $env:YOUTUBE_OAUTH_CLIENT_SECRET
+              gmail = if ($env:GMAIL_OAUTH_CLIENT_SECRET) { $env:GMAIL_OAUTH_CLIENT_SECRET } else { $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET }
+              youtube = if ($env:YOUTUBE_OAUTH_CLIENT_SECRET) { $env:YOUTUBE_OAUTH_CLIENT_SECRET } else { $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET }
               notion = $env:NOTION_OAUTH_CLIENT_SECRET
             }
             foreach ($name in $knownByProvider.Keys) {
@@ -203,10 +210,14 @@ jobs:
           # B-C1 r3: per-provider secret required, same as
           # the config scan; one unset provider fails the
           # artifact scan explicitly, never vacuously.
+          # gmail/youtube scan value: own secret if configured,
+          # else the shared workspace connector secret (same
+          # shared-client fallback as the config scan above);
+          # neither set still throws below.
           $knownByProvider = [ordered]@{
             google_workspace = $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET
-            gmail = $env:GMAIL_OAUTH_CLIENT_SECRET
-            youtube = $env:YOUTUBE_OAUTH_CLIENT_SECRET
+            gmail = if ($env:GMAIL_OAUTH_CLIENT_SECRET) { $env:GMAIL_OAUTH_CLIENT_SECRET } else { $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET }
+            youtube = if ($env:YOUTUBE_OAUTH_CLIENT_SECRET) { $env:YOUTUBE_OAUTH_CLIENT_SECRET } else { $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET }
             notion = $env:NOTION_OAUTH_CLIENT_SECRET
           }
           foreach ($name in $knownByProvider.Keys) {
