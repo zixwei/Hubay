@@ -643,29 +643,6 @@ class _PendingUnsupportedFakeApiClient extends _FakeApiClient {
   }
 }
 
-/// 新建连接器: 捕获提交的 payload。
-class _CreateConnectorFakeApiClient extends _FakeApiClient {
-  Map<String, dynamic>? lastBody;
-
-  @override
-  Future<Connector> createConnector(Map<String, dynamic> body) async {
-    lastBody = body;
-    return Connector(
-      connectorId: body['connector_id'] as String,
-      vendor: body['vendor'] as String,
-      apiType: body['api_type'] as String,
-      protocolVersion: body['protocol_version'] as String,
-      sdkVersion: body['sdk_version'] as String,
-      connectorVersion: body['connector_version'] as String,
-      authMethod: body['auth_method'] as String,
-      endpoint: body['endpoint'] as String,
-      testEvidence: '',
-      knownLimits: '',
-      status: 'Active',
-    );
-  }
-}
-
 /// PR #341 B-TEST-R4: SSE 页面接线实测用的假流与计数 client。
 /// 事件经页面自己的 listen -> _scheduleRefresh, 断言先失效缓存
 /// 再触发刷新重拉, 不是直调 invalidateGetCache。
@@ -1165,45 +1142,11 @@ void main() {
     expect(find.text('test-vendor'), findsOneWidget);
     expect(find.text('conn-1'), findsOneWidget);
     expect(find.text('REST'), findsOneWidget);
-    expect(find.text('新建连接器'), findsOneWidget);
+    expect(find.text('新建连接器'), findsNothing);
     // 展开详情行: protocol 与 endpoint。
     await tester.tap(find.text('test-vendor'));
     await tester.pump();
     expect(find.text('https://example.invalid/v1'), findsOneWidget);
-  });
-
-  testWidgets('新建连接器: 中文标签, 高级选项默认折叠, 只填必填可提交', (WidgetTester tester) async {
-    final _CreateConnectorFakeApiClient client =
-        _CreateConnectorFakeApiClient();
-    await tester.pumpWidget(_wrap(const ConnectorsPage(), client));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
-    await tester.tap(find.text('新建连接器'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    // 对话框标题与入口同为连接器。
-    expect(find.text('新建连接器'), findsNWidgets(2));
-    expect(find.text('名称 *'), findsOneWidget);
-    expect(find.text('厂商 *'), findsOneWidget);
-    expect(find.text('类型 *'), findsOneWidget);
-    expect(find.text('地址 *'), findsOneWidget);
-    expect(find.text('Connector ID *'), findsNothing);
-    expect(find.text('高级选项'), findsOneWidget);
-    // 高级字段默认折叠, 不可见。
-    expect(find.text('协议版本'), findsNothing);
-    expect(find.text('测试说明'), findsNothing);
-    final Finder fields = find.byType(TextFormField);
-    await tester.enterText(fields.at(0), 'my-connector');
-    await tester.enterText(fields.at(1), 'Muse');
-    await tester.enterText(fields.at(2), 'REST');
-    await tester.enterText(fields.at(3), 'https://example.invalid/v1');
-    await tester.tap(find.widgetWithText(FilledButton, '创建'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(client.lastBody?['connector_id'], 'my-connector');
-    // 高级字段留空带默认值, 不会被 Hub 非空校验拦下。
-    expect(client.lastBody?['protocol_version'], '1.0');
-    expect(client.lastBody?['auth_method'], 'api-key');
   });
 
   testWidgets('TasksPage renders the task list and opens the detail',
