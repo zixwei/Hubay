@@ -94,6 +94,9 @@ jobs:
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
           GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
           GOOGLE_WORKSPACE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_WORKSPACE_OAUTH_CLIENT_ID }}
+          GMAIL_OAUTH_CLIENT_ID: ${{ secrets.GMAIL_OAUTH_CLIENT_ID }}
+          YOUTUBE_OAUTH_CLIENT_ID: ${{ secrets.YOUTUBE_OAUTH_CLIENT_ID }}
+          NOTION_OAUTH_CLIENT_SECRET: ${{ secrets.NOTION_OAUTH_CLIENT_SECRET }}
           GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET }}
           NOTION_OAUTH_CLIENT_ID: ${{ secrets.NOTION_OAUTH_CLIENT_ID }}
         run: |
@@ -109,7 +112,7 @@ jobs:
           $hasGoogle = $env:GOOGLE_OAUTH_CLIENT_ID -and $env:GOOGLE_OAUTH_CLIENT_SECRET
           # A-class C1/C5: connector secret only in Hub backend env;
           # installer receives google_workspace client_id only.
-          $hasWorkspace = $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_ID
+          $hasWorkspace = $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_ID -or $env:GMAIL_OAUTH_CLIENT_ID -or $env:YOUTUBE_OAUTH_CLIENT_ID
           # P3 #b3lnso: Notion confidential client lives only on the Hub;
           # the installer never receives the Notion client secret again.
           $hasNotion = $env:NOTION_OAUTH_CLIENT_ID
@@ -118,17 +121,30 @@ jobs:
               "_说明" = "CI 生成: Google 桌面 OAuth 客户端 (项目 octopus-517503, 测试状态)。public client, 随安装包分发。"
               google = Section $env:GOOGLE_OAUTH_CLIENT_ID $env:GOOGLE_OAUTH_CLIENT_SECRET
               google_workspace = [ordered]@{ client_id = $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_ID; client_secret = "" }
+              gmail = [ordered]@{ client_id = $env:GMAIL_OAUTH_CLIENT_ID; client_secret = "" }
+              youtube = [ordered]@{ client_id = $env:YOUTUBE_OAUTH_CLIENT_ID; client_secret = "" }
               notion = [ordered]@{ client_id = $env:NOTION_OAUTH_CLIENT_ID; client_secret = "" }
             }
             $cfg | ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 flutter-app/assets/oauth_config.json
             Write-Host "oauth_config.json generated from repository secrets"
-            # C1 scan assertion: connector sections carry no
-            # client_secret and no refresh_token anywhere.
+            # B-C1 scan assertion: every connector section
+            # (google_workspace/gmail/youtube/notion) carries no
+            # client_secret, no refresh_token anywhere, and no
+            # known connector secret VALUE appears in the file.
+            # The google section is the pinned login-only
+            # exception (Hubay本体登录, desktop public client,
+            # PKCE): it must equal the login secret and must
+            # never equal a connector secret.
             $raw = Get-Content -Raw flutter-app/assets/oauth_config.json
             if ($raw -match "refresh_token") { throw "refresh_token in oauth_config.json" }
             $parsed = $raw | ConvertFrom-Json
-            foreach ($sec in @("google_workspace", "notion")) {
+            foreach ($sec in @("google_workspace", "gmail", "youtube", "notion")) {
+              if (-not $parsed.$sec) { throw "$sec section missing in oauth_config.json" }
               if ($parsed.$sec.client_secret) { throw "$sec client_secret in oauth_config.json" }
+            }
+            foreach ($known in @($env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET, $env:NOTION_OAUTH_CLIENT_SECRET)) {
+              if ($known -and $raw.Contains($known)) { throw "known connector secret value in oauth_config.json" }
+              if ($known -and $parsed.google.client_secret -eq $known) { throw "google login section carries a connector secret" }
             }
           } else {
             Write-Host "::warning::Google OAuth secrets not set; installer keeps placeholder config (login button disabled)"
@@ -151,6 +167,25 @@ jobs:
         # 8000 被占时换端口、不重复启动、带密钥列 agent、建任务、内嵌 MCP 门面握手。
         shell: pwsh
         run: ./flutter-app/windows/hub_smoke.ps1 -HubDir flutter-app/build/windows/x64/runner/Release/hub
+      - name: Scan artifacts for connector secrets
+        # B-C1: known connector secret values must not appear in
+        # the Release tree (installer payload source) at all.
+        shell: pwsh
+        env:
+          GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET }}
+          NOTION_OAUTH_CLIENT_SECRET: ${{ secrets.NOTION_OAUTH_CLIENT_SECRET }}
+        run: |
+          $known = @($env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET, $env:NOTION_OAUTH_CLIENT_SECRET) | Where-Object { $_ }
+          if (-not $known) { Write-Host "no known connector secrets configured; value scan vacuous"; exit 0 }
+          $bad = @()
+          Get-ChildItem -Recurse -File flutter-app/build/windows/x64/runner/Release | ForEach-Object {
+            $bytes = [IO.File]::ReadAllBytes($_.FullName)
+            $text = [Text.Encoding]::ASCII.GetString($bytes)
+            foreach ($k in $known) { if ($text.Contains($k)) { $bad += $_.FullName } }
+            if ($text.Contains("refresh_token") -and $_.Name -eq "oauth_config.json") { $bad += $_.FullName }
+          }
+          if ($bad) { throw "connector secret value in artifacts: $($bad -join ', ')" }
+          Write-Host "artifact secret scan clean"
       - name: Upload Windows build
         # 真机测试要把编译好的程序交给主人在真 Windows 机上直接跑, CI
         # 只验编译不留产物是不够的; 上传整个 Release 文件夹 (exe +
