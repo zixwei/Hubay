@@ -5774,7 +5774,7 @@ Future<ThirdPartyVerifiedIdentity> verifyThirdPartyKey(
               'Authorization': discordAuthorization(key),
               // Discord 官方要求带 User-Agent, 否则可能被拦。
               'User-Agent':
-                  'DiscordBot (https://github.com/zixwei/Octopus, 1.0)',
+                  'DiscordBot (https://github.com/zixwei/Hubay, 1.0)',
             },
           ),
         );

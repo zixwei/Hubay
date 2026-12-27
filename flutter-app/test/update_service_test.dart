@@ -84,11 +84,11 @@ void main() {
         updateManifestUrlsAt(DateTime.fromMillisecondsSinceEpoch(12345));
     expect(urls, hasLength(3));
     expect(urls[0],
-        'https://raw.githubusercontent.com/zixwei/Octopus/main/update-manifest.json?t=12345');
+        'https://raw.githubusercontent.com/zixwei/Hubay/main/update-manifest.json?t=12345');
     expect(urls[1],
-        'https://raw.githubusercontent.com/zixwei/Octopus/main/update-manifest.json');
+        'https://raw.githubusercontent.com/zixwei/Hubay/main/update-manifest.json');
     expect(urls[2],
-        'https://cdn.jsdelivr.net/gh/zixwei/Octopus@main/update-manifest.json');
+        'https://cdn.jsdelivr.net/gh/zixwei/Hubay@main/update-manifest.json');
     // 备用路不带 cache-bust 参数, 三路互不重复。
     expect(urls[1], isNot(contains('?t=')));
     expect(urls[2], isNot(contains('?t=')));

@@ -38,7 +38,7 @@ ADMIN = {"X-API-Key": "key-a"}
 G1 = {"X-API-Key": "key-g1"}
 G2 = {"X-API-Key": "key-g2"}
 SECRET = "test-webhook-secret"
-REPO = "zixwei/Octopus"
+REPO = "zixwei/Hubay"
 
 
 @pytest.fixture(autouse=True)
