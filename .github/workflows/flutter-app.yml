@@ -107,7 +107,9 @@ jobs:
             }
           }
           $hasGoogle = $env:GOOGLE_OAUTH_CLIENT_ID -and $env:GOOGLE_OAUTH_CLIENT_SECRET
-          $hasWorkspace = $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_ID -and $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET
+          # A-class C1/C5: connector secret only in Hub backend env;
+          # installer receives google_workspace client_id only.
+          $hasWorkspace = $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_ID
           # P3 #b3lnso: Notion confidential client lives only on the Hub;
           # the installer never receives the Notion client secret again.
           $hasNotion = $env:NOTION_OAUTH_CLIENT_ID
@@ -115,11 +117,19 @@ jobs:
             $cfg = [ordered]@{
               "_说明" = "CI 生成: Google 桌面 OAuth 客户端 (项目 octopus-517503, 测试状态)。public client, 随安装包分发。"
               google = Section $env:GOOGLE_OAUTH_CLIENT_ID $env:GOOGLE_OAUTH_CLIENT_SECRET
-              google_workspace = Section $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_ID $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET
+              google_workspace = [ordered]@{ client_id = $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_ID; client_secret = "" }
               notion = [ordered]@{ client_id = $env:NOTION_OAUTH_CLIENT_ID; client_secret = "" }
             }
             $cfg | ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 flutter-app/assets/oauth_config.json
             Write-Host "oauth_config.json generated from repository secrets"
+            # C1 scan assertion: connector sections carry no
+            # client_secret and no refresh_token anywhere.
+            $raw = Get-Content -Raw flutter-app/assets/oauth_config.json
+            if ($raw -match "refresh_token") { throw "refresh_token in oauth_config.json" }
+            $parsed = $raw | ConvertFrom-Json
+            foreach ($sec in @("google_workspace", "notion")) {
+              if ($parsed.$sec.client_secret) { throw "$sec client_secret in oauth_config.json" }
+            }
           } else {
             Write-Host "::warning::Google OAuth secrets not set; installer keeps placeholder config (login button disabled)"
           }
