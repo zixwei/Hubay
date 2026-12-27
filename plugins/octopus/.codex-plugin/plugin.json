@@ -1,10 +1,10 @@
 {
   "author": {
     "name": "Octopus",
-    "url": "https://github.com/zixwei/Octopus"
+    "url": "https://github.com/zixwei/Hubay"
   },
   "description": "Use Octopus fleet tools from ChatGPT and Codex through OAuth-protected MCP.",
-  "homepage": "https://github.com/zixwei/Octopus",
+  "homepage": "https://github.com/zixwei/Hubay",
   "interface": {
     "brandColor": "#0B1F3A",
     "capabilities": [
@@ -21,7 +21,7 @@
     "displayName": "Octopus",
     "longDescription": "Call Octopus Remote MCP tools during a ChatGPT or Codex session with OAuth scopes bound to one registered Octopus agent identity. ChatGPT and Codex do not poll an Octopus inbox.",
     "shortDescription": "Octopus fleet tools for ChatGPT and Codex",
-    "websiteURL": "https://github.com/zixwei/Octopus"
+    "websiteURL": "https://github.com/zixwei/Hubay"
   },
   "keywords": [
     "octopus",
@@ -31,7 +31,7 @@
   ],
   "mcpServers": "./.mcp.json",
   "name": "octopus",
-  "repository": "https://github.com/zixwei/Octopus",
+  "repository": "https://github.com/zixwei/Hubay",
   "skills": "./skills/",
   "version": "0.1.0"
 }

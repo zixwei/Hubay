@@ -66,12 +66,12 @@ const String kAppVersion = String.fromEnvironment(
 
 /// 版本清单 URL (Windows 与 Chrome 共用, §4.12 / §9 第 4 条)。
 /// 清单尚未建立: 留空 = "未找到版本清单"; xuse 建好后只改这一处。
-const String kUpdateManifestUrl = 'https://raw.githubusercontent.com/zixwei/Octopus/main/update-manifest.json';
+const String kUpdateManifestUrl = 'https://raw.githubusercontent.com/zixwei/Hubay/main/update-manifest.json';
 
 /// raw 域不可达/503 时的清单备用源 (jsDelivr 镜像同一文件)。
 /// 只在主源失败时用; 版本比较防降级, 安装包仍由清单 sha256 校验。
 const String kUpdateManifestFallbackUrl =
-    'https://cdn.jsdelivr.net/gh/zixwei/Octopus@main/update-manifest.json';
+    'https://cdn.jsdelivr.net/gh/zixwei/Hubay@main/update-manifest.json';
 
 /// 设置面板各组 (§4.6) 的默认值, 键名与 Chrome storage.js 的 DEFAULT_PREFS 一致。
 const Map<String, dynamic> kDefaultPrefs = <String, dynamic>{

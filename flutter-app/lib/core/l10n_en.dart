@@ -1902,7 +1902,7 @@ const Map<String, String> kEnglishStrings = <String, String>{
   '或日志。详细步骤见 docs/muse-connect.md。': 'or logs. See docs/muse-connect.md for details.',
   '请把你自己连到我的 Octopus。': 'Please connect yourself to my Octopus.',
   '请把你自己连到我的 Octopus, 你在 Octopus 里的名字是 {0}。': 'Please connect yourself to my Octopus; your name in Octopus is {0}.',
-  '脚本来源: 仓库 zixwei/Octopus 的 fleet-kit/scripts/agent_connect.py': 'Script source: fleet-kit/scripts/agent_connect.py in the zixwei/Octopus repo',
+  '脚本来源: 仓库 zixwei/Hubay 的 fleet-kit/scripts/agent_connect.py': 'Script source: fleet-kit/scripts/agent_connect.py in the zixwei/Hubay repo',
   ' (纯标准库; 本机没有就从 GitHub 下载这一个文件, ': ' (pure standard library; if you do not have it locally, download just this one file from GitHub, ',
   '不要用别的来源的脚本)。': 'do not use a script from any other source).',
   '执行: ': 'Run: ',

@@ -225,7 +225,7 @@ ROW_GUARDRAILS = {
 }
 # Full boundary sentence set: deleting any one must fail.
 BOUNDARY_PHRASES = (
-    "工具\n连接器, 不是 Octopus 成员",
+    "工具\n连接器, 不是 Hubay 成员",
     "不冒充 agent 本体",
     "只走官方 API",
     "公测用户自带账号",
@@ -243,7 +243,7 @@ BOUNDARY_PHRASES = (
     "#t7jujd",
     "与已实现机制不一致",
     "待 muse/guse 同步修订定义帖",
-    "对外动作按 Octopus 审批口径走",
+    "对外动作按 Hubay 审批口径走",
     "不自动群发",
     "24 小时窗口规则以 Meta 官方文档为准",
     "不绕过",
@@ -256,7 +256,7 @@ BOUNDARY_PHRASES = (
 AFFIRMATIVE = (
     "公测用户自带账号", "密钥只存用户本机安全存储", "24 小时窗口",
     "只走官方 API", "同一连接器可加第二个账号", "独立密钥",
-    "对外动作按 Octopus 审批口径走", "Telegram 只用 bot 身份",
+    "对外动作按 Hubay 审批口径走", "Telegram 只用 bot 身份",
 )
 # Negation lexicon (R1-A, FAIL 6395496529 + supplement): basic
 # negation forms before the phrase, revocation/deprecation forms

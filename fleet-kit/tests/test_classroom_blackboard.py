@@ -433,7 +433,7 @@ def test_classroom_brief_active_tasks_filtering_and_remote_mcp_validation(classr
         f"/tasks/{t_active['task_id']}/handoff",
         headers=MUSE_BEARER,
         json={
-            "repo": "zixwei/Octopus",
+            "repo": "zixwei/Hubay",
             "branch": "main",
             "commit_sha": "4450fb2",
             "summary": "已完成 PR 历史梳理",

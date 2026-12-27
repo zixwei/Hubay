@@ -19,7 +19,7 @@ void main() {
             "'octopus-connect:v1:abc123' --name xuse --product Muse "
             '--state ~/.octopus-xuse.json'));
     expect(pack, contains('fleet-kit/scripts/agent_connect.py'));
-    expect(pack, contains('zixwei/Octopus'));
+    expect(pack, contains('zixwei/Hubay'));
     expect(pack, contains('heartbeat'));
     expect(pack, contains('watch --loop --ack'));
     expect(pack, contains('wake-register'));

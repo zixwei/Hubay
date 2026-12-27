@@ -299,7 +299,7 @@ TOOLS_SPEC = [
                 "device_name": {"type": "string", "description": "Human-friendly device name, e.g. MacBook-Pro"},
                 "os_name": {"type": "string", "description": "OS name, e.g. macOS / Windows / Linux"},
                 "workspace_path": {"type": "string"},
-                "repo": {"type": "string", "description": "Current GitHub repo, e.g. zixwei/Octopus"},
+                "repo": {"type": "string", "description": "Current GitHub repo, e.g. zixwei/Hubay"},
                 "branch": {"type": "string", "description": "Current git branch"},
                 "commit_sha": {"type": "string", "description": "Current git commit SHA"},
                 "takeover": {"type": "boolean", "default": True},
