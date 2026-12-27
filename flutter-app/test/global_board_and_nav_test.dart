@@ -159,22 +159,8 @@ class _FakeBoardApiClient extends ApiClient {
   @override
   Future<List<Connector>> listConnectors() async => const <Connector>[];
 
-  @override
-  Future<BudgetSummary> getBudgetSummary(String tenantId) async =>
-      const BudgetSummary(
-        tenantId: 'demo-tenant',
-        usageCents: 1200,
-        limitCents: 10000,
-        remainingCents: 8800,
-      );
 
-  @override
-  Future<Map<String, dynamic>> getCostSummary() async =>
-      const <String, dynamic>{'agents': <dynamic>[]};
 
-  @override
-  Future<Map<String, dynamic>> getQuota() async =>
-      const <String, dynamic>{'agents': <dynamic>[]};
 
   @override
   Future<List<SecretEntry>> listSecrets() async => const <SecretEntry>[];

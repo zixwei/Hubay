@@ -496,7 +496,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
   List<Approval> _approvals = <Approval>[];
   // P0 舰队心跳表 (GET /fleet/board): 单独拉, 失败不挡成员列表。
   FleetBoard _fleet = FleetBoard.empty;
-  Map<String, Map<String, dynamic>> _quota = <String, Map<String, dynamic>>{};
   // 卡4: #303 官方额度快照逐账号行 (只读展示, 失败保持空)。
   Map<String, List<QuotaSnapshotView>> _dispatchQuota =
       <String, List<QuotaSnapshotView>>{};
@@ -642,7 +641,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
       unawaited(_refreshGroupChats());
     unawaited(_refreshProjects());
       unawaited(_refreshFleet());
-      unawaited(_refreshQuota());
       unawaited(_refreshDispatchQuota());
       unawaited(_refreshUnread());
     } catch (e) {
@@ -651,24 +649,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
         _loading = false;
         _error = e is ApiException ? e.message : tr('加载成员列表失败, 请重试');
       });
-    }
-  }
-
-  /// 额度单独拉: 失败保留旧数据, 不挡成员列表。
-  Future<void> _refreshQuota() async {
-    try {
-      final Map<String, dynamic> data =
-          await ref.read(apiClientProvider).getQuota();
-      final Map<String, Map<String, dynamic>> out =
-          <String, Map<String, dynamic>>{};
-      for (final dynamic a in (data['agents'] as List<dynamic>? ?? <dynamic>[])) {
-        if (a is Map && a['agent_id'] != null) {
-          out[a['agent_id'].toString()] = Map<String, dynamic>.from(a);
-        }
-      }
-      if (mounted) setState(() => _quota = out);
-    } catch (_) {
-      // 保持现有额度显示。
     }
   }
 
@@ -731,18 +711,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
     ];
     if (agent.capabilities.isNotEmpty) {
       parts.add(trf('能力: {0}', <Object?>[agent.capabilities.join('/')]));
-    }
-    final Map<String, dynamic>? q = _quota[agent.agentId];
-    if (q != null) {
-      final Object? remaining = q['quota_remaining_cents'];
-      final Object? used = q['quota_used_cents'];
-      final String period = q['quota_period']?.toString() ?? 'month';
-      parts.add(remaining == null
-          ? trf('额度: 不限 (已用 {0} 分/{1})', <Object?>[used, period])
-          : trf('额度: 剩 {0} 分 (已用 {1} 分/{2})', <Object?>[remaining, used, period]));
-      if (q['can_accept'] == false) {
-        parts.add(trf('不可接活: {0}', <Object?>[q['accept_block_reason'] ?? tr('额度不足')]));
-      }
     }
     return parts.join(' · ');
   }

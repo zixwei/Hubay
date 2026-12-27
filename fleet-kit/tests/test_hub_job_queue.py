@@ -113,8 +113,7 @@ def test_router_split_routes_still_registered():
     from app.main import app
 
     paths = set(app.openapi()["paths"])
-    for expected in ("/costs", "/costs/summary", "/quota",
-                     "/capabilities", "/agents/{agent_id}/adapter",
+    for expected in ("/capabilities", "/agents/{agent_id}/adapter",
                      "/agents/{agent_id}/invoke", "/adapter/runs",
                      "/agents/{agent_id}/digest"):
         assert expected in paths, expected

@@ -1132,10 +1132,6 @@ def test_round10_stored_json_escape_element_fleet_matrix(hub):
     with storage.connect() as conn:
         conn.executescript(_jq.SCHEMA)  # hub_jobs is created lazily
         conn.execute(
-            "INSERT INTO budget_events (id, tenant_id, event_type, "
-            "detail, created_at) VALUES ('r10-budget', 'tenant-a', "
-            "'cost', '{}', ?)", (now,))
-        conn.execute(
             "INSERT INTO agent_cards (agent_id, tenant_id, card_json, "
             "verification_state, created_at, updated_at) VALUES "
             "('muse', 'tenant-a', '{}', 'VERIFIED', ?, ?)", (now, now))
@@ -1177,8 +1173,6 @@ def test_round10_stored_json_escape_element_fleet_matrix(hub):
     ids_poison = f'["a{esc}b"]'
     for wrap in (lambda s: s, lambda s: s.encode()):
         with storage.connect() as conn:
-            conn.execute("UPDATE budget_events SET detail = ? "
-                         "WHERE id = 'r10-budget'", (wrap(dict_poison),))
             conn.execute("UPDATE agent_cards SET card_json = ? "
                          "WHERE agent_id = 'muse'", (wrap(dict_poison),))
             conn.execute("UPDATE task_handoffs SET artifacts_json = ? "
@@ -1198,8 +1192,7 @@ def test_round10_stored_json_escape_element_fleet_matrix(hub):
                          "WHERE run_id = 'r10-adapter'",
                          (wrap(dict_poison), wrap(ids_poison)))
             conn.commit()
-        for path in ("/budgets/tenant-a/events",
-                     "/agents/muse/card/verification",
+        for path in (                     "/agents/muse/card/verification",
                      "/agents/muse/handoff/latest",
                      f"/group-chats/{chat_id}/shared-context",
                      f"/group-chats/{chat_id}/collab-runs"):

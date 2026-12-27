@@ -660,8 +660,6 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
         trf('结果: {0}{1}', <Object?>[tl.result.label, tl.result.statusLabel == null ? '' : ' · ${tl.result.statusLabel}']),
       if (tl.auditSummary.count > 0)
         trf('审计 {0} 条 · 最新 seq {1}', <Object?>[tl.auditSummary.count, tl.auditSummary.latestSeq ?? '-']),
-      if (tl.costSummary.count > 0)
-        trf('成本 {0} ({1} 条)', <Object?>[tl.costSummary.totalLabel, tl.costSummary.count]),
       if (tl.heartbeatCurrent != null)
         trf('心跳: {0} {1}', <Object?>[tl.heartbeatCurrent!.role, tl.heartbeatCurrent!.status]) +
             '${tl.heartbeatCurrent!.progress.isEmpty ? '' : ' · ${tl.heartbeatCurrent!.progress}'}' +

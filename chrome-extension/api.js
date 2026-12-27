@@ -223,23 +223,6 @@ class HubClient {
     return this.post(`/approvals/${enc(id)}/deny`, { reason });
   }
 
-  // ---- Budgets ----
-  getBudgetSummary(tenantId) {
-    return this.get(`/budgets/${enc(tenantId)}`);
-  }
-
-  listBudgetEvents(tenantId, params) {
-    return this.get(`/budgets/${enc(tenantId)}/events`, params);
-  }
-
-  setBudgetLimit(tenantId, limitCents, approvalId) {
-    return this.put(`/budgets/${enc(tenantId)}/limit`, { limit_cents: limitCents, approval_id: approvalId });
-  }
-
-  postBudgetCost(tenantId, body) {
-    return this.post(`/budgets/${enc(tenantId)}/cost`, body);
-  }
-
   // ---- 内部: 防御性解析 ----
   _normalizeMessages(data) {
     const list = Array.isArray(data) ? data : (data && Array.isArray(data.items) ? data.items : []);

@@ -186,30 +186,10 @@ def test_fleet_lease_attempts_heartbeat_and_hub_link_merge(client):
         "claimed", "halfway"]  # fleet heartbeat history merged in too
 
 
-def test_audit_and_cost_summaries_merge(client):
+def test_audit_summary_merges(client):
     task_id = _hub_task(client)
-    # Self-reported rows are recorded by the member itself; the owner
-    # records hub_measured (legacy hub_metered folds into it).
-    r = client.post("/costs", json={"agent_id": "coder", "task_id": task_id,
-                                    "tier": "self_reported",
-                                    "amount_cents": 150}, headers=CODER)
-    assert r.status_code == 201, r.text
-    r = client.post("/costs", json={"agent_id": "coder", "task_id": task_id,
-                                    "tier": "hub_metered",
-                                    "amount_cents": 50}, headers=ADMIN)
-    assert r.status_code == 201, r.text
-    # A cost row for another task must not leak into this timeline.
-    other = _hub_task(client)
-    r = client.post("/costs", json={"agent_id": "coder", "task_id": other,
-                                    "tier": "self_reported",
-                                    "amount_cents": 999}, headers=CODER)
-    assert r.status_code == 201, r.text
-
     tl = _timeline(client, task_id)
-    assert tl["cost_summary"]["total_cents"] == 200
-    assert tl["cost_summary"]["by_tier"]["self_reported"] == 150
-    assert tl["cost_summary"]["by_tier"]["hub_measured"] == 50
-    assert tl["cost_summary"]["count"] == 2
+    assert "cost_summary" not in tl
     assert tl["audit_summary"]["count"] >= 1
     assert tl["audit_summary"]["latest_seq"] is not None
     assert tl["audit_summary"]["entries"]

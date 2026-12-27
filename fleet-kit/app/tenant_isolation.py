@@ -260,8 +260,6 @@ ADMIN_ROUTE_TEMPLATES = frozenset({
     ("POST", "/agents/{agent_id}/connect/revoke"),
     ("POST", "/agents/{agent_id}/identity/release"),
     ("POST", "/connect-codes"),
-    ("PUT", "/budgets/{tenant_id}/limit"),
-    ("POST", "/budgets/{tenant_id}/cost"),
     ("POST", "/connectors"),
     ("POST", "/connectors/{connector_id}/enable"),
     ("POST", "/connectors/{connector_id}/disable"),

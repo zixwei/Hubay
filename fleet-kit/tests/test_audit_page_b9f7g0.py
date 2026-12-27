@@ -98,10 +98,6 @@ def test_build_audit_page_intact_chain():
         audit_entries=[{"seq": 7, "action": "task.status", "target": "T-1",
                         "created_at": "2026-12-14T00:02:00Z",
                         "entry_hash": "abc", "detail": {}}],
-        cost_entries=[{"entry_id": "c1", "agent_id": "coder",
-                       "tier": "self_reported", "amount_cents": 120,
-                       "model": "m", "created_at": "2026-12-14T00:03:00Z",
-                       "note": "must not leak"}],
         chain_result={"ok": True}, chain_scope="tenant_chain",
         nexus={"enabled": True, "configured": True,
                "proof_recorded": True})
@@ -113,11 +109,7 @@ def test_build_audit_page_intact_chain():
     assert page["results"][0]["label"] == "交付"
     assert "api_key" not in page["results"][0]["detail"]
     assert page["deliveries"]["acked"] == 1
-    tiers = {t["tier"]: t for t in page["costs"]["tiers"]}
-    assert tiers["self_reported"]["total_cents"] == 120
-    assert tiers["self_reported"]["verified"] is False
-    assert tiers["hub_measured"]["verified"] is True
-    assert "note" not in page["costs"]["entries"][0]
+    assert "costs" not in page
 
 
 def test_build_audit_page_broken_chain_reports_seq_only():
@@ -143,10 +135,9 @@ def test_build_audit_page_no_data_reports_gaps():
     assert page["chain"]["task_entry_count"] == 0
     assert page["chain"]["latest_hash"] is None
     assert page["results"] == []
-    assert page["costs"]["total_cents"] == 0
+    assert "costs" not in page
     assert page["gaps"] == ["no_audit_entries", "no_deliveries",
-                            "no_cost_entries", "no_results",
-                            "nexus_not_configured"]
+                            "no_results", "nexus_not_configured"]
 
 
 def test_build_audit_page_no_verdict_is_null_not_guessed():
@@ -170,9 +161,7 @@ def test_fleet_audit_page_tenant_view(client):
     assert [x["event_type"] for x in page["results"]] == ["delivered"]
     assert page["deliveries"]["total"] >= 1
     assert page["deliveries"]["acked"] >= 1
-    tiers = {t["tier"]: t for t in page["costs"]["tiers"]}
-    assert tiers["self_reported"]["total_cents"] == 120
-    assert tiers["self_reported"]["verified"] is False
+    assert "costs" not in page
     assert "no_audit_entries" not in page["gaps"]
 
 

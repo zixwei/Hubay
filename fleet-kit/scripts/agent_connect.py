@@ -159,17 +159,6 @@ Commands:
   memory archive-task <task_id> [--destroy]
                                      task end: archive (or destroy) my
                                      ephemeral context for that task
-  costs report <amount_cents> [--task-id T] [--model M] [--note N]
-                                     self-report my spend (unverified;
-                                     Hub-measured and subscription rows
-                                     are recorded by the owner)
-  costs summary                      dispatch view: per-agent burn by
-                                     tier, quota remaining, cheapest first
-  cost report|summary                alias of costs report|summary
-  quota                              per-agent quota: remaining/used/
-                                     period/can_accept + capability tags
-                                     (check before dispatch)
-
 Most commands print the Hub's JSON answer; skills-search prints one
 line per hit and skills-get prints the raw markdown (--json on either
 prints the Hub payload instead). A non-2xx answer prints the error
@@ -1323,25 +1312,6 @@ def cmd_memory_archive_task(args) -> int:
                           "destroy": bool(args.destroy)}))
 
 
-def cmd_costs_report(args) -> int:
-    body = {"amount_cents": args.amount_cents}
-    if args.task_id:
-        body["task_id"] = args.task_id
-    if args.model:
-        body["model"] = args.model
-    if args.note:
-        body["note"] = args.note
-    return emit(*request("POST", "/costs", body))
-
-
-def cmd_costs_summary(args) -> int:
-    return emit(*request("GET", "/costs/summary"))
-
-
-def cmd_quota(args) -> int:
-    return emit(*request("GET", "/quota"))
-
-
 def _me():
     return urllib.parse.quote(AGENT_ID, safe="")
 
@@ -2042,38 +2012,6 @@ def main(argv=None) -> int:
     mp.add_argument("task_id")
     mp.add_argument("--destroy", action="store_true")
     mp.set_defaults(fn=cmd_memory_archive_task)
-    costs = sub.add_parser(
-        "costs", parents=[common],
-        help="cost ledger: self-report spend, read the dispatch summary")
-    costs_sub = costs.add_subparsers(dest="costs_command", required=True)
-    cp = costs_sub.add_parser("report", parents=[common],
-                              help="self-report my spend (unverified)")
-    cp.add_argument("amount_cents", type=int)
-    cp.add_argument("--task-id", default="")
-    cp.add_argument("--model", default="")
-    cp.add_argument("--note", default="")
-    cp.set_defaults(fn=cmd_costs_report)
-    cp = costs_sub.add_parser("summary", parents=[common],
-                              help="per-agent burn, quota, cheapest first")
-    cp.set_defaults(fn=cmd_costs_summary)
-    cost = sub.add_parser(
-        "cost", parents=[common],
-        help="alias of costs: report spend / read the summary")
-    cost_sub = cost.add_subparsers(dest="cost_command", required=True)
-    cp = cost_sub.add_parser("report", parents=[common],
-                             help="self-report my spend (unverified)")
-    cp.add_argument("amount_cents", type=int)
-    cp.add_argument("--task-id", default="")
-    cp.add_argument("--model", default="")
-    cp.add_argument("--note", default="")
-    cp.set_defaults(fn=cmd_costs_report)
-    cp = cost_sub.add_parser("summary", parents=[common],
-                             help="per-agent burn, quota, cheapest first")
-    cp.set_defaults(fn=cmd_costs_summary)
-    qp = sub.add_parser(
-        "quota", parents=[common],
-        help="per-agent quota remaining/used/period/can_accept")
-    qp.set_defaults(fn=cmd_quota)
     ip = sub.add_parser(
         "identity", parents=[common],
         help="my Hub-stored identity + assembled identity packet")

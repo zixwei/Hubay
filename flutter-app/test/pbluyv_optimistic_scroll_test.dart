@@ -119,9 +119,6 @@ class _FakeApiClient extends ApiClient {
   @override
   Future<FleetBoard> getFleetBoard() async => FleetBoard.empty;
 
-  @override
-  Future<Map<String, dynamic>> getQuota() async =>
-      <String, dynamic>{'agents': <dynamic>[]};
 
   @override
   Future<List<TaskMessage>> listTaskMessages(String taskId) async =>

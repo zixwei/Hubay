@@ -554,72 +554,8 @@ def test_f4_review_requires_participants(client):
     assert r.json()["runs"] == []
 
 
-def _set_budget_limit(c, limit_cents):
-    r = c.post("/approvals", json={"operation": "budget.limit.set",
-                                   "target": "tenant-a"}, headers=ADMIN)
-    approval_id = r.json()["approval_id"]
-    assert c.post(f"/approvals/{approval_id}/approve",
-                  json={"reason": "ok"}, headers=ADMIN).status_code == 200
-    r = c.put("/budgets/tenant-a/limit",
-              json={"limit_cents": limit_cents, "approval_id": approval_id},
-              headers=ADMIN)
-    assert r.status_code == 200, r.text
 
 
-def test_f5_budget_and_suspended_block_dispatch_not_reads(client):
-    healthy = _run(client, {"mode": "parallel", "goal": "ok",
-                            "participants": ["g1"],
-                            "client_idempotency_key": "run-f5h"}).json()
-    _complete(client, healthy["steps"][0]["task_id"], "g1")
-    run = _run(client, {"mode": "review", "goal": "build",
-                        "participants": ["g1"], "lead_reviewer": "g3",
-                        "client_idempotency_key": "run-f5a"}).json()
-    _complete(client, run["steps"][0]["task_id"], "g1", "work")
-    _set_budget_limit(client, 1000)
-    storage.record_metering("tenant-a", 1000, task_id="seed-f5")
-    # GET run and GET list stay readable; lead pending + blocked reason;
-    # the healthy run is still visible in the list.
-    view = _get_run(client, run["run_id"])
-    assert view["status"] == "running"
-    assert view["steps"][-1]["task_id"] is None
-    assert view["steps"][-1]["dispatch_blocked"] == "budget_exceeded"
-    r = client.get(f"/group-chats/{client.chat_id}/collab-runs", headers=ADMIN)
-    assert r.status_code == 200, r.text
-    assert {v["run_id"] for v in r.json()["runs"]} == {
-        healthy["run_id"], run["run_id"]}
-    # Creating under an exhausted budget also stays readable: the run
-    # is stored, its step pending + blocked, nothing dispatched.
-    r = _run(client, {"mode": "parallel", "goal": "later",
-                      "participants": ["g2"],
-                      "client_idempotency_key": "run-f5c"})
-    assert r.status_code == 200, r.text
-    blocked_create = r.json()
-    assert blocked_create["steps"][0]["task_id"] is None
-    assert blocked_create["steps"][0]["dispatch_blocked"] == "budget_exceeded"
-    assert blocked_create["newly_dispatched"] == []
-    # Budget restored: next read dispatches the lead.
-    _set_budget_limit(client, 100000)
-    view = _get_run(client, run["run_id"])
-    assert view["steps"][-1]["task_id"]
-    assert view["steps"][-1]["dispatch_blocked"] is None
-    view = _get_run(client, blocked_create["run_id"])
-    assert view["steps"][0]["task_id"]
-
-    # Suspended next relay link: same isolation, then recovery.
-    run = _run(client, {"mode": "relay", "goal": "pipeline",
-                        "chain": ["g1", "g2"],
-                        "client_idempotency_key": "run-f5b"}).json()
-    assert client.post("/agents/g2/suspend", headers=ADMIN).status_code == 200
-    _complete(client, run["steps"][0]["task_id"], "g1", "stage 1")
-    view = _get_run(client, run["run_id"])
-    assert view["status"] == "running"
-    assert view["steps"][1]["task_id"] is None
-    assert "not Active" in view["steps"][1]["dispatch_blocked"]
-    r = client.get(f"/group-chats/{client.chat_id}/collab-runs", headers=ADMIN)
-    assert r.status_code == 200, r.text
-    storage.set_agent_status("g2", "Active", tenant_id="tenant-a")
-    view = _get_run(client, run["run_id"])
-    assert view["steps"][1]["task_id"]
 
 
 def test_f6_concurrent_get_run_all_200_exactly_once(client):

@@ -178,9 +178,7 @@ def test_cross_tenant_read_list_search_export(client):
                  f"/files/{ids['file_id']}/download",
                  f"/group-chats/{ids['chat_id']}",
                  "/secrets/iso-secret",
-                 "/agents/agent-a",
-                 "/budgets/tenant-a",
-                 "/budgets/tenant-a/events"):
+                 "/agents/agent-a"):
         r = client.get(path, headers=ADMIN_B)
         assert r.status_code == 404, (path, r.status_code, r.text)
     # List/search/export/audit/events: filtered, marker never leaks.
@@ -205,7 +203,6 @@ def test_cross_tenant_read_list_search_export(client):
     assert client.get(f"/tasks/{ids['task_id']}",
                       headers=ADMIN).status_code == 200
     assert MARK in client.get("/memories/export", headers=ADMIN).text
-    assert client.get("/budgets/tenant-a", headers=ADMIN).status_code == 200
 
 
 def test_cross_tenant_write_delete_bulk(client):
@@ -434,21 +431,6 @@ def test_composite_tenant_index_and_orphan_fail_closed(fresh_db):
         storage.init_db()
 
 
-def test_operator_system_scope_is_audited(client, monkeypatch):
-    from app.identity.keyhash import hash_key
-
-    _seed(client)
-    monkeypatch.setenv("AI_FLEET_OPERATOR_API_KEY",
-                       hash_key("operator-test-key-0123456789"))
-    r = client.put("/budgets/tenant-a/limit",
-                   json={"limit_cents": 100000},
-                   headers={"X-API-Key": "operator-test-key-0123456789"})
-    assert r.status_code == 200, r.text
-    entries = client.get("/audit", headers=ADMIN).json()
-    assert any(e.get("action") == "system_scope.access"
-               for e in entries), entries[:3]
-    with pytest.raises(ti.TenantIsolationError):
-        ti.SystemScope("")
 
 
 # --- wuse FAIL round: B-IMPORT / B-SCOPE-LIST / B-SCOPE-LEGACY /

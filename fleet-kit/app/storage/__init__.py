@@ -249,38 +249,6 @@ CREATE TABLE IF NOT EXISTS audit_log (
     target TEXT NOT NULL,
     detail TEXT NOT NULL DEFAULT '{}'
 );
--- T10 budgets: owner-set limit per tenant (USD cents, integer).
-CREATE TABLE IF NOT EXISTS budgets (
-    tenant_id TEXT PRIMARY KEY,
-    limit_cents INTEGER NOT NULL CHECK (limit_cents >= 0),
-    updated_at TEXT NOT NULL
-);
--- T10 metering: authoritative cost source (platform metering records).
-CREATE TABLE IF NOT EXISTS metering_records (
-    id TEXT PRIMARY KEY,
-    tenant_id TEXT NOT NULL,
-    task_id TEXT,
-    amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
-    source TEXT NOT NULL DEFAULT 'platform_metering',
-    created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_metering_tenant ON metering_records (tenant_id);
-CREATE INDEX IF NOT EXISTS idx_metering_task ON metering_records (task_id);
--- T10 budget events: cost and pause records (GET /budgets/{tenant_id}/events).
-CREATE TABLE IF NOT EXISTS budget_events (
-    id TEXT PRIMARY KEY,
-    tenant_id TEXT NOT NULL,
-    task_id TEXT,
-    trace_id TEXT,
-    event_type TEXT NOT NULL,
-    amount_cents INTEGER NOT NULL DEFAULT 0,
-    usage_after_cents INTEGER NOT NULL DEFAULT 0,
-    limit_cents INTEGER,
-    detail TEXT NOT NULL DEFAULT '{}',
-    created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_budget_events_tenant ON budget_events (tenant_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_budget_events_task ON budget_events (task_id);
 -- T14 artifacts: chunked upload with integrity verification.
 CREATE TABLE IF NOT EXISTS artifacts (
     artifact_id TEXT PRIMARY KEY,
@@ -864,49 +832,6 @@ CREATE TABLE IF NOT EXISTS capability_table (
 );
 CREATE INDEX IF NOT EXISTS idx_capability_table_lookup
     ON capability_table (tenant_id, capability, level);
--- Cost ledger, three tiers (app/cost_ledger.py, docs/cost-ledger.md):
--- hub_measured = Hub-measured real numbers (verified; legacy
--- hub_metered rows read as the same tier), self_reported =
--- agent-reported spend (always unverified), subscription = fixed
--- monthly seat cost. Tier rules are enforced in the service layer.
-CREATE TABLE IF NOT EXISTS cost_ledger (
-    entry_id TEXT PRIMARY KEY,
-    tenant_id TEXT NOT NULL,
-    agent_id TEXT,
-    task_id TEXT,
-    tier TEXT NOT NULL
-        CHECK (tier IN ('hub_measured', 'hub_metered', 'self_reported', 'subscription')),
-    amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
-    usage_amount INTEGER,
-    usage_unit TEXT NOT NULL DEFAULT '',
-    tokens_in INTEGER,
-    tokens_out INTEGER,
-    model TEXT NOT NULL DEFAULT '',
-    note TEXT NOT NULL DEFAULT '',
-    period TEXT NOT NULL DEFAULT '',
-    reported_by_kind TEXT NOT NULL DEFAULT 'tenant',
-    reported_by_agent_id TEXT,
-    created_at TEXT NOT NULL,
-    idempotency_key TEXT
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_cost_ledger_idem
-    ON cost_ledger (tenant_id, idempotency_key)
-    WHERE idempotency_key IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_cost_ledger_tenant
-    ON cost_ledger (tenant_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_cost_ledger_agent
-    ON cost_ledger (tenant_id, agent_id, tier);
--- Per-agent quota profile: dispatch-time "who still has quota".
-CREATE TABLE IF NOT EXISTS agent_cost_profiles (
-    tenant_id TEXT NOT NULL,
-    agent_id TEXT NOT NULL,
-    quota_cents INTEGER,
-    quota_period TEXT NOT NULL DEFAULT 'month',
-    subscription_cents INTEGER NOT NULL DEFAULT 0,
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (tenant_id, agent_id)
-);
-
 -- Realtime step 1 (0.1.65): one task ledger chain + delivery ACK/retry.
 CREATE TABLE IF NOT EXISTS task_ledger (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1337,6 +1262,12 @@ def connect():
 def init_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
+        # Ledger removal (owner-confirmed): budget/cost tables are
+        # dropped, not retained. Idempotent on fresh and stock DBs.
+        for _ledger_table in ("budgets", "metering_records",
+                              "budget_events", "cost_ledger",
+                              "agent_cost_profiles"):
+            conn.execute(f"DROP TABLE IF EXISTS {_ledger_table}")
         connect_code_cols = {
             r[1] for r in conn.execute(
                 "PRAGMA table_info(connect_codes)").fetchall()
@@ -1673,23 +1604,6 @@ def init_db() -> None:
                 "UPDATE deliveries SET reply_state = 'acked' "
                 "WHERE reply_deadline IS NULL AND level != 'notice' "
                 "AND status = 'acked' AND reply_state = 'awaiting'")
-        cost_cols = {
-            r[1] for r in conn.execute(
-                "PRAGMA table_info(cost_ledger)").fetchall()
-        }
-        if cost_cols and "usage_amount" not in cost_cols:
-            conn.execute("ALTER TABLE cost_ledger ADD COLUMN usage_amount INTEGER")
-        if cost_cols and "usage_unit" not in cost_cols:
-            conn.execute(
-                "ALTER TABLE cost_ledger ADD COLUMN usage_unit "
-                "TEXT NOT NULL DEFAULT ''")
-        if cost_cols and "idempotency_key" not in cost_cols:
-            conn.execute(
-                "ALTER TABLE cost_ledger ADD COLUMN idempotency_key TEXT")
-            conn.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS idx_cost_ledger_idem "
-                "ON cost_ledger (tenant_id, idempotency_key) "
-                "WHERE idempotency_key IS NOT NULL")
         # Capability sole-source backfill: agents registered before the
         # table existed keep their tags, once, as secondary entries.
         try:
@@ -6199,116 +6113,8 @@ def list_audit(limit=100, actor=None, agent_id=None):
     return out
 
 
-# --- T10 budgets (USD cents, integer). LIMIT is owner-set, never hardcoded. ---
-
-
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def get_budget(tenant_id):
-    """Budget row dict or None (no LIMIT set)."""
-    with connect() as conn:
-        row = conn.execute(
-            "SELECT tenant_id, limit_cents, updated_at FROM budgets WHERE tenant_id = ?",
-            (tenant_id,),
-        ).fetchone()
-    return dict(row) if row else None
-
-
-def set_budget_limit(tenant_id, limit_cents):
-    """UPSERT LIMIT; limit_cents must be a non-negative integer. Returns the budget dict."""
-    if isinstance(limit_cents, bool) or not isinstance(limit_cents, int) or limit_cents < 0:
-        raise ValueError("limit_cents must be a non-negative integer")
-    now = _now_iso()
-    with connect() as conn:
-        conn.execute(
-            """INSERT INTO budgets (tenant_id, limit_cents, updated_at)
-               VALUES (?, ?, ?)
-               ON CONFLICT(tenant_id) DO UPDATE SET limit_cents = excluded.limit_cents,
-                                                    updated_at = excluded.updated_at""",
-            (tenant_id, limit_cents, now),
-        )
-        # PR #51 P2-1: budget.limit.changed in the same transaction.
-        _insert_tenant_level_hub_event(
-            conn, tenant_id=tenant_id, task_id=f"budget:{tenant_id}",
-            event_type="budget.limit.changed",
-            payload={"tenant_id": tenant_id, "limit_cents": limit_cents},
-        )
-        conn.commit()
-    return get_budget(tenant_id)
-
-
-def record_metering(tenant_id, amount_cents, task_id=None):
-    """One platform metering record (the authoritative cost source). Returns the record id."""
-    if isinstance(amount_cents, bool) or not isinstance(amount_cents, int) or amount_cents < 0:
-        raise ValueError("amount_cents must be a non-negative integer")
-    record_id = str(uuid.uuid4())
-    with connect() as conn:
-        conn.execute(
-            """INSERT INTO metering_records (id, tenant_id, task_id, amount_cents, source, created_at)
-               VALUES (?, ?, ?, ?, 'platform_metering', ?)""",
-            (record_id, tenant_id, task_id, amount_cents, _now_iso()),
-        )
-        conn.commit()
-    return record_id
-
-
-def get_usage_cents(tenant_id):
-    """Authoritative usage: sum of the tenant's platform metering records (cents; 0 when none)."""
-    with connect() as conn:
-        row = conn.execute(
-            "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM metering_records WHERE tenant_id = ?",
-            (tenant_id,),
-        ).fetchone()
-    return int(row["total"])
-
-
-def insert_budget_event(tenant_id, event_type, task_id=None, trace_id=None,
-                        amount_cents=0, usage_after_cents=0, limit_cents=None, detail=None):
-    """One budget event (cost or pause). Returns the event id."""
-    event_id = str(uuid.uuid4())
-    with connect() as conn:
-        conn.execute(
-            """INSERT INTO budget_events
-               (id, tenant_id, task_id, trace_id, event_type, amount_cents,
-                usage_after_cents, limit_cents, detail, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (event_id, tenant_id, task_id, trace_id, event_type, int(amount_cents),
-             int(usage_after_cents), limit_cents, json.dumps(detail or {}), _now_iso()),
-        )
-        # PR #51 P2-1: budget.<cost|pause> in the same transaction. Only
-        # ids and integer cents, no detail blob.
-        _insert_tenant_level_hub_event(
-            conn, tenant_id=tenant_id, task_id=f"budget:{tenant_id}",
-            event_type=f"budget.{event_type}",
-            payload={
-                "budget_event_id": event_id,
-                "event_type": event_type,
-                "task_id": task_id,
-                "amount_cents": int(amount_cents),
-                "usage_after_cents": int(usage_after_cents),
-                "limit_cents": limit_cents,
-            },
-        )
-        conn.commit()
-    return event_id
-
-
-def list_budget_events(tenant_id, limit=100):
-    with connect() as conn:
-        rows = conn.execute(
-            """SELECT id, tenant_id, task_id, trace_id, event_type, amount_cents,
-                      usage_after_cents, limit_cents, detail, created_at
-               FROM budget_events WHERE tenant_id = ? ORDER BY created_at ASC LIMIT ?""",
-            (tenant_id, int(limit)),
-        ).fetchall()
-    out = []
-    for r in rows:
-        d = dict(r)
-        d["detail"] = loads_stored_json(d["detail"], {})
-        out.append(d)
-    return out
 
 
 # --- T14 artifacts (chunked upload, integrity verification) ---
@@ -8184,110 +7990,6 @@ def update_memory_op(op_id, tenant_id, fields):
             (*allowed.values(), op_id, tenant_id),
         )
         conn.commit()
-
-
-# --- Cost ledger (app/cost_ledger.py) ---
-
-_COST_COLUMNS = (
-    "entry_id, tenant_id, agent_id, task_id, tier, amount_cents, usage_amount, usage_unit, "
-    "tokens_in, tokens_out, model, note, period, reported_by_kind, "
-    "reported_by_agent_id, created_at, idempotency_key"
-)
-
-
-def insert_cost_entry(row):
-    with connect() as conn:
-        conn.execute(
-            f"INSERT OR IGNORE INTO cost_ledger ({_COST_COLUMNS}) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            tuple((row.get(k) or "") if k == "usage_unit" else row.get(k) for k in (
-                "entry_id", "tenant_id", "agent_id", "task_id", "tier",
-                "amount_cents", "usage_amount", "usage_unit", "tokens_in", "tokens_out", "model",
-                "note", "period", "reported_by_kind",
-                "reported_by_agent_id", "created_at", "idempotency_key")),
-        )
-        conn.commit()
-        if row.get("idempotency_key"):
-            fresh = conn.execute(
-                "SELECT * FROM cost_ledger WHERE tenant_id = ? "
-                "AND idempotency_key = ?",
-                (row["tenant_id"], row["idempotency_key"]),
-            ).fetchone()
-        else:
-            fresh = conn.execute(
-                "SELECT * FROM cost_ledger WHERE entry_id = ?",
-                (row["entry_id"],),
-            ).fetchone()
-    return dict(fresh)
-
-
-def list_cost_entries(tenant_id, agent_id=None, tier=None, limit=200,
-                      task_id=None):
-    clauses = ["tenant_id = ?"]
-    params = [tenant_id]
-    if agent_id:
-        clauses.append("agent_id = ?")
-        params.append(agent_id)
-    if task_id:
-        clauses.append("task_id = ?")
-        params.append(task_id)
-    if tier:
-        if tier == "hub_measured":
-            # Legacy hub_metered rows are the same tier.
-            clauses.append("tier IN ('hub_measured', 'hub_metered')")
-        else:
-            clauses.append("tier = ?")
-            params.append(tier)
-    sql = ("SELECT * FROM cost_ledger WHERE " + " AND ".join(clauses) +
-           " ORDER BY created_at DESC, entry_id DESC")
-    if limit is not None:
-        sql += " LIMIT ?"
-        params.append(int(limit))
-    with connect() as conn:
-        rows = conn.execute(sql, params).fetchall()
-    return [dict(r) for r in rows]
-
-
-def get_cost_profile(tenant_id, agent_id):
-    with connect() as conn:
-        row = conn.execute(
-            "SELECT * FROM agent_cost_profiles "
-            "WHERE tenant_id = ? AND agent_id = ?",
-            (tenant_id, agent_id)).fetchone()
-    return dict(row) if row else None
-
-
-def upsert_cost_profile(row):
-    with connect() as conn:
-        conn.execute(
-            "INSERT INTO agent_cost_profiles (tenant_id, agent_id, "
-            "quota_cents, quota_period, subscription_cents, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(tenant_id, agent_id) DO UPDATE SET "
-            "quota_cents = excluded.quota_cents, "
-            "quota_period = excluded.quota_period, "
-            "subscription_cents = excluded.subscription_cents, "
-            "updated_at = excluded.updated_at",
-            (row["tenant_id"], row["agent_id"], row["quota_cents"],
-             row["quota_period"], row["subscription_cents"],
-             row["updated_at"]),
-        )
-        conn.commit()
-        fresh = conn.execute(
-            "SELECT * FROM agent_cost_profiles "
-            "WHERE tenant_id = ? AND agent_id = ?",
-            (row["tenant_id"], row["agent_id"]),
-        ).fetchone()
-    return dict(fresh)
-
-
-def list_cost_profiles(tenant_id):
-    with connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM agent_cost_profiles WHERE tenant_id = ?",
-            (tenant_id,),
-        ).fetchall()
-    return [dict(r) for r in rows]
 
 
 # --- API adapter + identity feeding (app/api_adapter.py) -------------------

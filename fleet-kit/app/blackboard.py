@@ -16,7 +16,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app import api_adapter as adapter_service
-from app import budgets as budget_service
 from app.mentions import expand_all, has_all_mention, is_all_alias
 from app import observability as audit
 from app import orchestration as orchestrator
@@ -284,20 +283,6 @@ def post_to_blackboard(
                     )
                     continue
 
-            # Budget counts every expanded target, same as the dispatch
-            # gate above: @all is N wakes, never one.
-            try:
-                budget_service.check_allowed_or_raise(
-                    tenant_id, budget_service.TASK_CLASS_NON_ESSENTIAL,
-                    trace_id=budget_service.new_trace_id(),
-                )
-            except budget_service.BudgetExceeded:
-                skipped_mentions.append(
-                    {"agent_id": target, "reason": "budget_exceeded",
-                     "status": 403}
-                )
-                continue
-
             try:
                 t = orchestrator.create_task(
                     tenant_id,
@@ -306,7 +291,7 @@ def post_to_blackboard(
                     created_by_agent_id=clean_author if is_agent_author else None,
                     body=clean_content,
                     level=mention_level,
-                    task_class=budget_service.TASK_CLASS_NON_ESSENTIAL,
+                    task_class="NON_ESSENTIAL",
                     parent_task_id=effective_parent_id,
                     dispatch_depth=dispatch_depth,
                     project_id=clean_project_id,

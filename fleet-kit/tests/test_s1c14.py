@@ -88,34 +88,14 @@ def _denied_entries(client, status):
     ]
 
 
-def _set_limit(client, limit_cents=1000):
-    # Item 15: setting a limit now requires a granted approval.
-    r = client.post(
-        "/approvals",
-        json={"operation": "budget.limit.set", "target": "tenant-a"},
-        headers=_tenant_headers(),
-    )
-    assert r.status_code == 200, r.text
-    approval_id = r.json()["approval_id"]
-    r = client.post(
-        f"/approvals/{approval_id}/approve", json={}, headers=_tenant_headers()
-    )
-    assert r.status_code == 200, r.text
-    resp = client.put(
-        "/budgets/tenant-a/limit",
-        json={"limit_cents": limit_cents, "approval_id": approval_id},
-        headers=_tenant_headers(),
-    )
-    assert resp.status_code == 200
-    return resp
 
 
 def test_audit_log_queryable(fresh_db):
     client = fresh_db
-    _set_limit(client, 1000)
+    _register_agent(client, "worker-a")
 
     entries = _audit_entries(client)
-    assert any(entry.get("action") == "budget.limit.set" for entry in entries)
+    assert entries
 
     resp = client.get("/audit/verify", headers=_tenant_headers())
     assert resp.status_code == 200
@@ -140,9 +120,10 @@ def test_denied_403_audited(fresh_db):
     # The agent key must be live (registered + approved) or the request
     # fails earlier with 401 "invalid agent credential".
     _register_agent(client, "worker-a")
-    resp = client.put(
-        "/budgets/tenant-a/limit",
-        json={"limit_cents": 1000},
+    resp = client.post(
+        "/agents",
+        json={"agent_id": "other", "name": "other",
+              "endpoint": "https://example.invalid/y"},
         headers=_agent_headers("worker-a"),
     )
     assert resp.status_code == 403
@@ -193,146 +174,11 @@ def test_denied_429_audited(fresh_db, tmp_path):
     )
 
 
-def test_cost_post_moves_usage(fresh_db):
-    client = fresh_db
-    _set_limit(client, 1000)
-
-    resp = client.post(
-        "/budgets/tenant-a/cost",
-        json={"amount_cents": 250},
-        headers=_tenant_headers(),
-    )
-    assert resp.status_code == 200
-    assert resp.json()["usage_cents"] == 250
-    assert resp.json()["limit_cents"] == 1000
-    assert resp.json()["remaining_cents"] == 750
-
-    resp = client.get("/budgets/tenant-a", headers=_tenant_headers())
-    assert resp.status_code == 200
-    assert resp.json()["usage_cents"] == 250
 
 
-def test_cost_events_carry_task_and_trace(fresh_db):
-    client = fresh_db
-    _set_limit(client, 1000)
-
-    resp = client.post(
-        "/budgets/tenant-a/cost",
-        json={"amount_cents": 250},
-        headers=_tenant_headers(),
-    )
-    assert resp.status_code == 200
-
-    resp = client.get("/budgets/tenant-a/events", headers=_tenant_headers())
-    assert resp.status_code == 200
-    events = resp.json()["events"]
-    assert any(
-        event.get("event_type") == "cost"
-        and event.get("amount_cents") == 250
-        and event.get("usage_after_cents") == 250
-        for event in events
-    )
-
-    resp = client.post(
-        "/budgets/tenant-a/cost",
-        json={"amount_cents": 10, "task_id": "task-1", "trace_id": "trace-1"},
-        headers=_tenant_headers(),
-    )
-    assert resp.status_code == 200
-
-    resp = client.get("/budgets/tenant-a/events", headers=_tenant_headers())
-    assert resp.status_code == 200
-    events = resp.json()["events"]
-    assert any(
-        event.get("event_type") == "cost"
-        and event.get("task_id") == "task-1"
-        and event.get("trace_id") == "trace-1"
-        for event in events
-    )
 
 
-def test_budget_gate_reacts_to_recorded_cost(fresh_db):
-    client = fresh_db
-    _register_agent(client, "worker-a")
-    _set_limit(client, 1000)
-
-    resp = client.post(
-        "/budgets/tenant-a/cost",
-        json={"amount_cents": 250},
-        headers=_tenant_headers(),
-    )
-    assert resp.status_code == 200
-    assert resp.json()["usage_cents"] == 250
-
-    resp = client.post(
-        "/budgets/tenant-a/cost",
-        json={"amount_cents": 800},
-        headers=_tenant_headers(),
-    )
-    assert resp.status_code == 200
-    assert resp.json()["usage_cents"] == 1050
-
-    resp = client.post(
-        "/tasks",
-        json={"agent_id": "worker-a", "title": "x", "task_class": "NON_ESSENTIAL"},
-        headers=_tenant_headers(),
-    )
-    assert resp.status_code == 403
-    assert resp.json()["detail"] == "budget_exceeded"
-
-    resp = client.post(
-        "/tasks",
-        json={"agent_id": "worker-a", "title": "x", "task_class": "REQUIRED"},
-        headers=_tenant_headers(),
-    )
-    assert resp.status_code == 200
 
 
-def test_cost_post_negatives(fresh_db):
-    client = fresh_db
-    _register_agent(client, "worker-a")
-    _set_limit(client, 1000)
-
-    resp = client.post(
-        "/budgets/tenant-a/cost",
-        json={"amount_cents": -1},
-        headers=_tenant_headers(),
-    )
-    assert resp.status_code == 422
-
-    resp = client.post(
-        "/budgets/tenant-a/cost",
-        json={"amount_cents": 10},
-        headers=_tenant_b_headers(),
-    )
-    assert resp.status_code == 404
-
-    resp = client.post(
-        "/budgets/tenant-a/cost",
-        json={"amount_cents": 10},
-        headers=_agent_headers("worker-a"),
-    )
-    assert resp.status_code == 403
-
-    resp = client.post("/budgets/tenant-a/cost", json={"amount_cents": 10})
-    assert resp.status_code == 401
 
 
-def test_cost_post_audited(fresh_db):
-    client = fresh_db
-    _set_limit(client, 1000)
-
-    resp = client.post(
-        "/budgets/tenant-a/cost",
-        json={"amount_cents": 250},
-        headers=_tenant_headers(),
-    )
-    assert resp.status_code == 200
-
-    entries = _audit_entries(client)
-    assert any(
-        entry.get("action") == "budget.cost.record"
-        and isinstance(entry.get("detail"), dict)
-        and entry["detail"].get("amount_cents") == 250
-        for entry in entries
-    )

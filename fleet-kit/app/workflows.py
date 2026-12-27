@@ -58,7 +58,6 @@ import uuid
 
 from app import approvals as approvals_service
 from app import artifacts as artifact_service
-from app import budgets as budget_service
 from app import observability as audit
 from app import orchestration
 from app import storage as db
@@ -129,7 +128,7 @@ def _step(order, name, role, input_from, prompt_template, checklist, paid=False,
         "budget_guard": {
             # NON_ESSENTIAL so that budgets.is_allowed actually applies:
             # REQUIRED work is always allowed by T10.
-            "task_class": budget_service.TASK_CLASS_NON_ESSENTIAL,
+            "task_class": "NON_ESSENTIAL",
             "cost_cents": 0,
             "paid": paid,
         },
@@ -727,7 +726,7 @@ def _normalize_step_def(raw, index):
     guard["paid"] = bool(guard.get("paid"))
     task_class = guard.get("task_class")
     guard["task_class"] = task_class if isinstance(task_class, str) and task_class \
-        else budget_service.TASK_CLASS_NON_ESSENTIAL
+        else "NON_ESSENTIAL"
     guard["cost_cents"] = _safe_int(guard.get("cost_cents"), 0, 0, 10 ** 9)
     step["budget_guard"] = guard
     if "fixed_text" in raw and not isinstance(raw.get("fixed_text"), str):
@@ -777,7 +776,7 @@ def _placeholder_step_def(step):
         "acceptance": {"artifact_required": True, "checklist": [],
                        "reviewer": None},
         "retry_max": 1,
-        "budget_guard": {"task_class": budget_service.TASK_CLASS_NON_ESSENTIAL,
+        "budget_guard": {"task_class": "NON_ESSENTIAL",
                          "cost_cents": 0, "paid": False},
         "on_fail": "retry",
         "fixed_text": "",
@@ -847,7 +846,6 @@ def _public_run(run, steps, workflow):
             _public_step(s, step_def_for(s), bindings)
             for s in steps
         ],
-        "budget": budget_service.get_budget_summary(run.get("tenant_id")),
     }
 
 
@@ -1080,14 +1078,6 @@ def _guard_reason(run, step_def):
     guard = guard if isinstance(guard, dict) else {}
     if guard.get("paid"):
         return "付费步骤，派发前需要审批", False
-    task_class = guard.get("task_class")
-    if not isinstance(task_class, str) or not task_class:
-        task_class = budget_service.TASK_CLASS_NON_ESSENTIAL
-    if not budget_service.is_allowed(
-        run["tenant_id"], task_class,
-        cost_cents=_safe_int(guard.get("cost_cents"), 0, 0, 10 ** 9)
-    ):
-        return "预算已达或将超过限额，派发前需要审批", True
     return None, False
 
 
@@ -1132,7 +1122,7 @@ def _try_dispatch(run, workflow, steps, step, step_def):
             created_by_agent_id=None,
             task_class=(step_def.get("budget_guard") or {}).get("task_class")
             if isinstance(step_def.get("budget_guard"), dict)
-            else budget_service.TASK_CLASS_NON_ESSENTIAL,
+            else "NON_ESSENTIAL",
             group_id=run["run_id"],
             body=body,
             client_idempotency_key=key,
@@ -1198,13 +1188,6 @@ def _request_dispatch_approval(run, step, attempt, reason, over_budget):
         changes={"status": STEP_NEEDS_APPROVAL, "approval_id": approval["approval_id"]},
     ):
         return
-    if over_budget:
-        summary = budget_service.get_budget_summary(tenant_id)
-        budget_service.record_pause(
-            tenant_id, None, budget_service.new_trace_id(),
-            summary["usage_cents"], summary["limit_cents"],
-            reason="workflow_step_needs_approval",
-        )
     audit.record(tenant_id, "approval.request", approval["approval_id"], {
         "tenant_id": tenant_id,
         "operation": OP_DISPATCH,

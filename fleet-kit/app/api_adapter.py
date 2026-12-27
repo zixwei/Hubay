@@ -614,85 +614,6 @@ def _resolve_key(tenant_id, agent_id, adapter):
         return None
 
 
-def _budget_block(tenant_id, agent_id, adapter):
-    """Budget cap, checked before spending: the adapter's own cap
-    (against Hub-measured burn) and the step-3 quota profile
-    (measured + self-reported burn). Returns a reason or None."""
-    entries = storage.list_cost_entries(
-        tenant_id, agent_id=agent_id, limit=100000)
-    measured = sum(e["amount_cents"] for e in entries
-                   if e["tier"] in ("hub_measured", "hub_metered"))
-    cap = adapter["budget_cap_cents"]
-    if cap is not None and measured >= cap:
-        return (f"预算封顶已达: Hub 实测已花 {measured} 分, "
-                f"封顶 {cap} 分, 停调用")
-    profiles = {p["agent_id"]: p
-                for p in storage.list_cost_profiles(tenant_id)}
-    quota = (profiles.get(agent_id) or {}).get("quota_cents")
-    if quota is not None:
-        burn = measured + sum(
-            e["amount_cents"] for e in entries
-            if e["tier"] == "self_reported")
-        if burn >= quota:
-            return (f"额度已用完: 已花 {burn} 分, 额度 {quota} 分, "
-                    "停调用")
-    return None
-
-
-def _record_measured_cost(tenant_id, agent_id, task_id, adapter,
-                          usage, run_id):
-    """Hub-measured real numbers (step 3 tier): tokens from the
-    provider response, cents from the owner-configured unit prices.
-    No price configured = tokens recorded, amount 0, note says so --
-    never an invented price."""
-    def _tokens(value):
-        # bool is an int subclass; negative usage must never offset
-        # measured burn or slip past the budget cap.
-        if isinstance(value, bool) or not isinstance(value, int) \
-                or value < 0:
-            return None
-        return value
-
-    tokens_in = _tokens(usage.get("prompt_tokens"))
-    tokens_out = _tokens(usage.get("completion_tokens"))
-    price_in = adapter["price_in_cents_per_1k"]
-    price_out = adapter["price_out_cents_per_1k"]
-    missing = []
-    if tokens_in is None:
-        missing.append("输入 token 数")
-    if tokens_out is None:
-        missing.append("输出 token 数")
-    if price_in is None:
-        missing.append("输入单价")
-    if price_out is None:
-        missing.append("输出单价")
-    amount = math.ceil(
-        ((tokens_in or 0) * (price_in or 0)
-         + (tokens_out or 0) * (price_out or 0)) / 1000)
-    if missing:
-        note = ("API 适配器调用 (缺" + "、".join(missing)
-                + ", 缺项按 0 计, 金额不完整)")
-    else:
-        note = "API 适配器调用 (Hub 实测 token x 主人配的单价)"
-    entry = storage.insert_cost_entry({
-        "entry_id": str(uuid.uuid4()),
-        "tenant_id": tenant_id,
-        "agent_id": agent_id,
-        "task_id": task_id,
-        "tier": "hub_measured",
-        "amount_cents": amount,
-        "tokens_in": tokens_in,
-        "tokens_out": tokens_out,
-        "model": adapter["model"],
-        "note": f"{note} run={run_id}",
-        "period": "",
-        "reported_by_kind": "hub",
-        "reported_by_agent_id": None,
-        "created_at": _now_iso(),
-    })
-    return entry
-
-
 def _fail_run(tenant_id, run, agent_id, task_id, error):
     now = _now_iso()
     updated = storage.update_adapter_run(tenant_id, run["run_id"], {
@@ -818,9 +739,6 @@ def _invoke_locked(tenant_id, agent_id, body, *, idempotency_key=None):
             tenant_id, run, agent_id, task_id,
             "未配置: 缺" + "、".join(adapter["missing_config"])
             + ", 配好前不冒充这个成员执行")
-    blocked = _budget_block(tenant_id, agent_id, adapter)
-    if blocked:
-        return _fail_run(tenant_id, run, agent_id, task_id, blocked)
     secret = _resolve_key(tenant_id, agent_id, adapter)
     if not secret:
         where = (f"环境变量 {adapter['env_var']}"
@@ -850,23 +768,19 @@ def _invoke_locked(tenant_id, agent_id, body, *, idempotency_key=None):
         return _fail_run(tenant_id, run, agent_id, task_id,
                          "API 调用失败: " + detail)
     usage = usage if isinstance(usage, dict) else {}
-    entry = _record_measured_cost(
-        tenant_id, agent_id, task_id, adapter, usage, run["run_id"])
     now = _now_iso()
     run = storage.update_adapter_run(tenant_id, run["run_id"], {
         "status": "completed",
         "result": content,
         "usage": usage,
-        "cost_entry_id": entry["entry_id"],
-        "cost_cents": entry["amount_cents"],
+        "cost_entry_id": None,
+        "cost_cents": 0,
         "updated_at": now, "completed_at": now,
     })
     _ledger(tenant_id, task_id, "adapter_completed", agent_id,
             {"run_id": run["run_id"], "model": adapter["model"],
-             "cost_entry_id": entry["entry_id"],
-             "cost_cents": entry["amount_cents"],
-             "tokens_in": entry["tokens_in"],
-             "tokens_out": entry["tokens_out"],
+             "tokens_in": usage.get("prompt_tokens"),
+             "tokens_out": usage.get("completion_tokens"),
              "result_preview": content[:500]}, run["run_id"])
     return _public_run(run)
 

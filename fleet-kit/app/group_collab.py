@@ -51,7 +51,6 @@ import threading
 import uuid
 
 from app.messaging import clean_surrogates, loads_stored_json
-from app import budgets as budget_service
 from app import context_fingerprint as fingerprint_service
 from app import group_chats as gc
 from app import observability as audit
@@ -1637,13 +1636,6 @@ def _reconcile(tenant_id, chat, run, auth):
             relayed_from = None
             if run["mode"] in ("relay", "review_flow") and index > 0:
                 relayed_from = view["steps"][index - 1]["task_id"]
-            try:
-                budget_service.check_allowed_or_raise(
-                    tenant_id, gc.GROUP_TASK_CLASS, task_id=None,
-                    trace_id=budget_service.new_trace_id())
-            except budget_service.BudgetExceeded:
-                blocked[index] = "budget_exceeded"
-                continue
             # Body (outcomes + context snapshot) is built only after the
             # membership re-check above and the budget gate, and outside
             # the ValueError isolation so real bugs are not masked.

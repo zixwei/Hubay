@@ -205,16 +205,6 @@ def _upload(c, task_id, data, headers):
     return artifact_id
 
 
-def _over_budget(c):
-    r = c.post("/approvals", json={"operation": "budget.limit.set", "target": "tenant-a"},
-               headers=ADMIN)
-    approval_id = r.json()["approval_id"]
-    r = c.post(f"/approvals/{approval_id}/approve", json={"reason": "ok"}, headers=ADMIN)
-    assert r.status_code == 200, r.text
-    r = c.put("/budgets/tenant-a/limit",
-              json={"limit_cents": 1000, "approval_id": approval_id}, headers=ADMIN)
-    assert r.status_code == 200, r.text
-    storage.record_metering("tenant-a", 1000, task_id="seed")
 
 
 # --- migration -------------------------------------------------------------
@@ -511,16 +501,6 @@ def test_text_limits(client):
     assert _send(client, cid, text="x" * 4000, key="ok").status_code == 200
 
 
-def test_over_budget_writes_nothing(client):
-    cid = _chat(client)["chat_id"]
-    _over_budget(client)
-    usage = client.get("/budgets/tenant-a", headers=ADMIN).json()["usage_cents"]
-    before = (len(client.get("/tasks", headers=ADMIN).json()), len(_group_events()))
-    r = _send(client, cid)
-    assert r.status_code == 403 and r.json()["detail"] == "budget_exceeded"
-    assert _count("SELECT COUNT(*) FROM group_messages") == 0
-    assert (len(client.get("/tasks", headers=ADMIN).json()), len(_group_events())) == before
-    assert client.get("/budgets/tenant-a", headers=ADMIN).json()["usage_cents"] == usage
 
 
 def test_suspended_member_skipped_and_nobody_deliverable_409(client):
@@ -1044,14 +1024,6 @@ def test_mention_all_lookalikes_do_not_expand(client):
     assert [d["agent_id"] for d in r.json()["deliveries"]] == ["g2"]
 
 
-def test_mention_all_over_budget_writes_nothing(client):
-    cid = _chat(client)["chat_id"]
-    _over_budget(client)
-    r = _send(client, cid, text="@all 全员", key="all-5", mentions=["all"])
-    assert r.status_code == 403 and r.json()["detail"] == "budget_exceeded"
-    assert _count("SELECT COUNT(*) FROM group_messages") == 0
-    assert _group_tasks(client, cid) == []
-    assert _group_tasks(client, cid) == []
 
 
 def test_dispatched_wake_prompt_is_stored_body_with_skill_block(

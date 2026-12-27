@@ -343,7 +343,6 @@ class TaskTimeline {
     this.ackSummary = const TimelineAckSummary(),
     this.result = const TimelineResult(),
     this.auditSummary = const TimelineAuditSummary(),
-    this.costSummary = const TimelineCostSummary(),
     this.gaps = const [],
   });
 
@@ -358,7 +357,6 @@ class TaskTimeline {
   final TimelineAckSummary ackSummary;
   final TimelineResult result;
   final TimelineAuditSummary auditSummary;
-  final TimelineCostSummary costSummary;
   final List<String> gaps;
 
   factory TaskTimeline.fromJson(Map<String, dynamic> json) {
@@ -397,9 +395,6 @@ class TaskTimeline {
       auditSummary: json['audit_summary'] is Map
           ? TimelineAuditSummary.fromJson(asJsonMap(json['audit_summary']))
           : const TimelineAuditSummary(),
-      costSummary: json['cost_summary'] is Map
-          ? TimelineCostSummary.fromJson(asJsonMap(json['cost_summary']))
-          : const TimelineCostSummary(),
       gaps: _parseStringList(json['gaps']),
     );
   }
@@ -859,42 +854,6 @@ class TimelineAuditEntry {
   }
 }
 
-/// 成本汇总。
-class TimelineCostSummary {
-  const TimelineCostSummary({
-    this.totalCents = 0,
-    this.byTier = const {},
-    this.count = 0,
-  });
-
-  final int totalCents;
-  final Map<String, int> byTier;
-  final int count;
-
-  /// 格式化总金额为美元字符串，如 $2.00。
-  String get totalLabel {
-    final dollars = totalCents / 100;
-    return '\$${dollars.toStringAsFixed(2)}';
-  }
-
-  factory TimelineCostSummary.fromJson(Map<String, dynamic> json) {
-    final byTierRaw = asJsonMap(json['by_tier']);
-    final byTier = <String, int>{};
-    byTierRaw.forEach((key, value) {
-      if (value is num) {
-        byTier[key] = value.toInt();
-      }
-    });
-    return TimelineCostSummary(
-      totalCents: (json['total_cents'] is num)
-          ? (json['total_cents'] as num).toInt()
-          : 0,
-      byTier: byTier,
-      count: (json['count'] is num) ? (json['count'] as num).toInt() : 0,
-    );
-  }
-}
-
 /// 结果 + 审计页读模型 (GET /tasks/{id}/audit-page, Buildathon
 /// #b9f7g0 attempt 4): 结果事件 + 投递结果 + 审计链状态 + 成本三档。
 /// 自报成本恒未核 (verified=false), 页面明示, 不与实测合并。
@@ -910,7 +869,6 @@ class TaskAuditPage {
     this.attempts = const [],
     this.deliveries = const AuditDeliveries(),
     this.auditEntries = const [],
-    this.costs = const AuditCosts(),
     this.events = const [],
     this.routerEvents = const [],
     this.nexus = const NexusProofStatus(),
@@ -928,7 +886,6 @@ class TaskAuditPage {
   final List<TimelineAttempt> attempts;
   final AuditDeliveries deliveries;
   final List<TimelineAuditEntry> auditEntries;
-  final AuditCosts costs;
   final List<TimelineEntry> events;
   final List<TimelineEntry> routerEvents;
   final NexusProofStatus nexus;
@@ -969,9 +926,6 @@ class TaskAuditPage {
                   TimelineAuditEntry.fromJson(asJsonMap(item)))
               .toList()
           : const [],
-      costs: json['costs'] is Map
-          ? AuditCosts.fromJson(asJsonMap(json['costs']))
-          : const AuditCosts(),
       events: (json['events'] is List)
           ? (json['events'] as List)
               .map((dynamic item) => TimelineEntry.fromJson(asJsonMap(item)))
@@ -1176,140 +1130,6 @@ class AuditDeliveries {
                   TimelineDelivery.fromJson(asJsonMap(item)))
               .toList()
           : const [],
-    );
-  }
-}
-
-/// 成本三档汇总。self_reported 恒未核。
-class AuditCosts {
-  const AuditCosts({
-    this.totalCents = 0,
-    this.count = 0,
-    this.tiers = const [],
-    this.entries = const [],
-  });
-
-  final int totalCents;
-  final int count;
-  final List<AuditCostTier> tiers;
-  final List<AuditCostEntry> entries;
-
-  String get totalLabel {
-    final dollars = totalCents / 100;
-    return '\$${dollars.toStringAsFixed(2)}';
-  }
-
-  factory AuditCosts.fromJson(Map<String, dynamic> json) {
-    return AuditCosts(
-      totalCents: (json['total_cents'] is num)
-          ? (json['total_cents'] as num).toInt()
-          : 0,
-      count: (json['count'] is num) ? (json['count'] as num).toInt() : 0,
-      tiers: (json['tiers'] is List)
-          ? (json['tiers'] as List)
-              .map((dynamic item) => AuditCostTier.fromJson(asJsonMap(item)))
-              .toList()
-          : const [],
-      entries: (json['entries'] is List)
-          ? (json['entries'] as List)
-              .map((dynamic item) =>
-                  AuditCostEntry.fromJson(asJsonMap(item)))
-              .toList()
-          : const [],
-    );
-  }
-}
-
-/// 成本档位 (hub_measured 已核 / self_reported 未核 / subscription 固定)。
-class AuditCostTier {
-  const AuditCostTier({
-    this.tier = '',
-    this.totalCents = 0,
-    this.count = 0,
-    this.verified = false,
-  });
-
-  final String tier;
-  final int totalCents;
-  final int count;
-  final bool verified;
-
-  String get label {
-    switch (tier) {
-      case 'hub_measured':
-        return tr('Hub 实测 (已核)');
-      case 'self_reported':
-        return tr('成员自报 (未核)');
-      case 'subscription':
-        return tr('订阅固定成本');
-      default:
-        return tier;
-    }
-  }
-
-  String get totalLabel {
-    final dollars = totalCents / 100;
-    return '\$${dollars.toStringAsFixed(2)}';
-  }
-
-  factory AuditCostTier.fromJson(Map<String, dynamic> json) {
-    return AuditCostTier(
-      tier: readString(json, 'tier') ?? '',
-      totalCents: (json['total_cents'] is num)
-          ? (json['total_cents'] as num).toInt()
-          : 0,
-      count: (json['count'] is num) ? (json['count'] as num).toInt() : 0,
-      verified: json['verified'] == true,
-    );
-  }
-}
-
-/// 成本条目 (不含备注)。
-class AuditCostEntry {
-  const AuditCostEntry({
-    this.entryId = '',
-    this.agentId,
-    this.tier = '',
-    this.verified = false,
-    this.amountCents = 0,
-    this.tokensIn,
-    this.tokensOut,
-    this.model = '',
-    this.createdAt,
-  });
-
-  final String entryId;
-  final String? agentId;
-  final String tier;
-  final bool verified;
-  final int amountCents;
-  final int? tokensIn;
-  final int? tokensOut;
-  final String model;
-  final DateTime? createdAt;
-
-  String get amountLabel {
-    final dollars = amountCents / 100;
-    return '\$${dollars.toStringAsFixed(2)}';
-  }
-
-  factory AuditCostEntry.fromJson(Map<String, dynamic> json) {
-    return AuditCostEntry(
-      entryId: readString(json, 'entry_id') ?? '',
-      agentId: readString(json, 'agent_id'),
-      tier: readString(json, 'tier') ?? '',
-      verified: json['verified'] == true,
-      amountCents: (json['amount_cents'] is num)
-          ? (json['amount_cents'] as num).toInt()
-          : 0,
-      tokensIn: (json['tokens_in'] is num)
-          ? (json['tokens_in'] as num).toInt()
-          : null,
-      tokensOut: (json['tokens_out'] is num)
-          ? (json['tokens_out'] as num).toInt()
-          : null,
-      model: readString(json, 'model') ?? '',
-      createdAt: _parseDateTime(json['created_at']),
     );
   }
 }
@@ -1786,37 +1606,6 @@ class ApprovalGrant {
   }
 }
 
-/// 租户预算摘要 (GET /budgets/{tenant_id}: 金额一律整数分, 未设限额时 limit/remaining 为 null)。
-class BudgetSummary {
-  const BudgetSummary({
-    this.tenantId = '',
-    this.usageCents = 0,
-    this.limitCents,
-    this.remainingCents,
-  });
-
-  final String tenantId;
-  final int usageCents;
-  final int? limitCents;
-  final int? remainingCents;
-
-  factory BudgetSummary.fromJson(Map<String, dynamic> json) {
-    return BudgetSummary(
-      tenantId: readString(json, 'tenant_id') ?? '',
-      usageCents: readInt(json, 'usage_cents') ?? 0,
-      limitCents: readInt(json, 'limit_cents'),
-      remainingCents: readInt(json, 'remaining_cents'),
-    );
-  }
-
-  Map<String, dynamic> toJson() => <String, dynamic>{
-        'tenant_id': tenantId,
-        'usage_cents': usageCents,
-        'limit_cents': limitCents,
-        'remaining_cents': remainingCents,
-      };
-}
-
 /// 产出物元信息 (GET /tasks/{id}/artifacts 行: _public 形状; 读内容时另带 base64 data 与 sha256)。
 class ArtifactMeta {
   const ArtifactMeta({
@@ -2225,7 +2014,6 @@ class WorkflowRun {
     this.statusReason,
     this.currentStepIndex = 0,
     this.steps = const <WorkflowStepRun>[],
-    this.budget,
     this.createdAt,
     this.updatedAt,
   });
@@ -2238,7 +2026,6 @@ class WorkflowRun {
   final String? statusReason;
   final int currentStepIndex;
   final List<WorkflowStepRun> steps;
-  final BudgetSummary? budget;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -2248,7 +2035,6 @@ class WorkflowRun {
           : null;
 
   factory WorkflowRun.fromJson(Map<String, dynamic> json) {
-    final dynamic rawBudget = json['budget'];
     return WorkflowRun(
       runId: readString(json, 'run_id') ?? '',
       workflowId: readString(json, 'workflow_id') ?? '',
@@ -2260,7 +2046,6 @@ class WorkflowRun {
       steps: _parseMapList(json['steps'])
           .map(WorkflowStepRun.fromJson)
           .toList(),
-      budget: rawBudget is Map ? BudgetSummary.fromJson(asJsonMap(rawBudget)) : null,
       createdAt: _parseDateTime(json['created_at']),
       updatedAt: _parseDateTime(json['updated_at']),
     );

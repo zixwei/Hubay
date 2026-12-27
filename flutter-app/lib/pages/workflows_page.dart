@@ -449,10 +449,6 @@ class _WorkflowsPageState extends ConsumerState<WorkflowsPage> {
                       : theme.textTheme.bodySmall,
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.only(top: AppSpacing.xs),
-              child: Text(_budgetLine(run.budget), style: theme.textTheme.bodySmall),
-            ),
             if (expanded) ...<Widget>[
               const SizedBox(height: AppSpacing.sm),
               const Divider(),
@@ -540,21 +536,6 @@ class _WorkflowsPageState extends ConsumerState<WorkflowsPage> {
 }
 
 String _shortSha(String sha) => sha.length > 12 ? '${sha.substring(0, 12)}…' : sha;
-
-String _budgetLine(BudgetSummary? budget) {
-  if (budget == null) return tr('预算: -');
-  final int? remaining = budget.remainingCents;
-  if (budget.limitCents == null || remaining == null) {
-    return trf('预算: 未设限额 · 已用 {0}', <Object?>[_usd(budget.usageCents)]);
-  }
-  return trf('预算剩余 {0} / 限额 {1}', <Object?>[_usd(remaining), _usd(budget.limitCents!)]);
-}
-
-String _usd(int cents) {
-  final String sign = cents < 0 ? '-' : '';
-  final int abs = cents.abs();
-  return '$sign\$${abs ~/ 100}.${(abs % 100).toString().padLeft(2, '0')}';
-}
 
 /// run 状态的中文标签; 未知值原样显示, 不编造含义。
 /// run 停在 needs_approval 且当前步在等复核时显示「等待复核」。

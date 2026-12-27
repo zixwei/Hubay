@@ -53,7 +53,6 @@ import uuid
 
 from app import artifacts as artifact_service
 from app import auto_skill
-from app import budgets as budget_service
 from app import observability as audit
 from app import orchestration
 from app import storage as db
@@ -79,7 +78,7 @@ CONSOLE_AGENT_ID = "console"
 
 # NON_ESSENTIAL so budgets.check_allowed_or_raise actually applies: REQUIRED
 # work is always allowed by T10 (same choice as workflow steps).
-GROUP_TASK_CLASS = budget_service.TASK_CLASS_NON_ESSENTIAL
+GROUP_TASK_CLASS = "NON_ESSENTIAL"
 
 OPEN_STATUSES = ("submitted", "working")
 SYSTEM_ROW_STATUSES = ("failed", "cancelled")
@@ -818,7 +817,7 @@ def send_message(tenant_id, chat_id, text, mentions, client_key, auth, level=Non
     chat = _get_chat_or_404(tenant_id, chat_id, sender_agent_id)
     existing = db.get_group_message_by_key(chat_id, client_key)
     if existing is not None:
-        deliveries = _deliver(chat, existing, auth, recheck_budget=True)
+        deliveries = _deliver(chat, existing, auth)
         row = db.get_group_message(existing["group_message_id"])
         audit.record(tenant_id, "group.message.send.duplicate", chat_id, {
             "chat_id": chat_id, "group_message_id": row["group_message_id"],
@@ -902,12 +901,6 @@ def send_message(tenant_id, chat_id, text, mentions, client_key, auth, level=Non
     deliverable = [d for d in plan if d["mode"] != MODE_SKIPPED]
     if not deliverable:
         raise GroupChatConflict("no deliverable member in this group chat")
-    for d in deliverable:
-        budget_service.check_allowed_or_raise(
-            tenant_id, GROUP_TASK_CLASS, task_id=d["task_id"],
-            trace_id=budget_service.new_trace_id(),
-        )
-
     row = {
         "group_message_id": group_message_id, "chat_id": chat_id,
         "tenant_id": tenant_id, "sender_agent_id": sender_agent_id,
@@ -935,7 +928,7 @@ def send_message(tenant_id, chat_id, text, mentions, client_key, auth, level=Non
                      ],
                      "stored": stored, "principal": audit.principal(auth),
                  })
-    deliveries = _deliver(chat, message, auth, recheck_budget=not stored)
+    deliveries = _deliver(chat, message, auth)
     if stored:
         # Taskflow step 2 (#zp39yv N5): book precise mentions, and a
         # reply to a named post settles the replier's own row. Best
@@ -965,7 +958,7 @@ def send_message(tenant_id, chat_id, text, mentions, client_key, auth, level=Non
     return view, stored
 
 
-def _deliver(chat, message, auth, recheck_budget):
+def _deliver(chat, message, auth):
     """Execute (or re-drive) a stored delivery plan. Idempotent per member:
     dispatches resolve through the derived dispatch key, appends through the
     derived message key. A planned dispatch that can no longer be created
@@ -981,12 +974,6 @@ def _deliver(chat, message, auth, recheck_budget):
             key = _derived_dispatch_key(chat_id, message["client_idempotency_key"], d["agent_id"])
             task = orchestration.find_dispatched_task(tenant_id, key)
             if task is None:
-                if recheck_budget:
-                    # A re-driven dispatch is still a new task: same gate.
-                    budget_service.check_allowed_or_raise(
-                        tenant_id, GROUP_TASK_CLASS, task_id=d["task_id"],
-                        trace_id=budget_service.new_trace_id(),
-                    )
                 try:
                     task = orchestration.create_task(
                         tenant_id, d["agent_id"],
@@ -1409,12 +1396,9 @@ def handoff(tenant_id, chat_id, from_task_id, to_agent_id, note, client_key, aut
     if not agent or agent["status"] != "Active":
         status = agent["status"] if agent else "missing"
         raise ValueError(f"agent {to_agent_id} is {status}, not Active")
-    task_class = source["task_class"] if source["task_class"] in budget_service.TASK_CLASSES \
-        else GROUP_TASK_CLASS
+    task_class = source["task_class"] if source["task_class"] in (
+        "REQUIRED", "NON_ESSENTIAL") else GROUP_TASK_CLASS
     task_id = str(uuid.uuid4())
-    budget_service.check_allowed_or_raise(
-        tenant_id, task_class, task_id=task_id, trace_id=budget_service.new_trace_id(),
-    )
     completed = [a for a in artifact_service.list_artifacts(source)
                  if a["status"] == "COMPLETED"]
     body = render_handoff_body(chat, source, completed, note)

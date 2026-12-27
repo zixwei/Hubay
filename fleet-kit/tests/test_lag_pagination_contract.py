@@ -279,22 +279,6 @@ def test_group_cursor_deleted_garbage_and_parse_window(client, monkeypatch):
             "before_entry_id": bad}).status_code == 422
 
 
-def test_task_timeline_before_seq_and_cost_full_aggregate(client):
-    _seed_tasks(1)
-    with storage.connect() as conn:
-        for i in range(250):
-            conn.execute(
-                "INSERT INTO cost_ledger (entry_id, tenant_id, agent_id,"
-                " task_id, tier, amount_cents, created_at)"
-                " VALUES (?,?,?,?,?,?,?)",
-                (f"c{i}", "t-lag", "agent-a", "task-0", "hub_measured", 2,
-                 "2026-01-01T00:00:00Z"))
-        conn.commit()
-    r = client.get("/tasks/task-0/timeline", params={"limit": 1})
-    body = r.json()
-    # B6: 250 cost rows > limit, summary exact.
-    assert body["cost_summary"]["total_cents"] == 500
-    assert body["cost_summary"]["count"] == 250
 
 
 def test_task_timeline_before_seq_pages(client):

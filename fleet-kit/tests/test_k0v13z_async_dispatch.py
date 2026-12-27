@@ -343,35 +343,6 @@ def test_d14_delegation_gate_checked_before_key_lookup(client, monkeypatch):
     assert r.status_code == 403
 
 
-def test_d14_budget_gate_not_bypassed(client):
-    from app import budgets as budget_service
-
-    # Force the refusal path (budget limits themselves are covered by
-    # test_t10_budget); the point here is "no side effect on refusal".
-    orig = budget_service.is_allowed
-    budget_service.is_allowed = lambda *a, **k: False
-    try:
-        before = _row_counts()
-        r = _dispatch(client, body="x", client_idempotency_key="d14-budget")
-        assert r.status_code == 403
-        assert r.json()["detail"] == "budget_exceeded"
-        after = _row_counts()
-        # PR #51 P2-1: the pause record the refusal already writes is now
-        # also projected as one budget.pause hub event, so hub_events grows
-        # by exactly 1. The gate itself is unchanged: no task, no message,
-        # no dispatch key.
-        assert after[:2] == before[:2] and after[3] == before[3]
-        assert after[2] == before[2] + 1
-        from app import storage as db
-
-        with db.connect() as conn:
-            row = conn.execute(
-                "SELECT event_type, task_id FROM hub_events ORDER BY rowid DESC LIMIT 1"
-            ).fetchone()
-        assert row[0] == "budget.pause"
-        assert row[1] == "budget:tenant-a"
-    finally:
-        budget_service.is_allowed = orig
 
 
 def test_d11_mcp_facade_does_not_poll():

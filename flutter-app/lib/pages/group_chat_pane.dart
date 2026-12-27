@@ -72,7 +72,6 @@ void _snack(BuildContext context, String text) {
 
 String _errorText(Object e, String fallback) {
   if (e is ApiException) {
-    if (e.message == 'budget_exceeded') return tr('预算已达限额, 未发送');
     return e.message;
   }
   return fallback;

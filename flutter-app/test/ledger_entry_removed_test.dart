@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 // 账本可见入口删除矩阵: 左侧导航 / 保活槽 / 启动页深链 / 设置选项
-// 全部不可达; 后端数据与账本页代码保留 (只删入口, 不删数据)。
+// 全部不可达; 后端账本表/API/页代码一并删除 (主人确认删表)。
 void main() {
   final String main = File('lib/main.dart').readAsStringSync();
 
@@ -41,11 +41,12 @@ void main() {
     expect(main, contains('visitGeneration: _visitGenerations[4]'));
   });
 
-  test('backend ledger code and data paths are retained', () {
-    expect(File('lib/pages/ledger_page.dart').existsSync(), isTrue);
-    expect(File('lib/pages/budget_page.dart').existsSync(), isTrue);
+  test('backend ledger pages and API paths are removed', () {
+    expect(File('lib/pages/ledger_page.dart').existsSync(), isFalse);
+    expect(File('lib/pages/budget_page.dart').existsSync(), isFalse);
     final String api = File('lib/core/api_client.dart').readAsStringSync();
-    expect(api, contains('/costs'));
-    expect(api, contains('/audit'));
+    expect(api, isNot(contains('/costs')));
+    expect(api, isNot(contains('/budgets')));
+    expect(api, isNot(contains("get('/quota')")));
   });
 }

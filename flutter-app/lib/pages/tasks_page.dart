@@ -191,21 +191,8 @@ class _TasksPageState extends ConsumerState<TasksPage> {
   Future<List<Map<String, dynamic>>> _loadAgents() async {
     final apiClient = ref.read(apiClientProvider);
     final rawList = await apiClient.getList('/agents');
-    // 派活前可见额度/能力: 单独拉, 失败不挡派活 (额度未知不冒充不足)。
-    Map<String, Map<String, dynamic>> quota =
-        <String, Map<String, dynamic>>{};
-    try {
-      final Map<String, dynamic> q = await apiClient.getQuota();
-      for (final dynamic a in (q['agents'] as List<dynamic>? ?? <dynamic>[])) {
-        if (a is Map && a['agent_id'] != null) {
-          quota[a['agent_id'].toString()] = Map<String, dynamic>.from(a);
-        }
-      }
-    } catch (_swE, _swSt) { logSwallowed('tasks_page.dart', _swE, _swSt);}
     return rawList.map((e) {
       final Map<String, dynamic> m = Map<String, dynamic>.from(e as Map);
-      final Map<String, dynamic>? q = quota[m['agent_id']?.toString()];
-      if (q != null) m['quota'] = q;
       return m;
     }).where((m) {
       // Hub 预置种子不是用户连接的成员, 不进指派下拉 (同 Agents 页)。
@@ -1233,14 +1220,8 @@ List<MapEntry<String, String>> _agentOptions(
         assignmentBlockReason(agent['status']?.toString() ?? '');
     final List<dynamic> caps =
         agent['capabilities'] as List<dynamic>? ?? <dynamic>[];
-    final Map<String, dynamic>? q =
-        agent['quota'] as Map<String, dynamic>?;
     final String extra = <String>[
       if (caps.isNotEmpty) trf('能力: {0}', <Object?>[caps.join('/')]),
-      if (q != null && q['quota_remaining_cents'] != null)
-        trf('额度剩 {0} 分', <Object?>[q['quota_remaining_cents']]),
-      if (q != null && q['can_accept'] == false)
-        trf('不可接活: {0}', <Object?>[q['accept_block_reason'] ?? tr('额度不足')]),
     ].join(' · ');
     final String full = extra.isEmpty ? label : '$label ($extra)';
     out[id] = blocked == null ? full : '$full ($blocked)';
@@ -1343,13 +1324,6 @@ class _NewTaskDialogState extends State<_NewTaskDialog> {
                         final String? blocked = assignmentBlockReason(
                             a['status']?.toString() ?? '');
                         if (blocked != null) return blocked;
-                        final Map<String, dynamic>? q =
-                            a['quota'] as Map<String, dynamic>?;
-                        if (q != null && q['can_accept'] == false) {
-                          return tr('额度不足/不可接活: ') +
-                              trf('{0}, ', <Object?>[q['accept_block_reason'] ?? tr('额度已用完')]) +
-                              tr('换个成员或先调额度');
-                        }
                         return null;
                       }
                     }

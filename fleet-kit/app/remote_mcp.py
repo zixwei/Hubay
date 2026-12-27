@@ -22,7 +22,6 @@ from fastapi.responses import JSONResponse
 from app import api_adapter as adapter_service
 from app import blackboard as blackboard_service
 from app import approvals as approvals_service
-from app import budgets as budget_service
 from app import group_chats as group_chat_service
 from app import mcp_policy
 from app import oauth_mcp
@@ -1264,12 +1263,9 @@ async def remote_mcp_rpc(request: Request):
             # 404: existence is never leaked, and it is a tool-level
             # isError, not a 500 (#306 B2-R3).
             return _tool_error(req_id, "group chat not found")
-        except (
-            group_chat_service.GroupChatConflict,
-            budget_service.BudgetExceeded,
-        ) as exc:
-            # Caller-visible state conflicts (nothing deliverable,
-            # over budget) mirror REST 409/403 as isError, not 500.
+        except group_chat_service.GroupChatConflict as exc:
+            # Caller-visible state conflicts mirror REST 409 as
+            # isError, not 500.
             return _tool_error(req_id, str(exc))
         except (ValueError, HTTPException) as exc:
             policy_gate.burn_confirm(

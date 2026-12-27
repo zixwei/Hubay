@@ -343,7 +343,6 @@ Map<String, String> _usedTrKeys() {
 /// 服务端单位键比较、存 Hub 的职责原值、能力输入分隔正则、
 /// listSeparator 本体。次数对不上 (多一处少一处) 守卫都红, 防白名单被借用。
 const Map<String, int> _bareCjkWhitelist = <String, int>{
-  'pages/budget_page.dart|美元': 2,
   'pages/agents_page.dart|执行': 1,
   'pages/agents_page.dart|[,，/]': 1,
   'core/l10n.dart|、': 1,
