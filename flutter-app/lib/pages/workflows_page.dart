@@ -343,6 +343,7 @@ class _WorkflowsPageState extends ConsumerState<WorkflowsPage> {
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
                           FilledButton.tonal(
+                            style: AppColors.tonalButtonStyle(context),
                             onPressed: () => _startRunFromTemplate(template),
                             child: Text(tr('用这个模板')),
                           ),

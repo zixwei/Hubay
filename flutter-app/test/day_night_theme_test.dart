@@ -4,10 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:octopus/theme/app_theme.dart';
 
-// 日间/夜间模式 (主人 2026-12-13 定): 日间米白主体, 主按钮紫罗兰,
+// 日间/夜间模式 (主人 2026-12-13 定): 日间米白主体, 主按钮液金,
 // 次要按钮米白深一号底 + 深色字悬停边框变紫, logo 随模式切换。
 void main() {
-  test('日间主题米白主体 + 紫罗兰主按钮', () {
+  test('日间主题米白主体 + 液金主按钮', () {
     final ThemeData light = AppTheme.light;
     expect(light.brightness, Brightness.light);
     // 背景只在根节点画一次, Scaffold 透明, 不与顶栏/侧栏硬切。
@@ -16,7 +16,14 @@ void main() {
     expect(light.colorScheme.secondary, AppColors.accentCyan);
     final ButtonStyle? filled = light.filledButtonTheme.style;
     expect(filled?.backgroundColor?.resolve(<WidgetState>{}),
-        AppColors.accent);
+        AppColors.liquidGoldBase);
+    expect(filled?.side?.resolve(<WidgetState>{})?.color,
+        AppColors.liquidGoldBorder);
+    final ButtonStyle? elevated = light.elevatedButtonTheme.style;
+    expect(elevated?.backgroundColor?.resolve(<WidgetState>{}),
+        AppColors.liquidGoldBase);
+    expect(elevated?.side?.resolve(<WidgetState>{})?.color,
+        AppColors.liquidGoldBorder);
   });
 
   test('日间次要按钮米白深一号底, 悬停边框变紫', () {

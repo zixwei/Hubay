@@ -19,6 +19,30 @@ class AppColors {
   static const Color accentTextLight = Color(0xFF5B21B6);
   static const Color accentMuted = Color(0x408B5CFF);
   static const Color accentCyan = Color(0xFF38BDF8);
+  // 液金主按钮 (主人 2026-12-27 定统一): 与 LiquidMetalSurface
+  // intense 紫银金属同源, 主题层用渐变中段深紫打底 + 淡紫金属边,
+  // hover 叠高光; 次按钮保持普通样式, 不染液金。
+  static const Color liquidGoldBase = Color(0xFF5B21B6);
+  static const Color liquidGoldBorder = Color(0xFFC4B5FD);
+  static const Color liquidGoldHoverOverlay = Color(0x33E9E4FF);
+  static const List<Color> liquidGoldGradient = <Color>[
+    Color(0xFF3B1470),
+    Color(0xFF5B21B6),
+    Color(0xFF8B7BC7),
+    Color(0xFF6D28D9),
+    Color(0xFF2E1065),
+  ];
+
+  /// 次按钮 (FilledButton.tonal) 普通样式: filledButtonTheme 会盖过
+  /// tonal 默认色, 显式给 secondaryContainer 底, 不被主按钮液金染上。
+  static ButtonStyle tonalButtonStyle(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return FilledButton.styleFrom(
+      backgroundColor: scheme.secondaryContainer,
+      foregroundColor: scheme.onSecondaryContainer,
+      side: BorderSide(color: glassBorder(context), width: 1),
+    );
+  }
   // 毛玻璃: 半透明面板 + 1px 浅色边框; 关闭毛玻璃时用 darkSurface 实色。
   static const Color brandNavy = Color(0xFF1C1366);
   static const Color brandPurple = Color(0xFF965CFF);
@@ -31,7 +55,7 @@ class AppColors {
   static const double glassBlurSigma = 18;
   static const Color textPrimaryDark = Color(0xFFF6F7FF);
   static const Color textSecondaryDark = Color(0xFFA7AED6);
-  // 日间模式 (主人 2026-12-13 定): 米白主体, 紫罗兰主按钮, 青蓝点缀。
+  // 日间模式 (主人 2026-12-13 定): 米白主体, 液金主按钮, 青蓝点缀。
   static const Color lightBackground = Color(0xFFF7F3EA);
   static const Color lightSurface = Color(0xFFFFFDF7);
   static const Color lightBorder = Color(0x2E8B5CFF);
@@ -258,10 +282,13 @@ class AppTheme {
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.accent,
+          backgroundColor: AppColors.liquidGoldBase,
           foregroundColor: Colors.white,
           elevation: 0,
           shadowColor: Colors.transparent,
+          side: const BorderSide(
+              color: AppColors.liquidGoldBorder, width: 1.2),
+          overlayColor: AppColors.liquidGoldHoverOverlay,
           shape: const RoundedRectangleBorder(
             borderRadius: BorderRadius.all(Radius.circular(999)),
           ),
@@ -272,9 +299,12 @@ class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: AppColors.accent,
+          backgroundColor: AppColors.liquidGoldBase,
           foregroundColor: Colors.white,
           elevation: 0,
+          side: const BorderSide(
+              color: AppColors.liquidGoldBorder, width: 1.2),
+          overlayColor: AppColors.liquidGoldHoverOverlay,
           shape: const StadiumBorder(),
           textStyle: const TextStyle(fontFamily: fontFamily,
         fontFamilyFallback: fontFamilyFallback, fontSize: 14, fontWeight: FontWeight.w700),
@@ -282,7 +312,7 @@ class AppTheme {
         ),
       ),
       // 次要按钮: 日间米白深一号底 + 深色字, 悬停边框变紫 (主人定);
-      // 夜间保持透明底。主按钮 (Elevated/Filled) 两模式均为紫罗兰。
+      // 夜间保持透明底。主按钮 (Elevated/Filled) 两模式均为液金。
       textButtonTheme: TextButtonThemeData(
         style: ButtonStyle(
           foregroundColor: WidgetStatePropertyAll<Color>(textPrimary),
