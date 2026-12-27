@@ -1700,10 +1700,13 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
     final theme = Theme.of(context);
     final items = _filtered;
     return Scaffold(
-      body: SingleChildScrollView(
+      // 整页单滚动: 顶部验收卡/始终允许卡条数无界, 原 Column +
+      // Expanded 列表会被挤到只露一条边 (卡片展开被遮挡)。
+      // 全部进同一 ListView, 卡多长都滚得到, 不互相遮挡。
+      body: Padding(
         padding: PageHeader.pagePadding,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: ListView(
+          key: const Key('approvals-scroll'),
           children: [
             PageHeader(
               title: _pendingCount > 0
@@ -1856,10 +1859,15 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
 
   Widget _buildBody(ThemeData theme, List<Approval> items) {
     if (_loading) {
-      return const SizedBox(height: 300, child: Center(child: CircularProgressIndicator()));
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 48),
+        child: Center(child: CircularProgressIndicator()),
+      );
     }
     if (_error != null) {
-      return SizedBox(height: 300, child: Center(
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 48),
+        child: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1871,7 +1879,8 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
             ),
           ],
         ),
-      ));
+        ),
+      );
     }
     final List<Agent> members =
         _showPendingMembers ? _actionablePendingMembers : const <Agent>[];
@@ -1884,7 +1893,9 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
       // 全部/待处理筛选下成员未 settled 不得宣称暂无审批 (B1)。
       if (_showPendingMembers &&
           _membersState == _MembersState.loading) {
-        return Center(
+        return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 48),
+        child: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1893,12 +1904,15 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
               Text(tr('待接入成员加载中…')),
             ],
           ),
+        ),
         );
       }
       // B-P1-R2 肢1: fleet 首拉未 settled 不得宣称暂无审批,
       // 正文显示加载中; stale 时下方空态 hint 改没拉到。
       if (_showPendingMembers && !_fleetLoadedOnce && !_fleetStale) {
-        return Center(
+        return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 48),
+        child: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1907,10 +1921,13 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
               Text(tr('任务验收待审加载中…')),
             ],
           ),
+        ),
         );
       }
       if (_showPendingMembers && _membersState == _MembersState.failed) {
-        return Center(
+        return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 48),
+        child: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1922,9 +1939,12 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
               ),
             ],
           ),
+        ),
         );
       }
-      return Center(
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 48),
+        child: Center(
         child: EmptyState(
           icon: Icons.verified_outlined,
           title: tr('暂无审批'),
@@ -1934,16 +1954,22 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
                   ? tr('列表可能不是最新, 刷新成功后自动更新')
                   : tr('需要你批准的事项会出现在这里'),
         ),
+        ),
       );
     }
-    return ListView.separated(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: members.length + items.length,
-      separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.sm),
-      itemBuilder: (context, index) => index < members.length
-          ? _buildPendingMemberCard(theme, members[index])
-          : _buildApprovalCard(theme, items[index - members.length]),
+    // 卡片直接进整页滚动, 不再嵌套 ListView 被顶部卡挤压遮挡。
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        for (final Agent member in members) ...<Widget>[
+          _buildPendingMemberCard(theme, member),
+          const SizedBox(height: AppSpacing.sm),
+        ],
+        for (final Approval item in items) ...<Widget>[
+          _buildApprovalCard(theme, item),
+          const SizedBox(height: AppSpacing.sm),
+        ],
+      ],
     );
   }
 

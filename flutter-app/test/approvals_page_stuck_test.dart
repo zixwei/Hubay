@@ -1626,4 +1626,35 @@ testWidgets('审批先渲染, 慢 /agents 不阻塞整页', (WidgetTester tester
     await tester.pump(const Duration(milliseconds: 300));
   });
 
+  // 卡片遮挡回归: 始终允许卡条数多时, 下方审批卡不能被挤到
+  // 只露边/溢出; 整页单滚动, 滚下去审批卡完整可见可点。
+  testWidgets('多授权卡不遮挡审批卡: 整页滚动可达', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final _ScriptedClient client = _ScriptedClient();
+    client.grants = List<ApprovalGrant>.generate(
+      30,
+      (int i) => ApprovalGrant(
+        grantId: 'g-$i',
+        requestedBy: 'muse$i',
+        operation: 'rest.send_task',
+      ),
+    );
+    await tester.pumpWidget(_wrap(client));
+    await tester.pump();
+    client.approvalCalls.single.complete(<Approval>[_ap('ap-1', 'pending')]);
+    await tester.pump();
+    client.agentCalls.single.complete(<Agent>[]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('approvals-scroll')), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('批准'), 300,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pump();
+    expect(find.text('批准'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
 }
