@@ -233,8 +233,7 @@ void main() {
     expect(find.text('路由器'), findsWidgets);
     await tester.scrollUntilVisible(find.text('Nexus 证明'), 200);
     await tester.pump();
-    expect(find.text('成本三档'), findsOneWidget);
-    expect(find.text('未核'), findsWidgets);
+    expect(find.text('成本三档'), findsNothing);
     expect(find.text('Nexus 证明'), findsOneWidget);
     expect(find.text('未配置 (coupon 待到)'), findsOneWidget);
     expect(find.byTooltip('复制审计摘要'), findsOneWidget);

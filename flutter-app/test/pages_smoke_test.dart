@@ -1294,7 +1294,7 @@ void main() {
     expect(find.text('已停止(失败)'), findsOneWidget);
     expect(find.text('当前步: 第 2/2 步「分镜」 · 失败'), findsOneWidget);
     expect(find.text('卡点: 第 2 步「分镜」失败（已试 2 次）：验收未通过'), findsOneWidget);
-    expect(find.text('预算剩余 \$87.66 / 限额 \$100.00'), findsOneWidget);
+    expect(find.textContaining('预算剩余'), findsNothing);
     expect(find.text('+ 新建运行'), findsOneWidget);
     await tester.tap(find.text('4 步漫剧'));
     await tester.pump();
