@@ -1822,6 +1822,9 @@ class _MainShellState extends ConsumerState<MainShell> {
                               ? tr('切换到日间模式')
                               : tr('切换到夜间模式'),
                           iconSize: 20,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                              width: 36, height: 32),
                           onPressed: () {
                             final bool dark = Theme.of(context).brightness ==
                                 Brightness.dark;
@@ -1839,6 +1842,9 @@ class _MainShellState extends ConsumerState<MainShell> {
                           key: const Key('skillpedia-button'),
                           tooltip: 'Skillpedia',
                           iconSize: 20,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                              width: 36, height: 32),
                           onPressed: () => Navigator.of(context).push(
                             MaterialPageRoute<void>(
                               builder: (_) => const Scaffold(
@@ -1852,6 +1858,9 @@ class _MainShellState extends ConsumerState<MainShell> {
                           key: const Key('memory-button'),
                           tooltip: tr('共享记忆库'),
                           iconSize: 20,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                              width: 36, height: 32),
                           color: _selectedIndex == 3 &&
                                   _assetsInitialTab == 2
                               ? AppColors.accent
@@ -1866,6 +1875,9 @@ class _MainShellState extends ConsumerState<MainShell> {
                           key: const Key('global-search-button'),
                           tooltip: tr('全局搜索'),
                           iconSize: 20,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                              width: 36, height: 32),
                           onPressed: () => Navigator.of(context).push(
                             MaterialPageRoute<void>(
                               builder: (_) => const SearchPage(),
