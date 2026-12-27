@@ -1483,13 +1483,24 @@ class ThirdPartyConnectorStore {
   static String _accountKeyPrefix(String id) =>
       'third_party_connector.$id.account.';
 
-  /// 账号列表为空时本机是否仍有原始记录: 索引键有内容 (含损坏/非
-  /// List/全非 Map), 或任一 per-account 密钥键还在。
-  /// 枚举失败不挡其余判定。
+  /// 本机是否仍有原始记录残留: legacy 单 key 四键 (key/label/
+  /// connected_at/base_url, 迁移已删后只剩孤儿, 账号在不在都算),
+  /// 或账号列表为空时索引键有内容 (含损坏/非 List/全非 Map),
+  /// 或任一 per-account 密钥键还在。枚举失败不挡其余判定。
+  /// 清理入口 (clearStoredResidue) 必须凭它可见, 不留不可见孤儿。
   Future<bool> _hasStoredResidue(
     ThirdPartyConnectorDef def,
     List<ThirdPartyAccount> accounts,
   ) async {
+    for (final String k in <String>[
+      _keyKey(def.id),
+      _labelKey(def.id),
+      _atKey(def.id),
+      _urlKey(def.id),
+    ]) {
+      final String? v = await _secrets.read(k);
+      if (v != null && v.trim().isNotEmpty) return true;
+    }
     if (accounts.isNotEmpty) return false;
     final String? raw = await _secrets.read(_accountsKey(def.id));
     if (raw != null && raw.trim().isNotEmpty && raw.trim() != '[]') {
@@ -1536,10 +1547,32 @@ class ThirdPartyConnectorStore {
     );
   }
 
-  /// 已移除连接器 (Magpie, 主人 2026-12-15 定) 的本机残留清理:
-  /// 账号索引、每账号密钥与旧单账号键一起删, 不留孤儿密钥。
+  /// 只清本机残留 (hasStoredResidue 为真时的可见清理入口):
+  /// legacy 单 key 四键必删; 账号列表为空时再删 per-account
+  /// 孤儿密钥键与索引键。已连接账号条目与密钥不动。
+  Future<void> clearStoredResidue(ThirdPartyConnectorDef def) async {
+    await _clearLegacy(def);
+    final List<ThirdPartyAccount> accounts = await _readAccounts(def);
+    if (accounts.isEmpty) {
+      await _deleteAccountKeysByPrefix(def.id);
+      await _secrets.delete(_accountsKey(def.id));
+    }
+  }
+
+  /// 已移除连接器的本机残留清理: Magpie (主人 2026-12-15 定) +
+  /// crosswalk 与模型 API 五家 (openai-api/anthropic-api/grok-api/
+  /// perplexity-api/gemini, #475 目录删除) 的存量键: 账号索引、
+  /// 每账号密钥与旧单账号键一起删, 不留孤儿密钥。
   Future<void> _purgeRemovedConnectors() async {
-    for (final String id in <String>['magpie']) {
+    for (final String id in <String>[
+      'magpie',
+      'crosswalk',
+      'openai-api',
+      'anthropic-api',
+      'grok-api',
+      'perplexity-api',
+      'gemini',
+    ]) {
       final String? raw = await _secrets.read(_accountsKey(id));
       if (raw != null && raw.trim().isNotEmpty) {
         try {
