@@ -35,12 +35,20 @@ class HubOAuthBinding {
     required this.account,
     required this.connectionState,
     required this.countsAsConnected,
+    this.tokenVersion = 0,
+    this.updatedAt = 0,
   });
 
   final String provider;
   final String account;
   final String connectionState;
   final bool countsAsConnected;
+
+  /// Hub binding version + update time (B-WIRE r3): a
+  /// same-account reauthorization bumps these server-side,
+  /// which is how the sign-in poll sees it.
+  final int tokenVersion;
+  final num updatedAt;
 
   static HubOAuthBinding? fromJson(dynamic raw) {
     if (raw is! Map) return null;
@@ -54,6 +62,9 @@ class HubOAuthBinding {
           ? raw['connection_state'] as String
           : '',
       countsAsConnected: raw['counts_as_connected'] == true,
+      tokenVersion:
+          raw['token_version'] is num ? (raw['token_version'] as num).toInt() : 0,
+      updatedAt: raw['updated_at'] is num ? raw['updated_at'] as num : 0,
     );
   }
 }
@@ -119,16 +130,21 @@ class HubOAuthFlow {
   }
 
   /// Start on the Hub, open the authorize URL, poll bindings
-  /// for a NEW oauth binding of this provider. No code, token,
+  /// for this provider's oauth binding to appear OR change
+  /// (B-WIRE r3): a same-account reauthorization returns on
+  /// a token_version/updated_at bump or a counts_as_connected
+  /// false->true transition, not only on a brand-new account,
+  /// so reauth never polls until timeout. No code, token,
   /// secret or refresh ever reaches this client.
   Future<HubOAuthBinding> signIn(String provider) async {
     if (!await isConfigured(provider)) {
       throw GoogleSignInException(GoogleSignInError.notConfigured,
           trf('未配置: 管理员尚未配置 {0} OAuth, 暂不可连接', <Object?>[provider]));
     }
-    final Set<String> before = <String>{
+    final Map<String, HubOAuthBinding> before =
+        <String, HubOAuthBinding>{
       for (final HubOAuthBinding b in await bindings())
-        if (b.provider == provider) b.account,
+        if (b.provider == provider) b.account: b,
     };
     final Map<String, dynamic> started =
         await _post('/oauth/$provider/start', <String, dynamic>{});
@@ -147,9 +163,14 @@ class HubOAuthFlow {
     while (DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(_pollInterval);
       for (final HubOAuthBinding b in await bindings()) {
-        if (b.provider == provider &&
-            b.countsAsConnected &&
-            !before.contains(b.account)) {
+        if (b.provider != provider || !b.countsAsConnected) {
+          continue;
+        }
+        final HubOAuthBinding? prior = before[b.account];
+        if (prior == null ||
+            !prior.countsAsConnected ||
+            b.tokenVersion != prior.tokenVersion ||
+            b.updatedAt != prior.updatedAt) {
           return b;
         }
       }
