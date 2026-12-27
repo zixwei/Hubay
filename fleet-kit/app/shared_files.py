@@ -105,6 +105,8 @@ def sanitize_filename(raw):
     leading dots/spaces; refuses empty names, ".env*", Windows reserved
     names and names over MAX_NAME_CHARS. The result is metadata only --
     it is never used as a disk path."""
+    if raw is not None and not isinstance(raw, str):
+        raise FileLibraryError(400, "文件名必须是文本")
     name = (raw or "").replace("\\", "/").rsplit("/", 1)[-1]
     if _CONTROL_CHARS.sub("", name).strip().lower().startswith(".env"):
         raise FileLibraryError(
@@ -335,6 +337,16 @@ def download_path(tenant_id, file_id):
     if not path.is_file():
         raise FileLibraryError(410, "文件内容已丢失, 请重新上传")
     return row, path
+
+
+def rename_file(tenant_id, file_id, raw_name):
+    """Rename display name; same sanitize + extension rules as upload."""
+    name = sanitize_filename(raw_name)
+    check_extension(name)
+    row = storage.rename_shared_file(file_id, tenant_id, name)
+    if row is None:
+        raise FileLibraryError(404, "文件不存在或不属于当前租户")
+    return public(row)
 
 
 def delete_file(tenant_id, file_id):

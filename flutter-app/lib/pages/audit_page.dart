@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +33,15 @@ class _AuditPageState extends ConsumerState<AuditPage> {
   TaskAuditPage? _page;
   String? _error;
   bool _loading = true;
+  final TextEditingController _queryController = TextEditingController();
+  bool _sortDesc = true;
+  int _entryLimit = 50;
+
+  @override
+  void dispose() {
+    _queryController.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -61,12 +74,51 @@ class _AuditPageState extends ConsumerState<AuditPage> {
 
   Future<void> _copyExport() async {
     final TaskAuditPage? page = _page;
-    if (page == null || page.exportText.isEmpty) return;
+    if (page == null || page.exportText.isEmpty) {
+      // A4: 空摘要不再静默, 明说没什么可复制。
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('暂无审计摘要可复制'))),
+      );
+      return;
+    }
     await Clipboard.setData(ClipboardData(text: page.exportText));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(tr('已复制审计摘要'))),
     );
+  }
+
+  Future<void> _exportFile() async {
+    final TaskAuditPage? page = _page;
+    if (page == null || page.exportText.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('暂无审计摘要可导出'))),
+      );
+      return;
+    }
+    final String? path = await FilePicker.platform.saveFile(
+      dialogTitle: tr('导出审计摘要'),
+      fileName: 'audit-${widget.taskId}.txt',
+    );
+    if (path == null) return;
+    await File(path).writeAsString(page.exportText, encoding: utf8);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(trf('已导出到 {0}', <Object?>[path]))),
+      );
+    }
+  }
+
+  Widget _buildCostCard(ThemeData theme, TaskAuditPage page) {
+    final bool noCost = page.gaps.contains('no_cost_entries');
+    return _card(theme, tr('成本'), [
+      Text(
+        noCost
+            ? tr('暂无成本记录 (自报成本未核, 不与实测合并)。')
+            : tr('成本明细见事件与结果; 自报成本未核, 不与实测合并。'),
+        style: theme.textTheme.bodySmall,
+      ),
+    ]);
   }
 
   String _fmtTime(DateTime? value) {
@@ -87,6 +139,11 @@ class _AuditPageState extends ConsumerState<AuditPage> {
             icon: const Icon(Icons.copy_outlined),
             tooltip: tr('复制审计摘要'),
             onPressed: _page == null ? null : _copyExport,
+          ),
+          IconButton(
+            icon: const Icon(Icons.download_outlined),
+            tooltip: tr('导出审计摘要文件'),
+            onPressed: _page == null ? null : _exportFile,
           ),
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -131,6 +188,8 @@ class _AuditPageState extends ConsumerState<AuditPage> {
         const SizedBox(height: AppSpacing.md),
         const SizedBox(height: AppSpacing.md),
         _buildAuditEntriesCard(theme, page),
+        const SizedBox(height: AppSpacing.md),
+        _buildCostCard(theme, page),
         const SizedBox(height: AppSpacing.md),
         _buildNexusCard(theme, page),
         if (page.gaps.isNotEmpty) ...[
@@ -194,7 +253,25 @@ class _AuditPageState extends ConsumerState<AuditPage> {
         '${chain.latestAt == null ? '' : ' · ${_fmtTime(chain.latestAt)}'}',
         style: theme.textTheme.bodySmall,
       ),
-      Text(trf('最新条目哈希: {0}', <Object?>[hash]), style: theme.textTheme.bodySmall),
+      Row(children: <Widget>[
+        Expanded(
+            child: Text(trf('最新条目哈希: {0}', <Object?>[hash]),
+                style: theme.textTheme.bodySmall)),
+        if (chain.latestHash != null && chain.latestHash!.isNotEmpty)
+          IconButton(
+            tooltip: tr('复制完整哈希'),
+            onPressed: () async {
+              await Clipboard.setData(
+                  ClipboardData(text: chain.latestHash!));
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(tr('已复制完整哈希'))),
+                );
+              }
+            },
+            icon: const Icon(Icons.copy_outlined, size: 16),
+          ),
+      ]),
       Text(
         trf('本任务条目哈希校验: {0}', <Object?>[chain.entriesHashOk ? tr('通过') : tr('未通过/无条目')]),
         style: theme.textTheme.bodySmall,
@@ -250,7 +327,10 @@ class _AuditPageState extends ConsumerState<AuditPage> {
           child: Text(
             '${item.recipientAgentId} · ${item.terminalLabel}' +
             trf(' · 尝试 {0}/{1}', <Object?>[item.attempts, item.maxAttempts]) +
-            (item.ackedAt == null ? '' : trf(' · 确认于 {0}', <Object?>[_fmtTime(item.ackedAt)])),
+            (item.ackedAt == null ? '' : trf(' · 确认于 {0}', <Object?>[_fmtTime(item.ackedAt)])) +
+            (item.terminalState == 'undelivered'
+                ? tr(' · 未送达, 回任务页重新派发重试')
+                : ''),
             style: theme.textTheme.bodySmall?.copyWith(
               color: item.terminalState == 'undelivered'
                   ? theme.colorScheme.error
@@ -267,8 +347,38 @@ class _AuditPageState extends ConsumerState<AuditPage> {
         Text(tr('暂无审计条目。'), style: theme.textTheme.bodySmall),
       ]);
     }
+    final String q = _queryController.text.trim().toLowerCase();
+    List<TimelineAuditEntry> entries = page.auditEntries
+        .where((TimelineAuditEntry e) =>
+            q.isEmpty ||
+            e.action.toLowerCase().contains(q) ||
+            e.target.toLowerCase().contains(q))
+        .toList();
+    entries.sort((a, b) =>
+        _sortDesc ? b.seq.compareTo(a.seq) : a.seq.compareTo(b.seq));
+    final int shown = entries.length < _entryLimit
+        ? entries.length
+        : _entryLimit;
     return _card(theme, trf('审计条目 (最近 {0} 条)', <Object?>[page.auditEntries.length]), [
-      for (final TimelineAuditEntry e in page.auditEntries)
+      Row(children: <Widget>[
+        Expanded(
+          child: TextField(
+            controller: _queryController,
+            decoration: InputDecoration(
+              labelText: tr('搜索审计条目'),
+              prefixIcon: const Icon(Icons.search),
+            ),
+            onChanged: (_) => setState(() {}),
+          ),
+        ),
+        IconButton(
+          tooltip: tr('排序'),
+          onPressed: () => setState(() => _sortDesc = !_sortDesc),
+          icon: Icon(_sortDesc ? Icons.arrow_downward : Icons.arrow_upward),
+        ),
+      ]),
+      const SizedBox(height: AppSpacing.sm),
+      for (final TimelineAuditEntry e in entries.take(shown))
         Padding(
           padding: const EdgeInsets.only(bottom: AppSpacing.xs),
           child: Row(
@@ -288,13 +398,30 @@ class _AuditPageState extends ConsumerState<AuditPage> {
               ),
               const SizedBox(width: AppSpacing.xs),
               Expanded(
-                child: Text(
-                  '#${e.seq} ${e.action} · ${_fmtTime(e.at)}',
-                  style: theme.textTheme.bodySmall,
+                child: InkWell(
+                  onTap: () async {
+                    await Clipboard.setData(ClipboardData(
+                        text:
+                            '#${e.seq} ${e.action} ${e.target} ${_fmtTime(e.at)} hash_ok=${e.hashOk}'));
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(tr('已复制审计条目'))),
+                      );
+                    }
+                  },
+                  child: Text(
+                    '#${e.seq} ${e.action} · ${e.target} · ${_fmtTime(e.at)}',
+                    style: theme.textTheme.bodySmall,
+                  ),
                 ),
               ),
             ],
           ),
+        ),
+      if (entries.length > shown)
+        TextButton(
+          onPressed: () => setState(() => _entryLimit += 50),
+          child: Text(tr('加载更多审计条目')),
         ),
     ]);
   }
@@ -440,7 +567,8 @@ class _AuditPageState extends ConsumerState<AuditPage> {
     final Map<String, String> labels = <String, String>{
       'no_audit_entries': tr('暂无审计条目'),
       'no_deliveries': tr('暂无投递记录'),
-      'no_cost_entries': tr('暂无成本记录'),
+      // 成本卡已说「暂无成本记录…」, 缺口卡换说法免同页重复同一句。
+      'no_cost_entries': tr('成本条目缺失'),
       'no_results': tr('暂无结果事件'),
       'audit_entry_hash_mismatch': tr('有审计条目哈希对不上'),
       'nexus_not_configured': tr('Nexus 未配置 (coupon 待到)'),

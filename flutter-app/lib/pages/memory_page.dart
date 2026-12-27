@@ -1,6 +1,11 @@
 import 'dart:async';
 
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api_client.dart';
@@ -9,6 +14,7 @@ import '../core/models.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_top_bar.dart';
 import '../core/l10n.dart';
+import '../core/app_log.dart';
 
 /// 共享记忆库页 (docs/shared-memory.md): 全队一本账, 分三层。
 /// 共享层所有 agent 可读; 私有层默认私有只有本人; 临时层是单任务
@@ -30,7 +36,44 @@ class _MemoryPageState extends ConsumerState<MemoryPage> {
   bool _loading = true;
   String? _error;
   String _layerFilter = '';
+  final TextEditingController _queryController = TextEditingController();
+  String _statusFilter = '';
+  String _categoryFilter = '';
+  String _authorFilter = '';
+  String _sortMode = 'updated';
+  final Set<String> _selectedIds = <String>{};
+  Timer? _searchDebounce;
   final Set<String> _busyIds = <String>{};
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    _queryController.dispose();
+    super.dispose();
+  }
+
+  List<MemoryEntry> get _visibleEntries {
+    List<MemoryEntry> out = _entries.where((MemoryEntry e) {
+      if (_statusFilter.isNotEmpty && e.status != _statusFilter) return false;
+      if (_categoryFilter.isNotEmpty && e.category != _categoryFilter) {
+        return false;
+      }
+      if (_authorFilter.isNotEmpty && e.authorLabel != _authorFilter) {
+        return false;
+      }
+      return true;
+    }).toList();
+    switch (_sortMode) {
+      case 'title':
+        out.sort((a, b) => a.title.compareTo(b.title));
+      case 'important':
+        out.sort((a, b) => (b.important ? 1 : 0).compareTo(a.important ? 1 : 0));
+      default:
+        out.sort((a, b) => (b.updatedAt ?? DateTime(0))
+            .compareTo(a.updatedAt ?? DateTime(0)));
+    }
+    return out;
+  }
   int _loadSeq = 0;
   bool _hasLoaded = false;
 
@@ -59,7 +102,7 @@ class _MemoryPageState extends ConsumerState<MemoryPage> {
     try {
       final List<MemoryEntry> entries = await ref
           .read(apiClientProvider)
-          .listMemories(layer: _layerFilter, includeArchived: true);
+          .listMemories(layer: _layerFilter, query: _queryController.text.trim(), includeArchived: true);
       if (!mounted || seq != _loadSeq) return;
       setState(() {
         _entries = entries;
@@ -157,6 +200,15 @@ class _MemoryPageState extends ConsumerState<MemoryPage> {
           ),
           actions: <Widget>[
             TextButton(
+              onPressed: () async {
+                await Clipboard.setData(
+                    ClipboardData(text: result['markdown'] as String? ?? ''));
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _snack(tr('已复制导出内容'));
+              },
+              child: Text(tr('复制')),
+            ),
+            TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
               child: Text(tr('关闭')),
             ),
@@ -252,6 +304,147 @@ class _MemoryPageState extends ConsumerState<MemoryPage> {
     }
   }
 
+  Future<void> _archive(MemoryEntry entry) async {
+    try {
+      await ref.read(apiClientProvider).archiveMemory(entry.memoryId);
+      _snack(tr('已归档'));
+      await _load();
+    } on ApiException catch (e) {
+      if (mounted) _snack(trf('归档失败: {0}', <Object?>[e.message]));
+    } catch (_) {
+      if (mounted) _snack(tr('归档失败, 请重试'));
+    }
+  }
+
+  Future<void> _showHistory(MemoryEntry entry) async {
+    try {
+      final List<Map<String, dynamic>> revs =
+          await ref.read(apiClientProvider).memoryRevisions(entry.memoryId);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (BuildContext ctx) => AlertDialog(
+          title: Text(trf('历史版本: {0}', <Object?>[entry.title])),
+          content: SizedBox(
+            width: 560,
+            child: revs.isEmpty
+                ? Text(tr('还没有历史版本'))
+                : SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        for (final Map<String, dynamic> r in revs)
+                          ListTile(
+                            title: Text('v${r['version']} ${r['title'] ?? ''}'),
+                            subtitle: Text(
+                                '${r['created_at'] ?? ''}\n${r['content'] ?? ''}',
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis),
+                            trailing: TextButton(
+                              onPressed: () async {
+                                Navigator.of(ctx).pop();
+                                try {
+                                  await ref
+                                      .read(apiClientProvider)
+                                      .rollbackMemory(entry.memoryId,
+                                          (r['version'] as num).toInt());
+                                  _snack(tr('已回滚到该版本'));
+                                  await _load();
+                                } on ApiException catch (e) {
+                                  if (mounted) {
+                                    _snack(trf('回滚失败: {0}',
+                                        <Object?>[e.message]));
+                                  }
+                                }
+                              },
+                              child: Text(tr('回滚到此版')),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+          ),
+          actions: <Widget>[
+            TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: Text(tr('关闭'))),
+          ],
+        ),
+      );
+    } on ApiException catch (e) {
+      if (mounted) _snack(trf('加载历史失败: {0}', <Object?>[e.message]));
+    } catch (_) {
+      if (mounted) _snack(tr('加载历史失败, 请重试'));
+    }
+  }
+
+  void _showDetail(MemoryEntry entry) {
+    showDialog<void>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(entry.title),
+        content: SizedBox(
+          width: 560,
+          child: SingleChildScrollView(child: SelectableText(entry.content)),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: entry.content));
+              if (ctx.mounted) Navigator.of(ctx).pop();
+              _snack(tr('已复制'));
+            },
+            child: Text(tr('复制')),
+          ),
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(tr('关闭'))),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _deleteSelected() async {
+    if (_selectedIds.isEmpty) return;
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(tr('删除记忆')),
+        content: Text(trf('确定批量删除选中的 {0} 条记忆吗? 删除后无法恢复。',
+            <Object?>[_selectedIds.length])),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(tr('删除')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    int ok = 0;
+    final List<String> failed = <String>[];
+    for (final String id in _selectedIds.toList()) {
+      try {
+        await ref.read(apiClientProvider).deleteMemory(id);
+        ok++;
+      } catch (_swE, _swSt) {
+        logSwallowed('memory_page.dart', _swE, _swSt);
+        failed.add(id);
+      }
+    }
+    _selectedIds
+      ..clear()
+      ..addAll(failed);
+    _snack(failed.isEmpty
+        ? trf('已批量删除 {0} 条', <Object?>[ok])
+        : trf('已批量删除 {0} 条, {1} 条失败', <Object?>[ok, failed.length]));
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
@@ -308,6 +501,74 @@ class _MemoryPageState extends ConsumerState<MemoryPage> {
                   ),
               ],
             ),
+            const SizedBox(height: AppSpacing.sm),
+            Row(children: <Widget>[
+              Expanded(
+                child: TextField(
+                  key: const Key('memory-search-input'),
+                  controller: _queryController,
+                  decoration: InputDecoration(
+                    labelText: tr('关键词搜索'),
+                    prefixIcon: const Icon(Icons.search),
+                  ),
+                  onChanged: (_) {
+                    _searchDebounce?.cancel();
+                    _searchDebounce = Timer(
+                        const Duration(milliseconds: 300), () => _load());
+                  },
+                  onSubmitted: (_) => _load(),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              DropdownButton<String>(
+                value: _sortMode,
+                items: <DropdownMenuItem<String>>[
+                  DropdownMenuItem(value: 'updated', child: Text(tr('最近更新'))),
+                  DropdownMenuItem(value: 'title', child: Text(tr('标题'))),
+                  DropdownMenuItem(value: 'important', child: Text(tr('重要优先'))),
+                ],
+                onChanged: (String? v) =>
+                    setState(() => _sortMode = v ?? 'updated'),
+              ),
+              if (_selectedIds.isNotEmpty)
+                FilledButton(
+                  onPressed: _deleteSelected,
+                  child: Text(trf('批量删除 ({0})', <Object?>[_selectedIds.length])),
+                ),
+            ]),
+            Wrap(spacing: AppSpacing.sm, children: <Widget>[
+              for (final (String value, String label) in <(String, String)>[
+                ('', tr('全部状态')),
+                ('active', tr('生效')),
+                ('pending', tr('待确认')),
+                ('archived', tr('已归档')),
+                ('rejected', tr('已拒绝')),
+              ])
+                ChoiceChip(
+                  label: Text(label),
+                  selected: _statusFilter == value,
+                  onSelected: (_) => setState(() => _statusFilter = value),
+                ),
+              for (final String c in _entries
+                  .map((MemoryEntry e) => e.category)
+                  .where((String c) => c.isNotEmpty)
+                  .toSet())
+                ChoiceChip(
+                  label: Text(c),
+                  selected: _categoryFilter == c,
+                  onSelected: (_) => setState(
+                      () => _categoryFilter = _categoryFilter == c ? '' : c),
+                ),
+              for (final String a in _entries
+                  .map((MemoryEntry e) => e.authorLabel)
+                  .toSet())
+                ChoiceChip(
+                  label: Text(a),
+                  selected: _authorFilter == a,
+                  onSelected: (_) => setState(
+                      () => _authorFilter = _authorFilter == a ? '' : a),
+                ),
+            ]),
             const SizedBox(height: AppSpacing.md),
             Expanded(child: _buildBody(theme)),
           ],
@@ -332,7 +593,7 @@ class _MemoryPageState extends ConsumerState<MemoryPage> {
         ),
       );
     }
-    if (_entries.isEmpty) {
+    if (_visibleEntries.isEmpty) {
       return EmptyState(
         icon: Icons.menu_book_outlined,
         title: tr('还没有记忆'),
@@ -340,10 +601,10 @@ class _MemoryPageState extends ConsumerState<MemoryPage> {
       );
     }
     return ListView.separated(
-      itemCount: _entries.length,
+      itemCount: _visibleEntries.length,
       separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.sm),
       itemBuilder: (BuildContext context, int index) =>
-          _buildRow(theme, _entries[index]),
+          _buildRow(theme, _visibleEntries[index]),
     );
   }
 
@@ -371,6 +632,16 @@ class _MemoryPageState extends ConsumerState<MemoryPage> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
+          Checkbox(
+            value: _selectedIds.contains(entry.memoryId),
+            onChanged: (bool? v) => setState(() {
+              if (v == true) {
+                _selectedIds.add(entry.memoryId);
+              } else {
+                _selectedIds.remove(entry.memoryId);
+              }
+            }),
+          ),
           Icon(
             entry.layer == 'shared'
                 ? Icons.groups_outlined
@@ -386,11 +657,14 @@ class _MemoryPageState extends ConsumerState<MemoryPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(
+                InkWell(
+                  onTap: () => _showDetail(entry),
+                  child: Text(
                   entry.title,
                   style: theme.textTheme.titleSmall,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -431,6 +705,17 @@ class _MemoryPageState extends ConsumerState<MemoryPage> {
             icon: const Icon(Icons.edit_outlined),
           ),
           IconButton(
+            tooltip: tr('历史版本'),
+            onPressed: () => _showHistory(entry),
+            icon: const Icon(Icons.history_outlined),
+          ),
+          if (entry.layer == 'ephemeral' && entry.status != 'archived')
+            IconButton(
+              tooltip: tr('归档'),
+              onPressed: () => _archive(entry),
+              icon: const Icon(Icons.archive_outlined),
+            ),
+          IconButton(
             tooltip: tr('删除'),
             onPressed: () => _delete(entry),
             icon: const Icon(Icons.delete_outline),
@@ -462,6 +747,7 @@ class _MemoryEditDialogState extends State<_MemoryEditDialog> {
   late final TextEditingController _category;
   late final TextEditingController _source;
   late final TextEditingController _taskId;
+  late final TextEditingController _validUntil;
   late String _layer;
   late bool _important;
 
@@ -474,6 +760,8 @@ class _MemoryEditDialogState extends State<_MemoryEditDialog> {
     _category = TextEditingController(text: entry?.category ?? '');
     _source = TextEditingController(text: entry?.source ?? '');
     _taskId = TextEditingController(text: entry?.taskId ?? '');
+    _validUntil = TextEditingController(
+        text: entry?.validUntil?.toIso8601String().substring(0, 10) ?? '');
     // 新建默认私有: 共享必须显式选, 和 Hub 口径一致。
     _layer = entry?.layer ?? 'private';
     _important = entry?.important ?? false;
@@ -486,6 +774,7 @@ class _MemoryEditDialogState extends State<_MemoryEditDialog> {
     _category.dispose();
     _source.dispose();
     _taskId.dispose();
+    _validUntil.dispose();
     super.dispose();
   }
 
@@ -557,6 +846,12 @@ class _MemoryEditDialogState extends State<_MemoryEditDialog> {
                 ),
               ),
             ],
+            TextField(
+              controller: _validUntil,
+              decoration: InputDecoration(
+                labelText: tr('有效期至 (YYYY-MM-DD, 留空不限)'),
+              ),
+            ),
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(tr('重要决定')),
@@ -592,7 +887,9 @@ class _MemoryEditDialogState extends State<_MemoryEditDialog> {
               'source': _source.text.trim(),
               'layer': _layer,
               if (_layer == 'ephemeral') 'task_id': _taskId.text.trim(),
-              if (isNew) 'important': _important,
+              'important': _important,
+              if (_validUntil.text.trim().isNotEmpty)
+                'valid_until': _validUntil.text.trim(),
             });
           },
           child: Text(tr('保存')),
@@ -663,6 +960,29 @@ class _MemoryImportDialogState extends State<_MemoryImportDialog> {
                     onSelected: (_) => setState(() => _layer = value),
                   ),
               ],
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final FilePickerResult? picked =
+                    await FilePicker.platform.pickFiles(withData: true);
+                if (picked == null || picked.files.isEmpty) return;
+                final PlatformFile f = picked.files.single;
+                String text = '';
+                if (f.bytes != null) {
+                  text = utf8.decode(f.bytes!, allowMalformed: true);
+                } else if (f.path != null) {
+                  text = await File(f.path!).readAsString();
+                }
+                if (text.isNotEmpty) {
+                  setState(() {
+                    _markdown.text = text;
+                    if (_title.text.trim().isEmpty) _title.text = f.name;
+                  });
+                }
+              },
+              icon: const Icon(Icons.folder_open_outlined),
+              label: Text(tr('选文件导入')),
             ),
             const SizedBox(height: AppSpacing.sm),
             TextField(
