@@ -28,7 +28,7 @@ Gmail 复用已有 Workspace 客户端, 无需新注册; 注意该客户端在
 Google Cloud 的同意屏幕需含 gmail.readonly scope
 (Workspace 已申请同一 scope)。
 
-## A类定版口径 (2026-12-27 ET, docs/oauth-plan.md C1-C8)
+## A-class final (2026-12-27 ET, docs/oauth-plan.md C1-C8)
 
 本节 supersede 上文与之冲突的本机口径: secret/令牌包只 Hub
 后端 env/envelope, refresh 只 Hub 后端续期, 客户端不存
