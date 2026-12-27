@@ -137,3 +137,14 @@ Google 账号, 按邮箱分条目独立断开。粘贴访问令牌备路保留�
 oauth_config.json 的 google_workspace 段, CI 从仓库 Secrets
 GOOGLE_WORKSPACE_OAUTH_CLIENT_ID / GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET
 注入, 不进 git。同意屏幕仍是测试状态时只有测试用户能登。
+
+## A类定版口径 (2026-12-27 ET, docs/oauth-plan.md C1-C8)
+
+本节 supersede 上文与之冲突的本机口径: secret/令牌包只 Hub
+后端 env/envelope, refresh 只 Hub 后端续期, 客户端不存
+令牌包/client_secret/refresh, 授权走 Hub
+/oauth/{provider}/start -> callback (redirect allowlist
+逐字匹配). 存量本机令牌不上传, 切换后 Hub 流程重绑+删旧包.
+填密钥只作高级备选: 短期 token 粘贴只读 24h, 长期凭据
+只入 Hub envelope, 均不呈现为已连接. 未配置时按钮灰显
+明示未配置.
