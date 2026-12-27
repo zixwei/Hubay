@@ -4,63 +4,61 @@ import 'package:octopus/core/third_party_connectors.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('NotionOAuthConfig', () {
-    test('占位符 = 未配置', () {
-      final NotionOAuthConfig cfg = NotionOAuthConfig.fromJsonString(
-          '{"notion":{"client_id":"REPLACE_WITH_YOUR_CLIENT_ID",'
-          '"client_secret":"REPLACE_WITH_YOUR_CLIENT_SECRET"}}');
-      expect(cfg.isConfigured, isFalse);
-    });
-
-    test('真值 = 已配置, 缺段 = 未配置', () {
-      expect(
-          NotionOAuthConfig.fromJsonString(
-                  '{"notion":{"client_id":"abc","client_secret":"def"}}')
-              .isConfigured,
-          isTrue);
-      expect(NotionOAuthConfig.fromJsonString('{}').isConfigured, isFalse);
-      expect(NotionOAuthConfig.fromJsonString('坏了').isConfigured, isFalse);
-    });
+  test('Hub flow: grey state from /oauth/providers, gmail/youtube entries',
+      () async {
+    final HubOAuthFlow flow = HubOAuthFlow(
+      get: (String path) async => <String, dynamic>{
+        'providers': <Map<String, dynamic>>[
+          <String, dynamic>{'provider': 'notion', 'configured': true},
+          <String, dynamic>{'provider': 'gmail', 'configured': false},
+          <String, dynamic>{'provider': 'youtube', 'configured': true},
+        ],
+      },
+      post: (String path, Object? data) async => <String, dynamic>{},
+    );
+    expect(await flow.isConfigured('notion'), isTrue);
+    expect(await flow.isConfigured('gmail'), isFalse);
+    expect(hubOAuthProviderByConnectorId['gmail'], 'gmail');
+    expect(hubOAuthProviderByConnectorId['youtube'], 'youtube');
+    expect(hubOAuthProviderByConnectorId['google-workspace'],
+        'google_workspace');
   });
 
-  test('授权 URL 是官方端点 + 固定回调 + state', () {
-    final Uri url =
-        buildNotionAuthorizationUrl(clientId: 'cid', state: 'st');
-    expect(url.host, 'api.notion.com');
-    expect(url.path, '/v1/oauth/authorize');
-    expect(url.queryParameters['owner'], 'user');
-    expect(url.queryParameters['response_type'], 'code');
-    expect(url.queryParameters['redirect_uri'], notionRedirectUri);
-    expect(url.queryParameters['state'], 'st');
-  });
-
-  group('NotionTokens', () {
-    test('令牌包往返, 工作区名作账号标识', () {
-      const NotionTokens tokens = NotionTokens(
-        accessToken: 'at',
-        refreshToken: 'rt',
-        workspaceName: '我的工作区',
-        workspaceId: 'ws1',
-        botId: 'bot1',
-      );
-      final NotionTokens? parsed = NotionTokens.tryParse(tokens.toJsonString());
-      expect(parsed?.accessToken, 'at');
-      expect(parsed?.workspaceName, '我的工作区');
-    });
-
-    test('旧粘贴的裸令牌不是令牌包 (兼容并存)', () {
-      expect(NotionTokens.tryParse('secret_xxx'), isNull);
-    });
-
-    test('token 响应组装, 缺 access_token 抛错', () {
-      final NotionTokens tokens = notionTokensFromResponse(<String, dynamic>{
-        'access_token': 'at',
-        'workspace_name': 'W',
-      });
-      expect(tokens.workspaceName, 'W');
-      expect(() => notionTokensFromResponse(<String, dynamic>{}),
-          throwsA(isA<Exception>()));
-    });
+  test('Hub flow signIn polls bindings, no local token bundle', () async {
+    int polls = 0;
+    Uri? launched;
+    final HubOAuthFlow flow = HubOAuthFlow(
+      get: (String path) async {
+        if (path == '/oauth/providers') {
+          return <String, dynamic>{
+            'providers': <Map<String, dynamic>>[
+              <String, dynamic>{'provider': 'notion', 'configured': true},
+            ],
+          };
+        }
+        polls++;
+        return <String, dynamic>{
+          'bindings': polls < 2
+              ? <dynamic>[]
+              : <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'provider': 'notion',
+                    'account': 'ws-1',
+                    'connection_state': 'connected',
+                    'counts_as_connected': true,
+                  },
+                ],
+        };
+      },
+      post: (String path, Object? data) async => <String, dynamic>{
+        'authorize_url': 'https://api.notion.com/v1/oauth/authorize?x=1',
+      },
+      launchBrowser: (Uri url) async => launched = url,
+      pollInterval: const Duration(milliseconds: 1),
+    );
+    final HubOAuthBinding binding = await flow.signIn('notion');
+    expect(binding.account, 'ws-1');
+    expect(launched?.host, 'api.notion.com');
   });
 
   test('目录里 Notion 开一键登录, 粘贴备路保留', () {
@@ -71,8 +69,7 @@ void main() {
   });
 
   test('未配置时 signIn 明说未配置, 不假装能连', () async {
-    final NotionSignIn flow = NotionSignIn(
-        loadConfig: () async => NotionOAuthConfig.empty);
+    final NotionSignIn flow = NotionSignIn();
     expect(await flow.isConfigured(), isFalse);
     await expectLater(flow.signIn(), throwsA(isA<Exception>()));
   });
