@@ -140,6 +140,38 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
         '${two(local.hour)}:${two(local.minute)}';
   }
 
+  /// 到期状态一行: 已过期 (Hub 判定, 或到期时刻已过) 明说成员
+  /// 取不到、须填新有效期续期; expires_at 解析不出时用无日期版,
+  /// 绝不误报「永不过期」。未过期有到期时刻报剩余天数 (Hub 给的
+  /// days_remaining 优先, 缺失时本地按到期时刻向上取整); 无到期
+  /// 时刻才是永不过期。
+  String _expiryLabel(SecretEntry secret) {
+    final DateTime? expiresAt = secret.expiresAt;
+    if (secret.expired ||
+        (expiresAt != null && !expiresAt.isAfter(DateTime.now()))) {
+      return expiresAt == null
+          ? tr('已过期, 成员已取不到, 须填新有效期续期 (只更新值不恢复)。')
+          : trf('已过期 (到期 {0}), 成员已取不到, 须填新有效期续期 (只更新值不恢复)。',
+              <Object?>[_formatTime(expiresAt)]);
+    }
+    if (expiresAt == null) return tr('永不过期');
+    final int days = secret.daysRemaining ??
+        (expiresAt.difference(DateTime.now()).inMinutes / (60 * 24)).ceil();
+    return trf('还剩 {0} 天到期 ({1}), 到期前 7/3/1 天各提醒一次。',
+        <Object?>[days, _formatTime(expiresAt)]);
+  }
+
+  /// 有效期输入解析: 留空返回 null (新建=永不过期, 更新=保持
+  /// 原到期时间, 由调用方按场景解释); 1 到 3650 的整数原样
+  /// 返回; 非数字/小数/越界返回 -1 哨兵, 调用方据此报错不保存。
+  int? _parseValidityDays(String text) {
+    final String trimmed = text.trim();
+    if (trimmed.isEmpty) return null;
+    final int? days = int.tryParse(trimmed);
+    if (days == null || days < 1 || days > 3650) return -1;
+    return days;
+  }
+
   void _showError(Object e) {
     if (!mounted) return;
     final String message =
@@ -913,7 +945,6 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
             Text(
               <String>[
                 if (!secret.enabled) tr('已停用, 成员取不到'),
-                trf('版本 v{0}', <Object?>[secret.version]),
                 if (secret.lastAccessedAt != null)
                   trf('最近取用 {0} ({1})', <Object?>[
                     _formatTime(secret.lastAccessedAt),
@@ -1380,7 +1411,7 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  /// 轮换主密钥入口: Hub 把全部密钥 (含回收站与历史版本) 用当前
+  /// 轮换主密钥入口: Hub 把全部密钥用当前
   /// 主密钥重新加密。换主密钥前先在 Hub 配置新旧密钥, 再点这里。
   Future<void> _confirmRotate() async {
     final bool? confirmed = await showDialog<bool>(
@@ -1388,7 +1419,7 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
       builder: (BuildContext dialogContext) {
         return AlertDialog(
           title: Text(tr('轮换主密钥?')),
-          content: Text(tr('Hub 会把全部密钥 (含回收站和历史版本) 用当前主密钥重新加密。') +
+          content: Text(tr('Hub 会把全部密钥用当前主密钥重新加密。') +
               tr('换了主密钥时, 先确认 Hub 已配置新密钥和旧密钥, 再轮换; ') +
               tr('轮换后旧密钥即可移除。')),
           actions: <Widget>[
@@ -1410,10 +1441,9 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
           .read(apiClientProvider)
           .post('/secrets/rotate', data: <String, dynamic>{});
       final Object? failed = result['failed'];
-      _showMessage(trf('轮换完成: {0} 条, 历史版本 {1} 条, 失败 {2} 条。',
+      _showMessage(trf('轮换完成: {0} 条, 失败 {1} 条。',
           <Object?>[
             result['rotated'] ?? 0,
-            result['versions_rotated'] ?? 0,
             failed is List ? failed.length : 0,
           ]));
       await _load();
@@ -1786,7 +1816,7 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
       builder: (BuildContext dialogContext) {
         return AlertDialog(
           title: Text(trf('删除 {0}?', <Object?>[secret.name])),
-          content: Text(tr('删掉后先进入回收站, 成员取不到; 可在回收站恢复或彻底删除。')),
+          content: Text(tr('删掉后成员取不到, 无法恢复。')),
           actions: <Widget>[
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
