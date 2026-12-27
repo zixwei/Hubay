@@ -1,6 +1,11 @@
 // 英文字典: 键为中文原文 (含 {0} 占位符模板), 由中国旗舰模型批量翻译生成。
 // 缺译回退中文并记 missingTranslations, 清单见 docs/i18n-missing.md。
 const Map<String, String> kEnglishStrings = <String, String>{
+  '高级备选: 手动令牌 (24h) / 长期凭据': 'Advanced fallback: manual token (24h) / long-term credential',
+  '等待登录超时, 请重试': 'Sign-in timed out. Please try again.',
+  'Hub 没有返回授权地址, 请重试': 'The Hub did not return an authorize URL. Please try again.',
+  '未配置: 管理员尚未配置 notion OAuth, 暂不可连接': 'Not configured: an admin has not set up notion OAuth yet, so it cannot be connected',
+  '未配置: 管理员尚未配置 {0} OAuth, 暂不可连接': 'Not configured: an admin has not set up {0} OAuth yet, so it cannot be connected',
   '连接远程服务器': 'Connect to remote server',
   '连接远程服务器…': 'Connect to remote server…',
   '改为连接远程服务器 (高级)': 'Connect to a remote server instead (Advanced)',

@@ -6,7 +6,7 @@ glm-5p3 采纳), wuse exact-head 复核, xuse 验收, DO NOT MERGE.
 旧 secret 真轮换/重置属 R-01, 本 PR 不执行, 执行时另请主人批准.
 
 ## 定值 (逐项钉死)
-- provider 枚举 {notion, google}; state 256bit 只存 sha256 哈希, 过期 10min,
+- provider 枚举 {notion, google, google_workspace, gmail, youtube} (A类逻辑 provider 独立 binding/scope, 见 docs/oauth-plan.md C4); state 256bit 只存 sha256 哈希, 过期 10min,
   一次性原子消费 (单条 UPDATE ... WHERE consumed=0 AND expires_at>now,
   rowcount 判定, 并发重放只一胜).
 - PKCE S256, verifier 43-128 字符 [A-Za-z0-9-._~], 只存 verifier 哈希;

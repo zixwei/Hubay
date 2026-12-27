@@ -33,3 +33,5 @@ PR #317 的 Flutter 目录条目, 本文件只作官方出处与护栏记录,
 
 未实测项 (UNKNOWN): 五家均未用公测用户真账号做 OAuth 登录 +
 真实收发全程验证; Telegram/Zoom 官方 logo 文件待核。
+
+注: A类四家走后端授权, 见 docs/oauth-plan.md; 本文件五家维持本机口径。

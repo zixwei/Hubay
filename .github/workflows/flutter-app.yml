@@ -94,7 +94,12 @@ jobs:
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
           GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
           GOOGLE_WORKSPACE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_WORKSPACE_OAUTH_CLIENT_ID }}
+          GMAIL_OAUTH_CLIENT_ID: ${{ secrets.GMAIL_OAUTH_CLIENT_ID }}
+          YOUTUBE_OAUTH_CLIENT_ID: ${{ secrets.YOUTUBE_OAUTH_CLIENT_ID }}
+          NOTION_OAUTH_CLIENT_SECRET: ${{ secrets.NOTION_OAUTH_CLIENT_SECRET }}
           GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET }}
+          GMAIL_OAUTH_CLIENT_SECRET: ${{ secrets.GMAIL_OAUTH_CLIENT_SECRET }}
+          YOUTUBE_OAUTH_CLIENT_SECRET: ${{ secrets.YOUTUBE_OAUTH_CLIENT_SECRET }}
           NOTION_OAUTH_CLIENT_ID: ${{ secrets.NOTION_OAUTH_CLIENT_ID }}
         run: |
           function Section($id, $secret) {
@@ -107,7 +112,9 @@ jobs:
             }
           }
           $hasGoogle = $env:GOOGLE_OAUTH_CLIENT_ID -and $env:GOOGLE_OAUTH_CLIENT_SECRET
-          $hasWorkspace = $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_ID -and $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET
+          # A-class C1/C5: connector secret only in Hub backend env;
+          # installer receives google_workspace client_id only.
+          $hasWorkspace = $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_ID -or $env:GMAIL_OAUTH_CLIENT_ID -or $env:YOUTUBE_OAUTH_CLIENT_ID
           # P3 #b3lnso: Notion confidential client lives only on the Hub;
           # the installer never receives the Notion client secret again.
           $hasNotion = $env:NOTION_OAUTH_CLIENT_ID
@@ -115,11 +122,68 @@ jobs:
             $cfg = [ordered]@{
               "_说明" = "CI 生成: Google 桌面 OAuth 客户端 (项目 octopus-517503, 测试状态)。public client, 随安装包分发。"
               google = Section $env:GOOGLE_OAUTH_CLIENT_ID $env:GOOGLE_OAUTH_CLIENT_SECRET
-              google_workspace = Section $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_ID $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET
+              google_workspace = [ordered]@{ client_id = $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_ID; client_secret = "" }
+              gmail = [ordered]@{ client_id = $env:GMAIL_OAUTH_CLIENT_ID; client_secret = "" }
+              youtube = [ordered]@{ client_id = $env:YOUTUBE_OAUTH_CLIENT_ID; client_secret = "" }
               notion = [ordered]@{ client_id = $env:NOTION_OAUTH_CLIENT_ID; client_secret = "" }
             }
             $cfg | ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 flutter-app/assets/oauth_config.json
             Write-Host "oauth_config.json generated from repository secrets"
+            # B-C1 scan assertion: every connector section
+            # (google_workspace/gmail/youtube/notion) carries no
+            # client_secret, no refresh_token anywhere, and no
+            # known connector secret VALUE appears in the file.
+            # The google section is the pinned login-only
+            # exception (Hubay本体登录, desktop public client,
+            # PKCE): it must equal the login secret and must
+            # never equal a connector secret.
+            $raw = Get-Content -Raw flutter-app/assets/oauth_config.json
+            if ($raw -match "refresh_token") { throw "refresh_token in oauth_config.json" }
+            $parsed = $raw | ConvertFrom-Json
+            foreach ($sec in @("google_workspace", "gmail", "youtube", "notion")) {
+              if (-not $parsed.$sec) { throw "$sec section missing in oauth_config.json" }
+              if ($parsed.$sec.client_secret) { throw "$sec client_secret in oauth_config.json" }
+            }
+            # B-C1 r3: every connector provider secret is
+            # required for the scan; a single unset provider
+            # fails explicitly instead of passing vacuously
+            # for that provider.
+            # gmail/youtube are logical providers sharing the
+            # Google connector client (provider_config shared
+            # fallback); the repo configures no separate
+            # gmail/youtube secret, so their scan value falls
+            # back to the shared workspace connector secret.
+            # A separately configured secret takes precedence
+            # and is scanned; neither set still throws below.
+            $knownByProvider = [ordered]@{
+              google_workspace = $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET
+              gmail = if ($env:GMAIL_OAUTH_CLIENT_SECRET) { $env:GMAIL_OAUTH_CLIENT_SECRET } else { $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET }
+              youtube = if ($env:YOUTUBE_OAUTH_CLIENT_SECRET) { $env:YOUTUBE_OAUTH_CLIENT_SECRET } else { $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET }
+              notion = $env:NOTION_OAUTH_CLIENT_SECRET
+            }
+            foreach ($name in $knownByProvider.Keys) {
+              if (-not $knownByProvider[$name]) { throw "connector secret not configured for $name; scan must not pass vacuously (explicit skip is a failure)" }
+            }
+            $knownAll = @($knownByProvider.Values)
+            [byte[]]$cfgBytes = [IO.File]::ReadAllBytes("flutter-app/assets/oauth_config.json")
+            if ($null -eq $cfgBytes) { $cfgBytes = [byte[]]::new(0) }
+            # B-C1 r3: UTF16 at both byte alignments (offset
+            # 0 and offset 1), LE and BE; a secret embedded
+            # at an odd offset must not slip the scan.
+            # Offset-1 view via the GetString index/count
+            # overload, never a shifted byte[] variable:
+            # [byte[]]@() assigned through an if-expression
+            # enumerates to $null in PowerShell, and
+            # GetString($null) throws on empty/small files.
+            $utf16 = [Text.Encoding]::Unicode.GetString($cfgBytes) + [Text.Encoding]::BigEndianUnicode.GetString($cfgBytes)
+            if ($cfgBytes.Length -gt 1) {
+              $utf16 += [Text.Encoding]::Unicode.GetString($cfgBytes, 1, $cfgBytes.Length - 1) + [Text.Encoding]::BigEndianUnicode.GetString($cfgBytes, 1, $cfgBytes.Length - 1)
+            }
+            foreach ($known in $knownAll) {
+              if ($utf16.Contains($known)) { throw "known connector secret value (UTF16) in oauth_config.json" }
+              if ($known -and $raw.Contains($known)) { throw "known connector secret value in oauth_config.json" }
+              if ($known -and $parsed.google.client_secret -eq $known) { throw "google login section carries a connector secret" }
+            }
           } else {
             Write-Host "::warning::Google OAuth secrets not set; installer keeps placeholder config (login button disabled)"
           }
@@ -141,6 +205,53 @@ jobs:
         # 8000 被占时换端口、不重复启动、带密钥列 agent、建任务、内嵌 MCP 门面握手。
         shell: pwsh
         run: ./flutter-app/windows/hub_smoke.ps1 -HubDir flutter-app/build/windows/x64/runner/Release/hub
+      - name: Scan artifacts for connector secrets
+        # B-C1: known connector secret values must not appear in
+        # the Release tree (installer payload source) at all.
+        shell: pwsh
+        env:
+          GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET }}
+          GMAIL_OAUTH_CLIENT_SECRET: ${{ secrets.GMAIL_OAUTH_CLIENT_SECRET }}
+          YOUTUBE_OAUTH_CLIENT_SECRET: ${{ secrets.YOUTUBE_OAUTH_CLIENT_SECRET }}
+          NOTION_OAUTH_CLIENT_SECRET: ${{ secrets.NOTION_OAUTH_CLIENT_SECRET }}
+        run: |
+          # B-C1 r3: per-provider secret required, same as
+          # the config scan; one unset provider fails the
+          # artifact scan explicitly, never vacuously.
+          # gmail/youtube scan value: own secret if configured,
+          # else the shared workspace connector secret (same
+          # shared-client fallback as the config scan above);
+          # neither set still throws below.
+          $knownByProvider = [ordered]@{
+            google_workspace = $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET
+            gmail = if ($env:GMAIL_OAUTH_CLIENT_SECRET) { $env:GMAIL_OAUTH_CLIENT_SECRET } else { $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET }
+            youtube = if ($env:YOUTUBE_OAUTH_CLIENT_SECRET) { $env:YOUTUBE_OAUTH_CLIENT_SECRET } else { $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET }
+            notion = $env:NOTION_OAUTH_CLIENT_SECRET
+          }
+          foreach ($name in $knownByProvider.Keys) {
+            if (-not $knownByProvider[$name]) { throw "connector secret not configured for $name; scan must not pass vacuously (explicit skip is a failure)" }
+          }
+          $known = @($knownByProvider.Values)
+          $bad = @()
+          Get-ChildItem -Recurse -File flutter-app/build/windows/x64/runner/Release | ForEach-Object {
+            [byte[]]$bytes = [IO.File]::ReadAllBytes($_.FullName)
+            if ($null -eq $bytes) { $bytes = [byte[]]::new(0) }
+            # UTF16 both alignments (offset 0 and 1), LE+BE.
+            # Offset-1 view via the GetString index/count
+            # overload, never a shifted byte[] variable:
+            # [byte[]]@() assigned through an if-expression
+            # enumerates to $null in PowerShell, and
+            # GetString($null) throws on the empty/small
+            # files in the Release tree.
+            $text = [Text.Encoding]::ASCII.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::BigEndianUnicode.GetString($bytes)
+            if ($bytes.Length -gt 1) {
+              $text += [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1) + [Text.Encoding]::BigEndianUnicode.GetString($bytes, 1, $bytes.Length - 1)
+            }
+            foreach ($k in $known) { if ($text.Contains($k)) { $bad += $_.FullName } }
+            if ($text.Contains("refresh_token") -and $_.Name -eq "oauth_config.json") { $bad += $_.FullName }
+          }
+          if ($bad) { throw "connector secret value in artifacts: $($bad -join ', ')" }
+          Write-Host "artifact secret scan clean"
       - name: Upload Windows build
         # 真机测试要把编译好的程序交给主人在真 Windows 机上直接跑, CI
         # 只验编译不留产物是不够的; 上传整个 Release 文件夹 (exe +

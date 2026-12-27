@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/api_client.dart';
 import '../core/google_oauth.dart';
 import '../core/notion_oauth.dart';
 import '../core/third_party_connectors.dart';
@@ -81,6 +82,21 @@ class _ThirdPartyConnectorsSectionState
     ThirdPartyConnection connection, {
     bool pasteExpanded = false,
   }) async {
+    // B-WIRE/C5 r2: grey state comes from Hub
+    // GET /oauth/providers for every A-class entry (notion /
+    // gmail / youtube / google-workspace), never from a
+    // bundled local config. Unconfigured greys the button.
+    final String? hubProvider =
+        hubOAuthProviderByConnectorId[connection.def.id];
+    bool oauthConfigured = true;
+    if (hubProvider != null) {
+      oauthConfigured = await HubOAuthFlow.fromApi(
+              ref.read(apiClientProvider))
+          .isConfigured(hubProvider);
+    } else if (connection.def.googleSignIn) {
+      oauthConfigured = await GoogleWorkspaceSignIn().isConfigured();
+    }
+    if (!mounted) return;
     final ({String key, String accountLabel, bool googleLogin, bool notionLogin})?
         result = await showDialog<
             ({String key, String accountLabel, bool googleLogin, bool notionLogin})>(
@@ -90,20 +106,19 @@ class _ThirdPartyConnectorsSectionState
                 def: connection.def,
                 again: connection.connected,
                 pasteExpanded: pasteExpanded,
+                oauthConfigured: oauthConfigured,
               ),
         );
     if (result == null || !mounted) return;
     setState(() => _busyIds.add(connection.def.id));
     try {
-      if (result.notionLogin) {
-        // Notion 一键登录: 浏览器选工作区 -> 令牌包存本机, 按工作区名
-        // 分条目, 再连第二个工作区不会覆盖第一个; 旧粘贴令牌条目保留。
-        final NotionTokens tokens = await NotionSignIn().signIn();
-        await ref.read(thirdPartyConnectorStoreProvider).connectVerified(
-              connection.def,
-              tokens.toJsonString(),
-              label: tokens.workspaceName,
-            );
+      if (hubProvider != null &&
+          (result.notionLogin || result.googleLogin)) {
+        // A-class Hub flow (notion/gmail/youtube/workspace):
+        // binding lands on the Hub; no secret/refresh/token
+        // bundle is stored on this client.
+        await HubOAuthFlow.fromApi(ref.read(apiClientProvider))
+            .signIn(hubProvider);
       } else if (result.googleLogin) {
         // Google 一键登录: 浏览器选账号 -> 令牌包存本机, 按邮箱分条目,
         // 再连第二个 Google 账号不会覆盖第一个。Gmail 只申请 Gmail
@@ -812,6 +827,7 @@ class ConnectorConnectDialog extends StatefulWidget {
     this.again = false,
     this.askAccountLabel = false,
     this.pasteExpanded = false,
+    this.oauthConfigured = true,
   });
 
   final ThirdPartyConnectorDef def;
@@ -824,6 +840,10 @@ class ConnectorConnectDialog extends StatefulWidget {
 
   /// 一键登录失败后重开时直接展开粘贴备路。
   final bool pasteExpanded;
+
+  /// A-class C5: false greys the login button with explicit
+  /// unconfigured wording; paste fallback stays available.
+  final bool oauthConfigured;
 
   @override
   State<ConnectorConnectDialog> createState() => _ConnectDialogState();
@@ -967,18 +987,31 @@ class _ConnectDialogState extends State<ConnectorConnectDialog> {
                 if (widget.def.hasOneClickLogin) ...<Widget>[
                   const SizedBox(height: 16),
                   FilledButton.icon(
-                    onPressed: () => Navigator.of(context).pop((
+                    onPressed: widget.oauthConfigured
+                        ? () => Navigator.of(context).pop((
                       key: '',
                       accountLabel: '',
-                      googleLogin: widget.def.googleSignIn,
-                      notionLogin: widget.def.notionSignIn,
-                    )),
+                              googleLogin: widget.def.googleSignIn,
+                              notionLogin: widget.def.notionSignIn,
+                            ))
+                        : null,
                     icon: const Icon(Icons.login, size: 18),
                     label: Text(widget.def.notionSignIn
                         ? tr('用 Notion 登录连接')
                         : tr('用 Google 登录连接')),
                   ),
+                  if (!widget.oauthConfigured) ...<Widget>[
+                    const SizedBox(height: 8),
+                    Text(
+                      trf('未配置: 管理员尚未配置 {0} OAuth, 暂不可连接',
+                          <Object?>[widget.def.name]),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                   const SizedBox(height: 8),
+                  // Fill-key collapsed by default (C5 advanced
+                  // fallback): manual token / advanced credential
+                  // are labelled as such, never as connected.
                   // 粘贴降高级折叠: 默认只露一键登录。
                   TextButton.icon(
                     onPressed: () =>
@@ -987,7 +1020,7 @@ class _ConnectDialogState extends State<ConnectorConnectDialog> {
                       _showPaste ? Icons.expand_less : Icons.expand_more,
                       size: 18,
                     ),
-                    label: Text(tr('高级: 粘贴令牌')),
+                    label: Text(tr('高级备选: 手动令牌 (24h) / 长期凭据')),
                   ),
                 ],
                 if (_showPaste) ...<Widget>[
