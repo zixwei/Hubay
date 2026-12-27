@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:dio/dio.dart' show DioExceptionType;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:crypto/crypto.dart';
 import 'package:octopus/main.dart'
@@ -7,11 +8,17 @@ import 'package:octopus/main.dart'
         UpdateService,
         installerSha256Error,
         isValidSha256,
+        isRetryableUpdateDownloadError,
         kUpdateAutoRetryAfter,
+        kUpdateDownloadMaxAttempts,
+        parseContentRange,
+        parseUpdateMirrors,
         kUpdateCheckInterval,
         shouldAutoDownloadUpdate,
         takeUpdateErrorSentinel,
         updateInstallerBatch,
+        updateDownloadRetryDelay,
+        updateDownloadUrlForAttempt,
         updateManifestUrlAt,
         updateManifestUrlsAt;
 
@@ -198,5 +205,83 @@ void main() {
 
   test('复查间隔有界: 长开不重启至多 30 分钟发现新版', () {
     expect(kUpdateCheckInterval, const Duration(minutes: 30));
+  });
+
+  group('安装包下载续传/重试 (2026-12-27 连接头前断开)', () {
+    test('重试判定: 连接抖动/超时/429/5xx/416 重试, 证书/取消/404 不重试', () {
+      expect(isRetryableUpdateDownloadError(
+          DioExceptionType.connectionError, null), isTrue);
+      expect(isRetryableUpdateDownloadError(
+          DioExceptionType.unknown, null), isTrue);
+      expect(isRetryableUpdateDownloadError(
+          DioExceptionType.receiveTimeout, null), isTrue);
+      expect(isRetryableUpdateDownloadError(
+          DioExceptionType.badResponse, 429), isTrue);
+      expect(isRetryableUpdateDownloadError(
+          DioExceptionType.badResponse, 503), isTrue);
+      expect(isRetryableUpdateDownloadError(
+          DioExceptionType.badResponse, 416), isTrue);
+      expect(isRetryableUpdateDownloadError(
+          DioExceptionType.badResponse, 404), isFalse);
+      expect(isRetryableUpdateDownloadError(
+          DioExceptionType.badCertificate, null), isFalse);
+      expect(isRetryableUpdateDownloadError(
+          DioExceptionType.cancel, null), isFalse);
+    });
+
+    test('退避: 1/2/4/8 秒封顶, Retry-After 优先且封顶 30 秒', () {
+      expect(updateDownloadRetryDelay(1), const Duration(seconds: 1));
+      expect(updateDownloadRetryDelay(2), const Duration(seconds: 2));
+      expect(updateDownloadRetryDelay(3), const Duration(seconds: 4));
+      expect(updateDownloadRetryDelay(4), const Duration(seconds: 8));
+      expect(updateDownloadRetryDelay(9), const Duration(seconds: 8));
+      expect(updateDownloadRetryDelay(1, retryAfter: '5'),
+          const Duration(seconds: 5));
+      expect(updateDownloadRetryDelay(1, retryAfter: '999'),
+          const Duration(seconds: 30));
+      expect(updateDownloadRetryDelay(1, retryAfter: 'junk'),
+          const Duration(seconds: 1));
+    });
+
+    test('地址链: 前两次主源, 之后依次镜像, 无镜像始终主源', () {
+      const List<String> urls = <String>['https://a/x.exe', 'https://b/x.exe', 'https://c/x.exe'];
+      expect(updateDownloadUrlForAttempt(urls, 1), 'https://a/x.exe');
+      expect(updateDownloadUrlForAttempt(urls, 2), 'https://a/x.exe');
+      expect(updateDownloadUrlForAttempt(urls, 3), 'https://b/x.exe');
+      expect(updateDownloadUrlForAttempt(urls, 4), 'https://c/x.exe');
+      expect(updateDownloadUrlForAttempt(urls, 5), 'https://c/x.exe');
+      expect(updateDownloadUrlForAttempt(
+          const <String>['https://a/x.exe'], 5), 'https://a/x.exe');
+      expect(kUpdateDownloadMaxAttempts, 5);
+    });
+
+    test('镜像解析: 只收 https 字符串, 去重, 坏格式丢弃', () {
+      expect(parseUpdateMirrors(null), isEmpty);
+      expect(parseUpdateMirrors('https://a/x.exe'), isEmpty);
+      expect(
+          parseUpdateMirrors(<dynamic>[
+            'https://a/x.exe',
+            'http://insecure/x.exe',
+            42,
+            'https://a/x.exe',
+            'https://b/x.exe',
+          ]),
+          <String>['https://a/x.exe', 'https://b/x.exe']);
+    });
+
+    test('Content-Range 解析: 206/416/星号总长/畸形', () {
+      final r = parseContentRange('bytes 1024-2047/52502430');
+      expect(r?.start, 1024);
+      expect(r?.end, 2047);
+      expect(r?.total, 52502430);
+      final done = parseContentRange('bytes */52502430');
+      expect(done?.start, isNull);
+      expect(done?.total, 52502430);
+      expect(parseContentRange('bytes 0-1023/*')?.total, isNull);
+      expect(parseContentRange(null), isNull);
+      expect(parseContentRange('bytes junk'), isNull);
+      expect(parseContentRange('bytes 2048-1024/52502430'), isNull);
+      expect(parseContentRange('bytes 0-52502430/52502430'), isNull);
+    });
   });
 }

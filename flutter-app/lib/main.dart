@@ -2183,13 +2183,17 @@ class _AuroraPainter extends CustomPainter {
 /// 版本清单 (§4.12)。清单格式由 xuse 建立; 本端只读这几个键,
 /// 键名为暂定, 须与实际清单对齐: version / notes / windows_url / windows_size_mb。
 class UpdateInfo {
-  const UpdateInfo({required this.version, required this.notes, required this.url, this.sizeMb, this.sha256});
+  const UpdateInfo({required this.version, required this.notes, required this.url, this.sizeMb, this.sha256, this.mirrors = const <String>[]});
 
   final String version;
   final String notes;
   final String url;
   final String? sizeMb;
   final String? sha256;
+
+  /// 清单可选的安装包镜像地址 (windows_mirrors): 主源连续失败后
+  /// 依次试; 无论哪路下的包都必须过同一 sha256 校验才安装。
+  final List<String> mirrors;
 }
 
 enum UpdateState { idle, checking, upToDate, available, notFound, downloading, ready, failed }
@@ -2216,6 +2220,88 @@ List<String> updateManifestUrlsAt(DateTime now) => <String>[
       kUpdateManifestUrl,
       kUpdateManifestFallbackUrl,
     ];
+
+/// 安装包下载最多自动尝试几次 (含断点续传与镜像切换)。
+/// 根因 (2026-12-27 用户截图): GitHub Release 重定向到
+/// release-assets 后连接在响应头前被关 (Connection closed before
+/// full header), 旧逻辑单次下载、失败删文件, 一次抖动整包重来。
+const int kUpdateDownloadMaxAttempts = 5;
+
+/// 第 attempt 次 (1 起) 下载用哪个地址: 前两次主源, 之后依次
+/// 试镜像, 镜像用完停在最后一个; 无镜像始终主源。
+String updateDownloadUrlForAttempt(List<String> urls, int attempt) {
+  if (urls.length <= 1 || attempt <= 2) return urls.first;
+  final int idx = attempt - 2;
+  return urls[idx < urls.length ? idx : urls.length - 1];
+}
+
+/// 清单 windows_mirrors 解析: 只收 https 字符串, 去重保序;
+/// 格式不对的条目丢弃, 不让坏清单挡住主源下载。
+List<String> parseUpdateMirrors(dynamic raw) {
+  if (raw is! List) return const <String>[];
+  final List<String> out = <String>[];
+  for (final dynamic item in raw) {
+    if (item is String &&
+        item.startsWith('https://') &&
+        !out.contains(item)) {
+      out.add(item);
+    }
+  }
+  return out;
+}
+
+/// 下载失败后等多久再试: 服务器给了 Retry-After (秒) 就按它
+/// (封顶 30 秒), 否则 1/2/4/8 秒指数退避。
+Duration updateDownloadRetryDelay(int failedAttempt, {String? retryAfter}) {
+  final int? ra = int.tryParse((retryAfter ?? '').trim());
+  if (ra != null && ra > 0) {
+    return Duration(seconds: ra > 30 ? 30 : ra);
+  }
+  final int shift = failedAttempt - 1;
+  return Duration(seconds: shift >= 3 ? 8 : 1 << shift);
+}
+
+/// 哪些下载错误值得自动重试: 连接层抖动 (含响应头前断开)、
+/// 超时、限流与服务器 5xx、416 (本地 .part 与服务器总长对不上,
+/// 删掉重下); 证书错、取消、其他 4xx 不重试。
+bool isRetryableUpdateDownloadError(DioExceptionType type, int? statusCode) {
+  switch (type) {
+    case DioExceptionType.connectionTimeout:
+    case DioExceptionType.sendTimeout:
+    case DioExceptionType.receiveTimeout:
+    case DioExceptionType.transformTimeout:
+    case DioExceptionType.connectionError:
+    case DioExceptionType.unknown:
+      return true;
+    case DioExceptionType.badResponse:
+      return statusCode == 408 ||
+          statusCode == 416 ||
+          statusCode == 425 ||
+          statusCode == 429 ||
+          (statusCode != null && statusCode >= 500);
+    case DioExceptionType.badCertificate:
+    case DioExceptionType.cancel:
+      return false;
+  }
+}
+
+/// 解析 Content-Range: `bytes start-end/total` 或 416 的
+/// `bytes */total`; total 为 * 时为 null; 格式不对返回 null。
+({int? start, int? end, int? total})? parseContentRange(String? value) {
+  if (value == null) return null;
+  // 206 是 bytes start-end/total, 416 是 bytes */total (无横杠)。
+  final RegExpMatch? m =
+      RegExp(r'^bytes (?:(\d+)-(\d+)|\*)/(\d+|\*)$')
+          .firstMatch(value.trim());
+  if (m == null) return null;
+  int? num(String? v) => v == null || v == '*' ? null : int.tryParse(v);
+  final int? start = num(m.group(1));
+  final int? end = num(m.group(2));
+  final int? total = num(m.group(3));
+  if (start != null && end != null && end < start) return null;
+  if (total != null && end != null && end >= total) return null;
+  return (start: start, end: end, total: total);
+}
 
 bool shouldAutoDownloadUpdate({
   required String version,
@@ -2439,6 +2525,9 @@ class UpdateService extends ChangeNotifier {
         url: url,
         sizeMb: size?.toString(),
         sha256: readString(m, 'windows_sha256'),
+        mirrors: parseUpdateMirrors(m['windows_mirrors'])
+            .where((String u) => u != url)
+            .toList(),
       );
       _set(UpdateState.available);
       if (autoDownload) {
@@ -2478,32 +2567,71 @@ class UpdateService extends ChangeNotifier {
   }
 
   /// 下载安装包; installNow = 下载完立即运行安装器并退出 (重启生效),
-  /// 否则记下路径, 下次启动时安装。失败保留旧版、报原因、不自动重试。
+  /// 否则记下路径, 下次启动时安装。
+  ///
+  /// 断点续传 + 自动重试 (2026-12-27 用户截图根因): 下载写
+  /// `<name>.part`, 连接在响应头前被关/中途断开时保留已下部分,
+  /// 退避后带 Range 续传 (服务器回 200 不认 Range 就截断重下,
+  /// 206 起点对不上删 .part 重下, 416 且总长相等视为已下完);
+  /// 主源连续失败后试清单镜像。全部尝试失败也保留 .part, 用户
+  /// 点"立即更新"从断点继续, 不整包重来。sha256 校验不过删
+  /// .part; 若这次是续传拼的包, 再整包重下一次防拼错。
   Future<void> download({required bool installNow, VoidCallback? beforeInstall}) async {
     final UpdateInfo? info = available;
     if (info == null) return;
+    error = null;
     _set(UpdateState.downloading);
+    progress = null;
     String? path;
+    String? partPath;
     try {
       final String name = Uri.parse(info.url).pathSegments.isEmpty
           ? 'agent_fleet_setup.exe'
           : Uri.parse(info.url).pathSegments.last;
       path = '${Directory.systemTemp.path}${Platform.pathSeparator}$name';
-      final Response<dynamic> res = await _dio.download(
-        info.url,
-        path,
-        onReceiveProgress: (int r, int t) {
-          progress = t > 0 ? r / t : null;
-          notifyListeners();
-        },
-      );
-      final String? bad = await _verifyInstaller(File(path), info, res);
-      if (bad != null) {
-        await _deleteQuietly(path);
-        error = bad;
-        _set(UpdateState.failed);
-        return;
+      partPath = '$path.part';
+      final List<String> urls = <String>[info.url, ...info.mirrors];
+      bool resumed = false;
+      bool restartedAfterSha = false;
+      bool complete = false;
+      for (int attempt = 1;
+          attempt <= kUpdateDownloadMaxAttempts && !complete;
+          attempt++) {
+        final String url = updateDownloadUrlForAttempt(urls, attempt);
+        try {
+          final ({String? contentType, bool resumed}) got =
+              await _downloadOnce(url, partPath);
+          resumed = resumed || got.resumed;
+          final String? bad =
+              await _verifyInstaller(File(partPath), info, got.contentType);
+          if (bad != null) {
+            await _deleteQuietly(partPath);
+            if (resumed && !restartedAfterSha &&
+                attempt < kUpdateDownloadMaxAttempts) {
+              // 续传拼出的包校验不过: 可能是断点处拼错, 整包重下一次。
+              restartedAfterSha = true;
+              resumed = false;
+              continue;
+            }
+            error = bad;
+            _set(UpdateState.failed);
+            return;
+          }
+          complete = true;
+        } on DioException catch (e) {
+          if (!isRetryableUpdateDownloadError(e.type, e.response?.statusCode) ||
+              attempt >= kUpdateDownloadMaxAttempts) {
+            rethrow;
+          }
+          await Future<void>.delayed(updateDownloadRetryDelay(
+            attempt,
+            retryAfter: e.response?.headers.value('retry-after'),
+          ));
+        }
       }
+      // 校验通过才把 .part 转正; 转正前旧安装包不算数。
+      await _deleteQuietly(path);
+      await File(partPath).rename(path);
       if (installNow) {
         await PrefsStore.markUpdateLaunched(info.version);
         beforeInstall?.call();
@@ -2526,19 +2654,129 @@ class UpdateService extends ChangeNotifier {
       }
       await PrefsStore.writePendingInstaller(path, info.version, info.sha256);
       _set(UpdateState.ready);
-    } on DioException catch (e) {
-      await _deleteQuietly(path);
-      error = e.type == DioExceptionType.connectionTimeout ||
-              e.type == DioExceptionType.receiveTimeout ||
-              e.type == DioExceptionType.sendTimeout
-          ? tr('下载超时, 请检查网络后重试')
-          : trf('下载失败: {0}', <Object?>[e.message ?? e.type.name]);
+    } on DioException catch (_) {
+      // 保留 .part: 下次点"立即更新"带 Range 从断点继续。
+      final bool hasPart = partPath != null &&
+          await File(partPath).exists() &&
+          await File(partPath).length() > 0;
+      error = hasPart
+          ? tr('下载中断, 已保留已下载部分, 点"立即更新"继续下载')
+          : trf('下载失败 (已自动重试 {0} 次), 请检查网络后点"立即更新"重试',
+              <Object?>[kUpdateDownloadMaxAttempts]);
+      _set(UpdateState.failed);
+    } on FileSystemException catch (_swE, _swSt) {
+      logSwallowed('main.dart', _swE, _swSt);
+      // 磁盘写失败重试没用; .part 保留, 腾出空间后可续传。
+      error = tr('下载失败: 无法写入临时文件, 请检查磁盘空间后重试');
       _set(UpdateState.failed);
     } catch (e) {
-      await _deleteQuietly(path);
       error = e.toString();
       _set(UpdateState.failed);
     }
+  }
+
+  /// 单次下载尝试: 有 .part 就带 Range 续传。返回内容类型与
+  /// 本次是否续传。流中途断开抛 DioException (可重试), 已写
+  /// 字节留在 .part 里, 下次以文件实际长度为续传起点。
+  Future<({String? contentType, bool resumed})> _downloadOnce(
+      String url, String partPath) async {
+    final File part = File(partPath);
+    final int offset = await part.exists() ? await part.length() : 0;
+    final Response<ResponseBody> res = await _dio.get<ResponseBody>(
+      url,
+      options: Options(
+        responseType: ResponseType.stream,
+        headers: offset > 0
+            ? <String, String>{'Range': 'bytes=$offset-'}
+            : null,
+        // 416 自己处理 (已下完/总长对不上), 其余非 2xx 照常抛。
+        validateStatus: (int? s) =>
+            s != null && ((s >= 200 && s < 300) || s == 416),
+      ),
+    );
+    final String? contentType = res.headers.value(Headers.contentTypeHeader);
+    if (res.statusCode == 416) {
+      final ({int? start, int? end, int? total})? range =
+          parseContentRange(res.headers.value('content-range'));
+      if (offset > 0 && range?.total == offset) {
+        return (contentType: contentType, resumed: true);
+      }
+      await _deleteQuietly(partPath);
+      throw DioException(
+        requestOptions: res.requestOptions,
+        response: res,
+        type: DioExceptionType.badResponse,
+        message: 'range not satisfiable',
+      );
+    }
+    final bool append = res.statusCode == 206 && offset > 0;
+    int? total;
+    if (append) {
+      final ({int? start, int? end, int? total})? range =
+          parseContentRange(res.headers.value('content-range'));
+      if (range == null || range.start != offset) {
+        // 续传起点对不上: 拼下去必坏, 删 .part 让下次整包重下。
+        await _deleteQuietly(partPath);
+        throw DioException(
+          requestOptions: res.requestOptions,
+          response: res,
+          type: DioExceptionType.connectionError,
+          message: 'content-range start mismatch',
+        );
+      }
+      total = range.total;
+    } else {
+      // 200 = 服务器不认 Range (或首次下载): 截断从头写。
+      total = int.tryParse(
+          res.headers.value(Headers.contentLengthHeader) ?? '');
+    }
+    int received = append ? offset : 0;
+    double lastNotified = -1;
+    final IOSink sink =
+        part.openWrite(mode: append ? FileMode.append : FileMode.write);
+    try {
+      await for (final List<int> chunk in res.data!.stream) {
+        sink.add(chunk);
+        received += chunk.length;
+        progress = total != null && total > 0 ? received / total : null;
+        // 进度通知节流: 每涨 1% 才刷 UI, 不让小分片刷爆重建。
+        if (progress == null || (progress! - lastNotified).abs() >= 0.01) {
+          lastNotified = progress ?? -1;
+          notifyListeners();
+        }
+      }
+      await sink.flush();
+    } on FileSystemException {
+      rethrow;
+    } on DioException {
+      rethrow;
+    } catch (e) {
+      // 流层断开 (含响应头后连接被关) 统一成可重试的连接错误。
+      throw DioException(
+        requestOptions: res.requestOptions,
+        type: DioExceptionType.connectionError,
+        error: e,
+        message: e.toString(),
+      );
+    } finally {
+      await sink.close();
+    }
+    if (total != null && received < total) {
+      throw DioException(
+        requestOptions: res.requestOptions,
+        type: DioExceptionType.connectionError,
+        message: 'incomplete download: $received/$total',
+      );
+    }
+    if (total != null && received > total) {
+      await _deleteQuietly(partPath);
+      throw DioException(
+        requestOptions: res.requestOptions,
+        type: DioExceptionType.connectionError,
+        message: 'download larger than content-length',
+      );
+    }
+    return (contentType: contentType, resumed: append);
   }
 
   Future<void> _deleteQuietly(String? path) async {
@@ -2553,9 +2791,7 @@ class UpdateService extends ChangeNotifier {
   /// 且须 64 位 hex 并与文件一致, 缺失/格式错/不一致一律拒绝,
   /// 不再用大小兜底。返回 null 表示通过, 否则返回失败原因。
   Future<String?> _verifyInstaller(
-      File file, UpdateInfo info, Response<dynamic> res) async {
-    final String? contentType =
-        res.headers.value(Headers.contentTypeHeader);
+      File file, UpdateInfo info, String? contentType) async {
     if (contentType != null &&
         contentType.toLowerCase().contains('text/html')) {
       return tr('下载的文件是网页不是安装器, 请检查更新地址');
