@@ -95,27 +95,11 @@ def test_connector_noop_status_writes_no_event(client):
     assert len(_rows("tenant-a", "connector.status.changed")) == 1
 
 
-def test_budget_limit_cost_pause_emit_events(client):
-    db.set_budget_limit("tenant-a", 100)
-    db.insert_budget_event("tenant-a", "cost", task_id="t1", amount_cents=40, usage_after_cents=40, limit_cents=100)
-    db.insert_budget_event("tenant-a", "pause", task_id="t2", amount_cents=0, usage_after_cents=120, limit_cents=100)
-    rows = _rows("tenant-a", "budget.")
-    assert [r["event_type"] for r in rows] == ["budget.limit.changed", "budget.cost", "budget.pause"]
-    assert json.loads(rows[0]["envelope_json"])["payload"] == {"tenant_id": "tenant-a", "limit_cents": 100}
-    cost = json.loads(rows[1]["envelope_json"])["payload"]
-    assert cost["amount_cents"] == 40 and cost["usage_after_cents"] == 40
-    assert _rows("tenant-b", "") == []
 
 
-def test_budget_events_reach_rest_catchup_with_outbox_type(client):
-    db.set_budget_limit("tenant-a", 100)
-    body = client.get("/events", headers={"X-API-Key": KEY_A}).json()
-    assert [(e["event_type"], e["seq"]) for e in body["events"]] == [("budget.limit.changed", 1)]
 
 
-def test_existing_budget_and_connector_responses_unchanged(client):
+def test_existing_connector_responses_unchanged(client):
     h = {"X-API-Key": KEY_A}
     created = client.post("/connectors", json=_connector(), headers=h).json()
     assert created["connector_id"] == "conn-1" and created["status"] == "Pending"
-    summary = client.get("/budgets/tenant-a", headers=h).json()
-    assert set(summary) == {"tenant_id", "usage_cents", "limit_cents", "remaining_cents"}

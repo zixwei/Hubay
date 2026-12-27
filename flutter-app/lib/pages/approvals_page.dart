@@ -942,8 +942,6 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
   /// 大白话后果说明: 只覆盖已知操作, 其余按"操作 + 目标"如实描述, 不编后果。
   String _consequence(Approval a) {
     switch (a.operation) {
-      case 'budget.limit.set':
-        return trf('批准后, 可以把租户 {0} 的预算限额改成申请里的金额。', <Object?>[a.target]);
       case _actionCardOperation:
         final FleetActionCard? card = _fleet.cardForApproval(a.approvalId);
         final String what = card?.action ?? a.reason;

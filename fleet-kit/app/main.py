@@ -45,21 +45,6 @@ Endpoints (all except /health require X-API-Key; /ops/* take the operator key):
        recipient confirms delivery (formal T01 acceptance; idempotent)
   GET  /tasks/{id}/messages list messages for a task (each carries its receipt, if any)
   GET  /tasks/{id}/correlation T09: messages/receipts/status vs. audit entries
-  GET  /budgets/{tenant_id}    T10: usage / limit / remaining (USD cents)
-  PUT  /budgets/{tenant_id}/limit
-       T10: set the tenant's budget LIMIT (tenant admin or operator)
-  GET  /budgets/{tenant_id}/events
-       T10: cost and pause records
-  GET  /costs/summary       cost ledger dispatch view: per-agent burn
-                            by tier (hub_measured verified / self_reported
-                            unverified / subscription fixed), quota
-                            remaining, avg per task, cheapest first
-  GET  /costs               ledger entries (filter agent_id / tier)
-  POST /costs               record one entry; agent keys may only
-                            self-report their own spend (unverified),
-                            hub_measured/subscription are tenant-only
-  PUT  /costs/agents/{id}/profile
-                            tenant sets quota + subscription fixed cost
   GET  /capabilities        static capability table + response tier
                             (realtime/near_realtime/daily) per member
   GET  /agents/{id}/hub-identity
@@ -324,7 +309,6 @@ from app import a2a_push
 from app import agent_card
 from app import artifacts as artifact_service
 from app import sandbox as sandbox_service
-from app import budgets as budget_service
 from app import jws as jws_lib
 from app import observability as audit
 from app.observability.denials import DenialLimiter
@@ -360,7 +344,6 @@ from app import secret_vault as vault_service
 from app import oauth_hub as oauth_service
 from app import search as search_service
 from app import memory_store as memory_service
-from app import cost_ledger as cost_service
 from app import api_adapter as adapter_service
 from app import auto_skill
 from app import skillpedia as skillpedia_service
@@ -745,18 +728,32 @@ async def _csp_report(request: Request):
 
 app.add_middleware(_OAuthHeadersMiddleware)
 from app.routers import adapters as _adapters_router
-from app.routers import costs as _costs_router
 from app.routers import dispatch_score as _dispatch_score_router
 from app.routers import inbox as _inbox_router
 from app.routers import plugins as _plugins_router
 
-app.include_router(_costs_router.router)
 app.include_router(_inbox_router.router)
 app.include_router(_dispatch_score_router.router)
 app.include_router(_adapters_router.router)
 app.include_router(_plugins_router.router)
-from app.routers.costs import _cost_call  # noqa: E402,F401  (fleet deliver path)
 logger = logging.getLogger("agent_fleet_hub")
+
+
+def _assert_member_can_accept(tenant_id, agent_id):
+    """Member-state dispatch gate (suspended/pending), kept after
+    ledger removal; quota gating is gone with the cost tables.
+    Unknown agents are the caller's existence check."""
+    if not agent_id:
+        return
+    row = db.get_agent(agent_id, tenant_id=tenant_id)
+    if row is None:
+        return
+    reason = {"Suspended": "成员已停用", "Pending": "成员待批准"}.get(
+        row.get("status"))
+    if reason:
+        raise HTTPException(
+            status_code=400,
+            detail=f"成员 {agent_id} 现在不能接活: {reason}")
 
 # #yahj8m B1 wiring: JSON log formatter installed (sanitize in
 # formatter), alert sender = audit system.notice record + wake
@@ -3336,20 +3333,9 @@ def create_task(body: TaskIn, request: Request,
     # message, no metering). The task id is generated here so the pause event
     # and the task (when created) share it; the 403 response header echoes
     # the trace id so callers can correlate the pause event.
-    if body.task_class not in budget_service.TASK_CLASSES:
+    if body.task_class not in ("REQUIRED", "NON_ESSENTIAL"):
         raise HTTPException(status_code=400, detail="invalid task_class")
     task_id = str(uuid.uuid4())
-    trace_id = budget_service.new_trace_id()
-    try:
-        budget_service.check_allowed_or_raise(
-            tenant_id, body.task_class, work_kind=body.work_kind,
-            task_id=task_id, trace_id=trace_id,
-        )
-    except budget_service.BudgetExceeded:
-        raise HTTPException(
-            status_code=403, detail="budget_exceeded",
-            headers={"X-Trace-Id": trace_id},
-        )
     # #k0v13z (design §2.4): a retried dispatch (same tenant + same key)
     # returns the original task with stored=false -- after every gate
     # above has passed, so the gates are never bypassed. Lookup is scoped
@@ -3373,10 +3359,7 @@ def create_task(body: TaskIn, request: Request,
     # Server-side can_accept gate (quota window / suspended / pending):
     # the UI validator is only a hint, API/CLI dispatch is blocked here.
     # Idempotent retries returned above never reach this gate.
-    try:
-        cost_service.assert_can_accept(tenant_id, body.agent_id)
-    except cost_service.CostError_ as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.message)
+    _assert_member_can_accept(tenant_id, body.agent_id)
     consumed_approval = None
     # Auto-skill injection (#311) runs after the CONFIRM gate above so a
     # refused approval never triggers a Skillpedia search; the approval
@@ -3611,20 +3594,9 @@ def create_batch(body: BatchTaskIn, auth=Depends(require_task_auth)):
             except orchestration.DispatchDenied as exc:
                 raise HTTPException(status_code=exc.status,
                                     detail=exc.detail)
-        if subtask.task_class not in budget_service.TASK_CLASSES:
+        if subtask.task_class not in ("REQUIRED", "NON_ESSENTIAL"):
             raise HTTPException(status_code=400, detail="invalid task_class")
         task_id = str(uuid.uuid4())
-        trace_id = budget_service.new_trace_id()
-        try:
-            budget_service.check_allowed_or_raise(
-                tenant_id, subtask.task_class, work_kind=subtask.work_kind,
-                task_id=task_id, trace_id=trace_id,
-            )
-        except budget_service.BudgetExceeded:
-            raise HTTPException(
-                status_code=403, detail="budget_exceeded",
-                headers={"X-Trace-Id": trace_id},
-            )
         existing = orchestration.db.get_agent(subtask.agent_id, tenant_id=tenant_id)
         if not existing:
             raise HTTPException(status_code=400, detail=f"agent {subtask.agent_id} not found")
@@ -3644,11 +3616,7 @@ def create_batch(body: BatchTaskIn, auth=Depends(require_task_auth)):
                 tenant_id, subtask.client_idempotency_key)
             if subtask.client_idempotency_key else None)
         if already is None:
-            try:
-                cost_service.assert_can_accept(tenant_id, subtask.agent_id)
-            except cost_service.CostError_ as exc:
-                raise HTTPException(status_code=exc.status,
-                                    detail=exc.message)
+            _assert_member_can_accept(tenant_id, subtask.agent_id)
         resolved.append((tenant_id, subtask, task_id, dispatch_depth,
                          effective_parent_id, clean_project_id))
     consumed_approval = None
@@ -3669,12 +3637,11 @@ def create_batch(body: BatchTaskIn, auth=Depends(require_task_auth)):
             task["stored"] = False
         else:
             try:
-                cost_service.assert_can_accept(tenant_id, subtask.agent_id)
-            except cost_service.CostError_ as exc:
+                _assert_member_can_accept(tenant_id, subtask.agent_id)
+            except HTTPException:
                 _rest_burn(auth, auth["tenant_id"], "send_task_batch",
                              consumed_approval)
-                raise HTTPException(status_code=exc.status,
-                                    detail=exc.message)
+                raise
             try:
                 task = orchestration.create_task(
                     tenant_id, subtask.agent_id, subtask.title,
@@ -4099,11 +4066,6 @@ def _timeline_payload(tenant_id, task_id, fleet_task_obj=None,
         for row in db.list_audit_for_target(tenant_id, target,
                                             agent_id=agent_id):
             audit_rows[row["seq"]] = row
-    cost_rows = {}
-    for target in targets:
-        for row in db.list_cost_entries(tenant_id, task_id=target,
-                                        limit=None):  # B6 aggregate full
-            cost_rows[row["entry_id"]] = row
     # Heartbeat history rows are keyed by the fleet task id (the beat's
     # attempt); gather under both ids like the ledger rows above.
     history_rows = {}
@@ -4122,7 +4084,6 @@ def _timeline_payload(tenant_id, task_id, fleet_task_obj=None,
         heartbeat_history=sorted(history_rows.values(),
                                  key=lambda r: r["seq"]),
         audit_entries=audit_sorted,
-        cost_entries=list(cost_rows.values()),
         agent_view=agent_id is not None,
     )
     entries = payload.get("entries") or []
@@ -4218,7 +4179,6 @@ def _audit_page_payload(auth, task_id, fleet_task_obj=None):
     ledger_rows = {}
     delivery_rows = {}
     audit_rows = {}
-    cost_rows = {}
     for target in targets:
         for row in db.list_task_ledger(tenant_id, target):
             ledger_rows[row["seq"]] = row
@@ -4227,9 +4187,6 @@ def _audit_page_payload(auth, task_id, fleet_task_obj=None):
         for row in db.list_audit_for_target(tenant_id, target,
                                             agent_id=agent_id):
             audit_rows[row["seq"]] = row
-        for row in db.list_cost_entries(tenant_id, task_id=target,
-                                        limit=None):
-            cost_rows[row["entry_id"]] = row
     audit_sorted = [{
         **row,
         "hash_ok": audit.entry_hash_matches(row),
@@ -4258,7 +4215,6 @@ def _audit_page_payload(auth, task_id, fleet_task_obj=None):
         ledger=sorted(ledger_rows.values(), key=lambda r: r["seq"]),
         deliveries=list(delivery_rows.values()),
         audit_entries=audit_sorted,
-        cost_entries=list(cost_rows.values()),
         chain_result=chain_result,
         chain_scope=chain_scope,
         timeline=timeline,
@@ -4735,22 +4691,11 @@ def relay_task(task_id: str, body: RelayTaskIn, auth=Depends(require_task_auth))
         except orchestration.DispatchDenied as exc:
             raise HTTPException(status_code=exc.status, detail=exc.detail)
     task_class = body.task_class if body.task_class is not None else source["task_class"]
-    if task_class not in budget_service.TASK_CLASSES:
+    if task_class not in ("REQUIRED", "NON_ESSENTIAL"):
         raise HTTPException(status_code=400, detail="invalid task_class")
     # Budget check BEFORE any creation. RelayTaskIn carries no work_kind,
     # so none is passed here (work_kind defaults to None).
     follow_up_id = str(uuid.uuid4())
-    trace_id = budget_service.new_trace_id()
-    try:
-        budget_service.check_allowed_or_raise(
-            tenant_id, task_class,
-            task_id=follow_up_id, trace_id=trace_id,
-        )
-    except budget_service.BudgetExceeded:
-        raise HTTPException(
-            status_code=403, detail="budget_exceeded",
-            headers={"X-Trace-Id": trace_id},
-        )
     title = body.title if body.title is not None else f"Relay of {source['title']}"
     wake_level = _resolve_wake_level(body.level, auth.get("agent_id"))
     consumed_approval = None
@@ -5515,20 +5460,6 @@ def task_correlation(task_id: str, auth=Depends(require_api_key)):
                                 agent_id=agent_id)
 
 
-# --- T10 budgets ---
-
-
-class BudgetLimitBody(BaseModel):
-    limit_cents: int = Field(ge=0)
-    approval_id: str | None = None
-
-
-class BudgetCostBody(BaseModel):
-    task_id: str | None = None
-    amount_cents: int = Field(ge=0)
-    trace_id: str | None = None
-
-
 class ApprovalRequestBody(BaseModel):
     tenant_id: str | None = None
     operation: str = Field(min_length=1)
@@ -5814,101 +5745,6 @@ def revoke_approval_grant_route(grant_id: str,
     return {"revoked": True}
 
 
-def _budget_tenant_or_404(tenant_id: str, auth: dict):
-    """Cross-tenant id returns 404, never 403 (no existence leak). Operator
-    resolves the tenant from the path, never from auth["tenant_id"]."""
-    if auth.get("auth_kind") == "operator":
-        return tenant_id
-    if auth.get("tenant_id") != tenant_id:
-        raise HTTPException(status_code=404, detail="not_found")
-    return tenant_id
-
-
-def require_budget_admin(
-    tenant_id: str, auth=Depends(require_task_auth),
-):
-    """PUT /budgets/{id}/limit: tenant admin (this tenant's key) or operator.
-    Agent keys cannot set limits. require_task_auth accepts tenant, agent
-    and operator keys, so agent keys are rejected here with 403."""
-    if auth.get("auth_kind") == "operator":
-        # #a132nv: cross-tenant system scope is explicit and audited,
-        # never a silent default.
-        with tenant_isolation.SystemScope("operator budget access"):
-            audit.record(tenant_id, "system_scope.access", tenant_id, {
-                "principal": audit.principal(auth),
-                "reason": "operator budget access"})
-        return auth
-    if auth.get("auth_kind") == "agent":
-        raise HTTPException(status_code=403, detail="tenant admin credential required")
-    if auth.get("tenant_id") != tenant_id:
-        raise HTTPException(status_code=404, detail="not_found")
-    return auth
-
-
-@app.get("/budgets/{tenant_id}")
-def get_budget(tenant_id: str, auth=Depends(require_api_key)):
-    _budget_tenant_or_404(tenant_id, auth)
-    return budget_service.get_budget_summary(tenant_id)
-
-
-@app.put("/budgets/{tenant_id}/limit")
-def put_budget_limit(tenant_id: str, body: BudgetLimitBody,
-                     auth=Depends(require_budget_admin)):
-    # The operator is the platform's human authority and keeps direct
-    # access (T10 acceptance: "operator can"). Tenant keys must present a
-    # granted, unused approval for "budget.limit.set" on this tenant;
-    # without one the operation does not execute.
-    if auth.get("auth_kind") != "operator":
-        if body.approval_id is None:
-            raise HTTPException(status_code=403, detail="approval_required")
-        row = approvals_service.get_approval(body.approval_id)
-        if row is None or row["tenant_id"] != tenant_id:
-            raise HTTPException(status_code=404, detail="not_found")
-        if (
-            row["operation"] != "budget.limit.set"
-            or row["target"] != tenant_id
-            or row["status"] != "granted"
-            or row["used"]
-        ):
-            raise HTTPException(status_code=403, detail="approval_required")
-        if not approvals_service.consume_approval(body.approval_id):
-            raise HTTPException(status_code=403, detail="approval_required")
-    try:
-        saved = budget_service.set_limit(tenant_id, body.limit_cents)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    audit.record(tenant_id, "budget.limit.set", tenant_id,
-                 {"tenant_id": tenant_id, "trace_id": budget_service.new_trace_id(),
-                  "principal": audit.principal(auth), "limit_cents": saved["limit_cents"],
-                  "approval_id": body.approval_id})
-    return {"tenant_id": tenant_id, "limit_cents": saved["limit_cents"],
-            "usage_cents": db.get_usage_cents(tenant_id)}
-
-
-@app.post("/budgets/{tenant_id}/cost")
-def post_budget_cost(tenant_id: str, body: BudgetCostBody,
-                     auth=Depends(require_budget_admin)):
-    trace_id = body.trace_id or budget_service.new_trace_id()
-    usage = budget_service.record_cost(
-        tenant_id, body.task_id, body.amount_cents, trace_id=trace_id,
-    )
-    audit.record(tenant_id, "budget.cost.record", tenant_id,
-                 {"tenant_id": tenant_id, "task_id": body.task_id,
-                  "amount_cents": body.amount_cents,
-                  "usage_after_cents": usage, "trace_id": trace_id,
-                  "principal": audit.principal(auth)})
-    return budget_service.get_budget_summary(tenant_id)
-
-
-@app.get("/budgets/{tenant_id}/events")
-def list_budget_events(tenant_id: str, auth=Depends(require_api_key)):
-    _budget_tenant_or_404(tenant_id, auth)
-    summary = budget_service.get_budget_summary(tenant_id)
-    return {"tenant_id": tenant_id, "usage_cents": summary["usage_cents"],
-            "limit_cents": summary["limit_cents"],
-            "events": db.list_budget_events(tenant_id)}
-
-
 # --- Workflow v0.1 (workflow-spec-v0.1) ---
 
 
@@ -6053,7 +5889,6 @@ def reconcile_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
 # route. Another tenant's chat id, and a chat an agent is not a member
 # of, are 404, never 403. Validation and state errors map as:
 # ValueError -> 400, GroupChatNotFound -> 404, GroupChatConflict -> 409,
-# BudgetExceeded -> 403 budget_exceeded (X-Trace-Id echoes the pause event).
 
 GROUP_KEY_PATTERN = r"^[A-Za-z0-9._:-]{1,128}$"
 
@@ -6104,11 +5939,6 @@ def _group_call(fn, *args, **kwargs):
         raise HTTPException(status_code=404, detail="group chat not found")
     except group_chat_service.GroupChatConflict as e:
         raise HTTPException(status_code=409, detail=str(e))
-    except budget_service.BudgetExceeded as e:
-        raise HTTPException(
-            status_code=403, detail="budget_exceeded",
-            headers={"X-Trace-Id": e.trace_id or ""},
-        )
     except group_chat_service.GroupChatInvalidCursor:
         raise HTTPException(status_code=422, detail="invalid cursor")
     except ValueError as e:
@@ -6975,8 +6805,8 @@ def rollback_memory(memory_id: str, body: dict = Body(...),
     return entry
 
 
-# Cost ledger + adapter routes live in app/routers/costs.py and
-# app/routers/adapters.py (P2 split); included near app creation.
+# Adapter routes live in app/routers/adapters.py (P2 split);
+# included near app creation.
 
 
 # --- T14 artifacts ---
@@ -7787,10 +7617,7 @@ def fleet_add_task(body: FleetTaskIn, auth=Depends(require_api_key)):
     if assignee:
         # Same server-side can_accept gate as POST /tasks; an assignee
         # role with no agent/profile row is not this gate's business.
-        try:
-            cost_service.assert_can_accept(auth["tenant_id"], assignee)
-        except cost_service.CostError_ as exc:
-            raise HTTPException(status_code=exc.status, detail=exc.message)
+        _assert_member_can_accept(auth["tenant_id"], assignee)
     wake_level = _resolve_wake_level(body.level, auth.get("agent_id"))
     consumed_approval = None
     try:
@@ -7908,24 +7735,8 @@ def fleet_deliver(attempt_id: str, body: FleetDeliverIn, auth=Depends(require_ap
     _require_fleet_agent(auth)
     accepted = _fleet_call(fleet_service.deliver, auth["tenant_id"], auth, attempt_id, body.output_ref, head=body.head)
     _fleet_audit(auth, "fleet.deliver", attempt_id, {"in_review": accepted})
-    cost_entry = None
-    if body.cost_cents is not None and accepted:
-        # Stale/invalid delivery never burns quota; a retry of the same
-        # attempt folds into the one idempotency-keyed ledger row.
-        task_id = attempt_id.rsplit("#", 1)[0]
-        cost_entry = _cost_call(
-            cost_service.record, auth, {
-                "tier": "self_reported", "task_id": task_id,
-                "amount_cents": body.cost_cents,
-                "tokens_in": body.tokens_in, "tokens_out": body.tokens_out,
-                "model": body.model, "note": f"deliver {attempt_id}"},
-            idempotency_key=f"deliver:{auth['tenant_id']}:{attempt_id}")
-    # Keep the pre-cost response shape {attempt_id, in_review, stale};
-    # cost_entry rides along only when a ledger row was recorded.
     view = {"attempt_id": attempt_id, "in_review": accepted,
             "stale": not accepted}
-    if cost_entry is not None:
-        view["cost_entry"] = cost_entry
     return view
 
 

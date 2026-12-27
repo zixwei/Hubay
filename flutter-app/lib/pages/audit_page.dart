@@ -129,7 +129,6 @@ class _AuditPageState extends ConsumerState<AuditPage> {
         const SizedBox(height: AppSpacing.md),
         _buildEventsCard(theme, page),
         const SizedBox(height: AppSpacing.md),
-        _buildCostsCard(theme, page),
         const SizedBox(height: AppSpacing.md),
         _buildAuditEntriesCard(theme, page),
         const SizedBox(height: AppSpacing.md),
@@ -257,50 +256,6 @@ class _AuditPageState extends ConsumerState<AuditPage> {
                   ? theme.colorScheme.error
                   : null,
             ),
-          ),
-        ),
-    ]);
-  }
-
-  Widget _buildCostsCard(ThemeData theme, TaskAuditPage page) {
-    final ColorScheme scheme = theme.colorScheme;
-    final AuditCosts costs = page.costs;
-    return _card(theme, tr('成本三档'), [
-      Text(trf('总计 {0} ({1} 条)', <Object?>[costs.totalLabel, costs.count]),
-          style: theme.textTheme.bodyMedium),
-      const SizedBox(height: AppSpacing.xs),
-      for (final AuditCostTier tier in costs.tiers)
-        Padding(
-          padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(trf('{0} · {1} 条', <Object?>[tier.label, tier.count]),
-                    style: theme.textTheme.bodySmall),
-              ),
-              Text(tier.totalLabel, style: theme.textTheme.bodySmall),
-              if (!tier.verified && tier.count > 0) ...[
-                const SizedBox(width: AppSpacing.xs),
-                Chip(
-                  label: Text(tr('未核'), style: theme.textTheme.labelSmall),
-                  visualDensity: VisualDensity.compact,
-                ),
-              ],
-            ],
-          ),
-        ),
-      if (costs.tiers.any((t) => t.tier == 'self_reported' && t.count > 0))
-        Text(tr('成员自报成本未经主人核实, 不计入已核总额口径时请单独看。'),
-            style: theme.textTheme.bodySmall?.copyWith(color: scheme.outline)),
-      for (final AuditCostEntry e in costs.entries)
-        Padding(
-          padding: const EdgeInsets.only(top: AppSpacing.xs),
-          child: Text(
-            '${e.agentId ?? '-'} · ${e.amountLabel}' +
-            trf('{0}', <Object?>[e.verified ? tr(' · 已核') : tr(' · 未核')]) +
-            '${e.model.isEmpty ? '' : ' · ${e.model}'}' +
-            ' · ${_fmtTime(e.createdAt)}',
-            style: theme.textTheme.bodySmall,
           ),
         ),
     ]);

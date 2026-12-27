@@ -141,7 +141,6 @@ void main() {
       expect(tl.ackSummary.firstAckLatencySeconds, 12.0);
       expect(tl.result.statusLabel, '进行中');
       expect(tl.auditSummary.latestSeq, 7);
-      expect(tl.costSummary.totalLabel, r'$2.00');
       expect(tl.gaps, contains('heartbeat_history_missing'));
     });
 
@@ -170,7 +169,6 @@ void main() {
       expect(tl.entries, isEmpty);
       expect(tl.lease.leaseState, 'none');
       expect(tl.ackSummary.total, 0);
-      expect(tl.costSummary.byTier, isEmpty);
       expect(tl.heartbeatCurrent, isNull);
       expect(tl.heartbeatHistory, isEmpty);
       expect(tl.gaps, isEmpty);

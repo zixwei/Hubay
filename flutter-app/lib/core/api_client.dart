@@ -1411,41 +1411,6 @@ class ApiClient {
         data: <String, dynamic>{'accept': accept});
   }
 
-  Future<BudgetSummary> getBudgetSummary(String tenantId) async {
-    final Map<String, dynamic> data = await get('/budgets/${_enc(tenantId)}');
-    return BudgetSummary.fromJson(data);
-  }
-
-  Future<Map<String, dynamic>> listBudgetEvents(String tenantId) async {
-    return get('/budgets/${_enc(tenantId)}/events');
-  }
-
-  /// 成本账三档汇总: 每成员 Hub 实测 / 自报未核 / 订阅固定,
-  /// 额度剩余与单均成本, 便宜在前 (docs/cost-ledger.md)。
-  Future<Map<String, dynamic>> getCostSummary() async {
-    return get('/costs/summary');
-  }
-
-  /// GET /costs: 成本流水 (最近 200 条, Hub 按时间倒序)。
-  Future<List<Map<String, dynamic>>> listCostEntries() async {
-    final Map<String, dynamic> data = await get('/costs');
-    // B-1: entries 错载抛错显失败, 不当暂无流水; 非 Map 条目同理。
-    return parseLedgerRows(data['entries']);
-  }
-
-  /// GET /audit: 本租户全局审计列表 (最近 limit 条, 倒序)。
-  Future<List<Map<String, dynamic>>> listAuditEntries(
-      {int limit = 100}) async {
-    final dynamic data =
-        await _getListRaw('/audit?limit=${limit.clamp(1, 1000)}');
-    return parseLedgerRows(data);
-  }
-
-  /// GET /quota: 派活前额度 (剩余/已用/周期/能不能接活) + 能力标签。
-  Future<Map<String, dynamic>> getQuota() async {
-    return get('/quota');
-  }
-
   /// GET /dispatch/quota: #303 官方额度快照 (卡4 显示层唯一数据源)。
   /// #303 合入前的 Hub 无此接口会 404, 调用方失败时保持无显示。
   Future<Map<String, dynamic>> getDispatchQuota() async {
@@ -1468,17 +1433,6 @@ class ApiClient {
         data: <String, dynamic>{'agent_id': agentId});
     requestBadgeRefresh();
     return data;
-  }
-
-  Future<void> setBudgetLimit(
-      String tenantId, int limitCents, String approvalId) async {
-    await put(
-      '/budgets/${_enc(tenantId)}/limit',
-      data: <String, dynamic>{
-        'limit_cents': limitCents,
-        'approval_id': approvalId,
-      },
-    );
   }
 
   /// 类型化接口: 工作流 (workflow-spec-v0.1)。只读查询 + 新建运行; 推进、

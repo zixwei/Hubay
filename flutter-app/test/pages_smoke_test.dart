@@ -13,7 +13,6 @@ import 'package:octopus/core/models.dart';
 import 'package:octopus/core/vendor_logos.dart';
 import 'package:octopus/pages/agents_page.dart';
 import 'package:octopus/pages/approvals_page.dart';
-import 'package:octopus/pages/budget_page.dart';
 import 'package:octopus/pages/connectors_page.dart';
 import 'package:octopus/pages/login_page.dart';
 import 'package:octopus/pages/task_detail_page.dart';
@@ -65,43 +64,6 @@ class _FakeApiClient extends ApiClient {
         count: 0,
       );
 
-
-  @override
-  Future<Map<String, dynamic>> getCostSummary() async {
-    return <String, dynamic>{
-      'agents': <dynamic>[
-        <String, dynamic>{
-          'agent_id': 'alice',
-          'name': 'Alice Agent',
-          'hub_measured_cents': 300,
-          'self_reported_cents': 100,
-          'subscription_fixed_cents': 2000,
-          'quota_remaining_cents': 600,
-          'avg_cents_per_task': 400,
-          'has_quota': true,
-          'has_data': true,
-          'unit': '美元',
-          'product': 'claude',
-        },
-      ],
-    };
-  }
-
-  @override
-  Future<Map<String, dynamic>> getQuota() async {
-    return <String, dynamic>{
-      'agents': <dynamic>[
-        <String, dynamic>{
-          'agent_id': 'alice',
-          'quota_remaining_cents': 600,
-          'quota_used_cents': 400,
-          'quota_period': 'month',
-          'can_accept': true,
-          'capabilities': <String>['tasks'],
-        },
-      ],
-    };
-  }
 
   @override
   Future<List<Connector>> listConnectors() async {
@@ -187,33 +149,13 @@ class _FakeApiClient extends ApiClient {
     return <Approval>[
       Approval(
         approvalId: 'ap-1',
-        operation: 'budget.limit.set',
+        operation: 'demo.operation',
         target: 'tenant-1',
         status: 'pending',
         requestedBy: 'agent-a',
         createdAt: DateTime.utc(2026, 12, 7, 7, 0),
       ),
     ];
-  }
-
-  @override
-  Future<BudgetSummary> getBudgetSummary(String tenantId) async {
-    return const BudgetSummary(
-      tenantId: 'tenant-1',
-      usageCents: 1234,
-      limitCents: 10000,
-      remainingCents: 8766,
-    );
-  }
-
-  @override
-  Future<Map<String, dynamic>> listBudgetEvents(String tenantId) async {
-    return <String, dynamic>{
-      'tenant_id': 'tenant-1',
-      'usage_cents': 1234,
-      'limit_cents': 10000,
-      'events': <dynamic>[],
-    };
   }
 
   @override
@@ -244,12 +186,6 @@ class _FakeApiClient extends ApiClient {
         status: 'failed',
         statusReason: '第 2 步「分镜」失败（已试 2 次）：验收未通过',
         currentStepIndex: 1,
-        budget: BudgetSummary(
-          tenantId: 'tenant-1',
-          usageCents: 1234,
-          limitCents: 10000,
-          remainingCents: 8766,
-        ),
         steps: <WorkflowStepRun>[
           WorkflowStepRun(
             order: 1,
@@ -353,7 +289,7 @@ class _MixedApprovalsFakeApiClient extends _FakeApiClient {
     return <Approval>[
       Approval(
         approvalId: 'ap-pending',
-        operation: 'budget.limit.set',
+        operation: 'demo.operation',
         target: 'tenant-1',
         status: 'pending',
         requestedBy: 'agent-a',
@@ -703,12 +639,6 @@ class _CreateConnectorFakeApiClient extends _FakeApiClient {
     );
   }
 }
-
-class _FakeAuthStore extends AuthStore {
-  @override
-  Future<String?> readTenantId() async => 'tenant-1';
-}
-
 
 /// PR #341 B-TEST-R4: SSE 页面接线实测用的假流与计数 client。
 /// 事件经页面自己的 listen -> _scheduleRefresh, 断言先失效缓存
@@ -1331,7 +1261,7 @@ void main() {
     await tester.pumpWidget(_wrap(const ApprovalsPage(), _FakeApiClient()));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('budget.limit.set'), findsOneWidget);
+    expect(find.text('demo.operation'), findsOneWidget);
     expect(find.text('待处理'), findsWidgets);
     expect(find.text('批准'), findsOneWidget);
     expect(find.text('拒绝'), findsOneWidget);
@@ -1347,34 +1277,12 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     // 默认待处理: 只见 pending 项, 已批准项不在列表里。
-    expect(find.text('budget.limit.set'), findsOneWidget);
+    expect(find.text('demo.operation'), findsOneWidget);
     expect(find.text('already.granted.op'), findsNothing);
     // 切到全部后两项都在, tab 切换仍可用。
     await tester.tap(find.text('全部'));
     await tester.pump();
     expect(find.text('already.granted.op'), findsOneWidget);
-  });
-
-  testWidgets('BudgetPage renders summary cards', (WidgetTester tester) async {
-    final fakeClient = _FakeApiClient();
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: <Override>[
-          apiClientProvider.overrideWithValue(fakeClient),
-          authStoreProvider.overrideWithValue(_FakeAuthStore()),
-        ],
-        child: const MaterialApp(home: BudgetPage()),
-      ),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('\$12.34'), findsOneWidget);
-    expect(find.text('\$100.00'), findsOneWidget);
-    expect(find.text('\$87.66'), findsOneWidget);
-    expect(find.text('设置限额'), findsOneWidget);
-    expect(find.textContaining('Hub 实测'), findsOneWidget);
-    expect(find.textContaining('自报未核'), findsOneWidget);
   });
 
   testWidgets('WorkflowsPage shows runs, the stuck step and step details',
@@ -1386,7 +1294,7 @@ void main() {
     expect(find.text('已停止(失败)'), findsOneWidget);
     expect(find.text('当前步: 第 2/2 步「分镜」 · 失败'), findsOneWidget);
     expect(find.text('卡点: 第 2 步「分镜」失败（已试 2 次）：验收未通过'), findsOneWidget);
-    expect(find.text('预算剩余 \$87.66 / 限额 \$100.00'), findsOneWidget);
+    expect(find.textContaining('预算剩余'), findsNothing);
     expect(find.text('+ 新建运行'), findsOneWidget);
     await tester.tap(find.text('4 步漫剧'));
     await tester.pump();

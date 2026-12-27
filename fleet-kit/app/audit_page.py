@@ -175,40 +175,6 @@ def _audit_entries(audit_rows, agent_view=False):
     return entries
 
 
-def _costs(cost_entries):
-    rows = list(cost_entries or [])
-    tiers = {t: {"tier": t, "total_cents": 0, "count": 0,
-                 "verified": t == "hub_measured"} for t in TIER_ORDER}
-    entries = []
-    total = 0
-    for r in rows:
-        tier = _TIER_ALIASES.get(_get(r, "tier"), _get(r, "tier"))
-        cents = _cents(_get(r, "amount_cents"))
-        total += cents
-        if tier in tiers:
-            tiers[tier]["total_cents"] += cents
-            tiers[tier]["count"] += 1
-        entries.append({
-            "entry_id": _get(r, "entry_id"),
-            "agent_id": _get(r, "agent_id"),
-            "tier": tier,
-            # Self-reported spend is never verified (cost_ledger rule);
-            # only owner-verified hub_measured rows carry verified.
-            "verified": tier == "hub_measured",
-            "amount_cents": cents,
-            "tokens_in": _get(r, "tokens_in"),
-            "tokens_out": _get(r, "tokens_out"),
-            "model": _get(r, "model") or "",
-            "created_at": _get(r, "created_at"),
-        })
-    return {
-        "total_cents": total,
-        "count": len(rows),
-        "tiers": [tiers[t] for t in TIER_ORDER],
-        "entries": entries,
-    }
-
-
 def _nexus(nexus):
     nexus = nexus or {}
     return {
@@ -240,7 +206,6 @@ def render_export_text(page) -> str:
     """
     chain = page.get("chain") or {}
     deliveries = page.get("deliveries") or {}
-    costs = page.get("costs") or {}
     nexus = page.get("nexus") or {}
     status = page.get("result_status") or {}
     snapshot = status.get("snapshot") or {}
@@ -301,15 +266,6 @@ def render_export_text(page) -> str:
     else:
         lines.append("  none recorded")
 
-    lines += ["", f"Costs: {_money(costs.get('total_cents'))}"
-              f" ({costs.get('count') or 0} entries)"]
-    for tier in costs.get("tiers") or []:
-        if tier.get("count"):
-            lines.append(
-                f"  {tier.get('tier')}: {_money(tier.get('total_cents'))}"
-                f" ({tier['count']} entries,"
-                f" {'verified' if tier.get('verified') else 'unverified'})")
-
     lines += [
         "",
         "Nexus:",
@@ -335,7 +291,7 @@ def render_export_text(page) -> str:
 
 
 def build_audit_page(*, task_id, ledger=None, deliveries=None,
-                     audit_entries=None, cost_entries=None,
+                     audit_entries=None,
                      chain_result=None, chain_scope="tenant_chain",
                      timeline=None, nexus=None, generated_at=None,
                      agent_view=False):
@@ -352,7 +308,6 @@ def build_audit_page(*, task_id, ledger=None, deliveries=None,
     timeline = timeline or {}
     results = _results(ledger)
     delivery_view = _deliveries(deliveries)
-    costs = _costs(cost_entries)
     nexus = _nexus(nexus)
     # Timeline entries arrive pre-merged (ledger + heartbeat beats in
     # display order); re-sorting by seq would push seq-less beats to
@@ -368,8 +323,6 @@ def build_audit_page(*, task_id, ledger=None, deliveries=None,
         gaps.append("audit_entry_hash_mismatch")
     if delivery_view["total"] == 0:
         gaps.append("no_deliveries")
-    if costs["count"] == 0:
-        gaps.append("no_cost_entries")
     if not results:
         gaps.append("no_results")
     for gap in timeline.get("gaps") or []:
@@ -402,7 +355,6 @@ def build_audit_page(*, task_id, ledger=None, deliveries=None,
         "deliveries": delivery_view,
         "audit_entries": _audit_entries(audit_entries,
                                         agent_view=agent_view),
-        "costs": costs,
         "events": events,
         "router_events": router_events,
         "nexus": nexus,

@@ -232,13 +232,12 @@ void main() {
       expect(client.calls, 2);
     });
 
-    test('all seven no-SSE pages wired for silent revisit reload', () {
+    test('all six no-SSE pages wired for silent revisit reload', () {
       const Map<String, String> pages = <String, String>{
         'lib/pages/skillpedia_page.dart': '_load(silent: true)',
         'lib/pages/files_page.dart': '_load(silent: true)',
         'lib/pages/memory_page.dart': '_load(silent: true)',
         'lib/pages/workflows_page.dart': '_load(silent: true)',
-        'lib/pages/budget_page.dart': '_load(silent: true)',
         'lib/pages/secrets_page.dart': '_load(silent: true)',
         'lib/pages/connectors_page.dart':
             '_fetchConnectors(showLoading: false)',
@@ -268,8 +267,11 @@ void main() {
       }
       final String main = File('lib/main.dart').readAsStringSync();
       expect(main, contains('_visitGenerations[index]++'));
-      expect(main, contains('LedgerPage('));
+      // 账本入口已删: 壳层不再 build LedgerPage, 存储/连接器
+      // 代际索引随导航前移一位 (3/4)。
+      expect(main, isNot(contains('LedgerPage(')));
       expect(main, contains('visitGeneration: _visitGenerations[3]'));
+      expect(main, contains('visitGeneration: _visitGenerations[4]'));
     });
   });
 

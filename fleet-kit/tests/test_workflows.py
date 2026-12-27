@@ -311,25 +311,6 @@ def test_denied_dispatch_approval_stops_run(client):
     assert len(_group(client, run_id)) == 2
 
 
-def test_over_budget_parks_run_without_dispatch_or_cost(client):
-    r = client.post("/approvals", json={"operation": "budget.limit.set", "target": "tenant-a"},
-                    headers=ADMIN)
-    approval_id = r.json()["approval_id"]
-    _approve(client, approval_id)
-    r = client.put("/budgets/tenant-a/limit",
-                   json={"limit_cents": 1000, "approval_id": approval_id}, headers=ADMIN)
-    assert r.status_code == 200, r.text
-    storage.record_metering("tenant-a", 1000, task_id="seed")
-    usage_before = client.get("/budgets/tenant-a", headers=ADMIN).json()["usage_cents"]
-
-    run = _start(client).json()
-    assert run["status"] == "needs_approval"
-    assert run["steps"][0]["status"] == "needs_approval"
-    assert "预算" in run["status_reason"]
-    assert _group(client, run["run_id"]) == []
-    assert client.get("/budgets/tenant-a", headers=ADMIN).json()["usage_cents"] == usage_before
-    events = client.get("/budgets/tenant-a/events", headers=ADMIN).json()["events"]
-    assert any(e["event_type"] == "pause" for e in events)
 
 
 def test_idempotent_create_and_redrive(client):

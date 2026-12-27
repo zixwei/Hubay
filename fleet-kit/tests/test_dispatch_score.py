@@ -94,9 +94,6 @@ def test_dispatch_quota_and_score_reads_require_tenant_auth(client):
         tenant = client.get(path, headers=ADMIN)
         assert tenant.status_code == 200, (path, tenant.status_code, tenant.text)
 
-    # This is the separate, documented dispatch view in costs.py; M-3 must
-    # not accidentally tighten it while protecting /dispatch/quota snapshots.
-    assert client.get("/quota", headers=AGENT).status_code == 200
 
 
 def test_recommend_only_no_auto_dispatch(client):

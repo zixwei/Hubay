@@ -14,7 +14,6 @@ Sources (all pre-existing, nothing new is recorded here):
   * fleet task view via fleet.task_view (holder, lease, attempts,
     snapshot) and heartbeat via fleet.heartbeat_view
   * audit entries via storage.list_audit_for_target (hash-chained log)
-  * cost rows via storage.list_cost_entries(task_id=...)
 
 Router contract (#tqjxcm core writes, this layer only reads): the
 Skill Router records its steps as task_ledger events with the
@@ -384,26 +383,9 @@ def _audit_summary(audit_entries, agent_view=False):
     return summary
 
 
-def _cost_summary(cost_entries):
-    rows = list(cost_entries or [])
-    by_tier = {}
-    total = 0
-    for r in rows:
-        try:
-            cents = int(_get(r, "amount_cents") or 0)
-        except (TypeError, ValueError):
-            cents = 0
-        total += cents
-        tier = _get(r, "tier") or "unknown"
-        if tier == "hub_metered":
-            tier = "hub_measured"
-        by_tier[tier] = by_tier.get(tier, 0) + cents
-    return {"total_cents": total, "by_tier": by_tier, "count": len(rows)}
-
-
 def build_timeline(*, task_id, ledger=None, deliveries=None,
                    fleet_task=None, heartbeat=None, heartbeat_history=None,
-                   audit_entries=None, cost_entries=None, now=None,
+                   audit_entries=None, now=None,
                    agent_view=False):
     """Merge one task's dispatch data into the timeline read model.
     ``agent_view`` strips audit chain fields (see _audit_summary);
@@ -455,6 +437,5 @@ def build_timeline(*, task_id, ledger=None, deliveries=None,
         "result": _result(ledger_entries, fleet_task),
         "audit_summary": _audit_summary(audit_entries,
                                         agent_view=agent_view),
-        "cost_summary": _cost_summary(cost_entries),
         "gaps": gaps,
     }

@@ -41,7 +41,6 @@
         <button class="tab-btn" data-tab="connectors">连接器</button>
         <button class="tab-btn" data-tab="tasks">任务</button>
         <button class="tab-btn" data-tab="approvals">批准</button>
-        <button class="tab-btn" data-tab="budgets">预算</button>
       </header>
 
       <section class="content">
@@ -76,32 +75,6 @@
           </div>
           <div class="error-bar hidden" data-error="approvals"></div>
           <div class="list" data-list="approvals"></div>
-        </div>
-        <div class="tab-panel" data-panel="budgets">
-          <div class="error-bar hidden" data-error="budgets"></div>
-          <div class="success-bar hidden" data-success="budgets"></div>
-          <div class="budget-summary">
-            <div class="budget-card">
-              <div class="budget-card-label">已用</div>
-              <div class="budget-card-value" data-budget="used">-</div>
-            </div>
-            <div class="budget-card">
-              <div class="budget-card-label">限额</div>
-              <div class="budget-card-value" data-budget="limit">-</div>
-            </div>
-            <div class="budget-card">
-              <div class="budget-card-label">剩余</div>
-              <div class="budget-card-value" data-budget="remaining">-</div>
-            </div>
-          </div>
-          <div class="list" data-list="budgetEvents"></div>
-          <div class="budget-set-limit">
-            <label>设置限额 (美元)
-              <input type="text" id="budgetLimitInput" placeholder="例如 100.00" />
-            </label>
-            <button id="saveBudgetLimitBtn" class="primary">保存限额</button>
-          </div>
-          <div id="pendingBudgetApproval"></div>
         </div>
       </section>
     </div>

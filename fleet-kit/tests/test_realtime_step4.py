@@ -162,8 +162,9 @@ def test_near_realtime_invoke_feeds_identity_costs_and_ledger(
     run = r.json()
     assert run["status"] == "completed"
     assert run["result"] == "做完了: 结果在此"
-    # 1000 in x 100c/1k + 500 out x 200c/1k = 200c, Hub-measured.
-    assert run["cost_cents"] == 200
+    # Ledger removed: no cost row is recorded for the invoke.
+    assert run["cost_cents"] == 0
+    assert run["cost_entry_id"] is None
     assert FAKE_KEY not in r.text
 
     assert len(calls) == 1
@@ -172,15 +173,6 @@ def test_near_realtime_invoke_feeds_identity_costs_and_ledger(
     for text in ("记得上次的结论", "只看后端", "审一遍"):
         assert text in calls[0]["system"], text
 
-    costs = client.get("/costs?agent_id=api1&tier=hub_measured",
-                       headers=ADMIN).json()["entries"]
-    assert len(costs) == 1
-    assert costs[0]["verified"] is True
-    assert costs[0]["amount_cents"] == 200
-    assert costs[0]["tokens_in"] == 1000
-    assert costs[0]["tokens_out"] == 500
-    assert costs[0]["task_id"] == task["task_id"]
-
     ledger = client.get(f"/tasks/{task['task_id']}/ledger",
                         headers=ADMIN).json()["ledger"]
     types = [e["event_type"] for e in ledger]
@@ -188,7 +180,7 @@ def test_near_realtime_invoke_feeds_identity_costs_and_ledger(
     done = next(e for e in ledger
                 if e["event_type"] == "adapter_completed")
     assert done["detail"]["run_id"] == run["run_id"]
-    assert done["detail"]["cost_cents"] == 200
+    assert "cost_cents" not in done["detail"]
 
 
 def test_unconfigured_key_fails_plainly_no_impersonation(
@@ -229,29 +221,6 @@ def test_vault_key_source(client, monkeypatch):
     assert FAKE_KEY not in json.dumps(run)
 
 
-def test_budget_cap_and_quota_stop_before_spending(client, monkeypatch):
-    put_api_adapter(client, budget_cap_cents=150)
-    monkeypatch.setenv("OCTOPUS_AGENT_KEY_TEST_PROVIDER", FAKE_KEY)
-    calls = []
-    monkeypatch.setattr(api_adapter, "transport", fake_transport(calls))
-    run1 = client.post("/agents/api1/invoke", json={"prompt": "一"},
-                       headers=ADMIN).json()
-    assert run1["status"] == "completed" and run1["cost_cents"] == 200
-    run2 = client.post("/agents/api1/invoke", json={"prompt": "二"},
-                       headers=ADMIN).json()
-    assert run2["status"] == "failed"
-    assert "预算封顶" in run2["error"]
-    assert len(calls) == 1  # second call never spent
-
-    # Step-3 quota profile also stops it.
-    put_api_adapter(client, budget_cap_cents=None)
-    r = client.put("/costs/agents/api1/profile",
-                   json={"quota_cents": 200}, headers=ADMIN)
-    assert r.status_code == 200, r.text
-    run3 = client.post("/agents/api1/invoke", json={"prompt": "三"},
-                       headers=ADMIN).json()
-    assert run3["status"] == "failed" and "额度已用完" in run3["error"]
-    assert len(calls) == 1
 
 
 def test_daily_batch_digest_claim_once_and_result(client):
@@ -389,39 +358,6 @@ def test_tier_patch_without_adapter_row(client):
     assert agents["web1"]["name"] == "WEB1改"
 
 
-def test_concurrent_budget_cap_serialized(client, monkeypatch):
-    import threading
-    import time
-
-    # Cap 150, one call costs 200: parallel invokes must not all
-    # pass the check before any records spend.
-    put_api_adapter(client, budget_cap_cents=150)
-    monkeypatch.setenv("OCTOPUS_AGENT_KEY_TEST_PROVIDER", FAKE_KEY)
-    calls = []
-
-    def slow(base_url, model, secret, system_prompt, prompt,
-             max_tokens=None):
-        calls.append(prompt)
-        time.sleep(0.2)
-        return {"choices": [{"message": {"content": "done"}}],
-                "usage": {"prompt_tokens": 1000,
-                          "completion_tokens": 500}}
-
-    monkeypatch.setattr(api_adapter, "transport", slow)
-    results = []
-
-    def run():
-        r = client.post("/agents/api1/invoke", json={"prompt": "干活"},
-                        headers=ADMIN)
-        results.append(r.json()["status"])
-
-    threads = [threading.Thread(target=run) for _ in range(3)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert results.count("completed") == 1, results
-    assert len(calls) == 1
 
 
 def test_env_whitelist_and_ssrf_and_capability_sole_source(client):
