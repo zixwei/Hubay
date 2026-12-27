@@ -9,11 +9,6 @@ New endpoints beside the existing /secrets routes in app.main
                                              optional expires_at
                                              (temporary grant)
   DELETE /secrets/{name}/grants/{agent_id}   revoke one member
-  GET    /secrets/{name}/versions            version history
-  POST   /secrets/{name}/versions/{v}/rollback
-  GET    /secrets/trash/list                 trash (soft-deleted)
-  POST   /secrets/{name}/restore             trash -> active
-  DELETE /secrets/{name}/purge               permanent, trash only
   GET    /secrets/{name}/audit               per-secret audit +
                                              last_accessed_*
 
@@ -45,9 +40,7 @@ _ERROR_STATUS = {
     "managed_secret": 400,
     "secret_not_found": 404,
     "secret_grant_not_found": 404,
-    "secret_version_not_found": 404,
     "secret_in_trash": 409,
-    "secret_not_in_trash": 409,
     "secret_vault_unavailable": 503,
     "secret_decrypt_failed": 503,
 }
@@ -119,40 +112,6 @@ def delete_secret_grant(name: str, agent_id: str,
     _record(auth, "secret.grants", name,
             {"agent_id": agent_id, "revoked": True})
     return meta
-
-
-@router.get("/secrets/{name}/versions")
-def get_secret_versions(name: str, auth=Depends(require_tenant_auth)):
-    return _call(vault_service.list_versions, auth["tenant_id"], name)
-
-
-@router.post("/secrets/{name}/versions/{version}/rollback")
-def rollback_secret_version(name: str, version: int,
-                            auth=Depends(require_tenant_auth)):
-    meta = _call(vault_service.rollback_version, auth["tenant_id"],
-                 name, version)
-    _record(auth, "secret.rollback", name,
-            {"from_version": version, "to_version": meta["version"]})
-    return meta
-
-
-@router.get("/secrets/trash/list")
-def list_secret_trash(auth=Depends(require_tenant_auth)):
-    return {"secrets": vault_service.list_trash(auth["tenant_id"])}
-
-
-@router.post("/secrets/{name}/restore")
-def restore_secret(name: str, auth=Depends(require_tenant_auth)):
-    meta = _call(vault_service.restore_secret, auth["tenant_id"], name)
-    _record(auth, "secret.restore", name)
-    return meta
-
-
-@router.delete("/secrets/{name}/purge")
-def purge_secret(name: str, auth=Depends(require_tenant_auth)):
-    result = _call(vault_service.purge_secret, auth["tenant_id"], name)
-    _record(auth, "secret.purge", name)
-    return result
 
 
 @router.get("/secrets/{name}/audit")
