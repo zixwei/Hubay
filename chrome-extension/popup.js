@@ -10,9 +10,6 @@ const tabPanels = document.querySelectorAll('.tab-panel');
 const agentsListEl = document.querySelector('[data-list="agents"]');
 const connectorsListEl = document.querySelector('[data-list="connectors"]');
 const tasksListEl = document.querySelector('[data-list="tasks"]');
-const connectorModal = document.getElementById('connectorModal');
-const connectorForm = document.getElementById('connectorForm');
-const newConnectorBtn = document.getElementById('newConnectorBtn');
 const taskModal = document.getElementById('taskModal');
 const taskForm = document.getElementById('taskForm');
 const newTaskBtn = document.getElementById('newTaskBtn');
@@ -1147,8 +1144,6 @@ function renderConnectors() {
     const enabled = isConnectorEnabled(conn);
     const statusText = enabled ? '已启用' : '已停用';
     const statusCls = enabled ? 'chip-active' : 'chip-danger';
-    const actionLabel = enabled ? '停用' : '启用';
-    const actionName = enabled ? 'disable-connector' : 'enable-connector';
     return `
 <div class="card connector-card">
 <div class="card-row">
@@ -1159,29 +1154,9 @@ function renderConnectors() {
 </div>
 <div class="card-side"><span class="chip ${statusCls}">${statusText}</span></div>
 </div>
-<div class="card-actions">
-<button data-action="${actionName}" data-id="${escapeHtml(id)}">${actionLabel}</button>
-</div>
 </div>
 `;
   }).join('');
-}
-
-async function handleToggleConnector(id, enable, btn) {
-  if (btn) btn.disabled = true;
-  try {
-    clearError('connectors');
-    if (enable) {
-      await hub.enableConnector(id);
-    } else {
-      await hub.disableConnector(id);
-    }
-    await refreshConnectors();
-  } catch (e) {
-    showError('connectors', `操作连接器失败: ${errMsg(e)}`);
-  } finally {
-    if (btn) btn.disabled = false;
-  }
 }
 
 async function refreshConnectors() {
@@ -1192,45 +1167,6 @@ async function refreshConnectors() {
     renderConnectors();
   } catch (e) {
     showError('connectors', `加载连接器列表失败: ${errMsg(e)}`);
-  }
-}
-
-function openConnectorModal() {
-  connectorForm.reset();
-  clearError('connectorForm');
-  connectorModal.classList.remove('hidden');
-}
-
-function closeConnectorModal() {
-  connectorModal.classList.add('hidden');
-}
-
-async function handleConnectorSubmit(e) {
-  e.preventDefault();
-  const formData = new FormData(connectorForm);
-  const required = ['connector_id', 'vendor', 'api_type', 'endpoint'];
-  const payload = {};
-  for (const [key, value] of formData.entries()) {
-    const trimmed = (value ?? '').toString().trim();
-    if (trimmed) payload[key] = trimmed;
-  }
-  for (const key of required) {
-    if (!payload[key]) {
-      showError('connectorForm', '请填写所有必填字段');
-      return;
-    }
-  }
-  const submitBtn = connectorForm.querySelector('button[type="submit"]');
-  if (submitBtn) submitBtn.disabled = true;
-  try {
-    clearError('connectorForm');
-    await hub.createConnector(payload);
-    closeConnectorModal();
-    await refreshConnectors();
-  } catch (e2) {
-    showError('connectorForm', `创建连接器失败: ${errMsg(e2)}`);
-  } finally {
-    if (submitBtn) submitBtn.disabled = false;
   }
 }
 
@@ -1784,16 +1720,6 @@ function bindEvents() {
     closeUpdateModal();
   });
 
-  connectorsListEl.addEventListener('click', (e) => {
-    const actionEl = e.target.closest('[data-action]');
-    if (!actionEl) return;
-    const id = actionEl.dataset.id;
-    if (actionEl.dataset.action === 'enable-connector') {
-      handleToggleConnector(id, true, actionEl);
-    } else if (actionEl.dataset.action === 'disable-connector') {
-      handleToggleConnector(id, false, actionEl);
-    }
-  });
 
   tasksListEl.addEventListener('click', (e) => {
     const actionEl = e.target.closest('[data-action="open-task"]');
@@ -1828,9 +1754,6 @@ function bindEvents() {
     renderApprovals();
   });
 
-  newConnectorBtn.addEventListener('click', openConnectorModal);
-  connectorModal.querySelector('[data-action="cancel-connector"]').addEventListener('click', closeConnectorModal);
-  connectorForm.addEventListener('submit', handleConnectorSubmit);
 
   newTaskBtn.addEventListener('click', openTaskModal);
   taskModal.querySelector('[data-action="cancel-task"]').addEventListener('click', closeTaskModal);
