@@ -85,7 +85,7 @@ class _FakeApiClient extends ApiClient {
   }
 
   @override
-  Future<List<TaskItem>> listTasks({String? groupId}) async {
+  Future<List<TaskItem>> listTasks({String? groupId, String? query}) async {
     return <TaskItem>[
       TaskItem(
         taskId: 'task-1',
@@ -469,7 +469,7 @@ class _SeedOnlyFakeApiClient extends _FakeApiClient {
   }
 
   @override
-  Future<List<TaskItem>> listTasks({String? groupId}) async => <TaskItem>[];
+  Future<List<TaskItem>> listTasks({String? groupId, String? query}) async => <TaskItem>[];
 
   @override
   Future<List<Approval>> listApprovals({String? status, int limit = 200, int offset = 0}) async => <Approval>[];
@@ -1530,6 +1530,11 @@ void main() {
     expect(
         runStatusLabel('needs_approval', currentStepStatus: 'awaiting_review'),
         '等待复核');
+    expect(runStatusLabel('paused', statusReason: '已暂停'), '已暂停');
+    expect(
+        runStatusLabel('paused',
+            statusReason: '第 1 步「做」已转人工处理'),
+        '已转人工');
   });
 
   test('WorkflowStepDef parses budget_guard.paid (#lc3st2)', () {

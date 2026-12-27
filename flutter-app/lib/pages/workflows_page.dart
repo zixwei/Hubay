@@ -427,7 +427,9 @@ class _WorkflowsPageState extends ConsumerState<WorkflowsPage> {
                   ),
                   Chip(
                     label: Text(
-                      runStatusLabel(run.status, currentStepStatus: current?.status),
+                      runStatusLabel(run.status,
+                          currentStepStatus: current?.status,
+                          statusReason: run.statusReason),
                     ),
                   ),
                 ],
@@ -456,7 +458,7 @@ class _WorkflowsPageState extends ConsumerState<WorkflowsPage> {
                 OutlinedButton(
                     onPressed: () => _runAction(run, 'pause'),
                     child: Text(tr('暂停'))),
-              if (run.status == 'paused')
+              if (run.status == 'paused' && run.statusReason == '已暂停')
                 OutlinedButton(
                     onPressed: () => _runAction(run, 'resume'),
                     child: Text(tr('恢复'))),
@@ -609,7 +611,8 @@ String _shortSha(String sha) => sha.length > 12 ? '${sha.substring(0, 12)}…' :
 
 /// run 状态的中文标签; 未知值原样显示, 不编造含义。
 /// run 停在 needs_approval 且当前步在等复核时显示「等待复核」。
-String runStatusLabel(String status, {String? currentStepStatus}) {
+String runStatusLabel(String status,
+    {String? currentStepStatus, String? statusReason}) {
   switch (status) {
     case 'running':
       return tr('进行中');
@@ -618,7 +621,9 @@ String runStatusLabel(String status, {String? currentStepStatus}) {
     case 'failed':
       return tr('已停止(失败)');
     case 'paused':
-      return tr('已暂停');
+      // paused is shared: user pause writes exactly 已暂停, escalate
+      // takeover writes 已转人工... and must not read as resumable.
+      return statusReason == '已暂停' ? tr('已暂停') : tr('已转人工');
     case 'cancelled':
       return tr('已取消');
     case 'needs_approval':

@@ -67,6 +67,10 @@ RUN_RUNNING = "running"
 RUN_COMPLETED = "completed"
 RUN_FAILED = "failed"
 RUN_PAUSED = "paused"
+# RUN_PAUSED is shared: OP_ESCALATE parks a run here for manual
+# takeover (status_reason says 已转人工), while a user pause writes
+# exactly this reason. Only the latter may resume.
+USER_PAUSE_REASON = "已暂停"
 RUN_NEEDS_APPROVAL = "needs_approval"
 RUN_CANCELLED = "cancelled"
 RUN_STATUSES = (RUN_RUNNING, RUN_COMPLETED, RUN_FAILED, RUN_PAUSED, RUN_NEEDS_APPROVAL, RUN_CANCELLED)
@@ -1649,23 +1653,32 @@ def control_run(run_id, tenant_id, action):
         return get_run(run_id, tenant_id)
     if action == "pause":
         if status == RUN_PAUSED:
-            return get_run(run_id, tenant_id)
+            if run.get("status_reason") == USER_PAUSE_REASON:
+                return get_run(run_id, tenant_id)
+            raise RunConflict(
+                "run was handed to a human (已转人工), not user-paused")
         if status != RUN_RUNNING:
             raise RunConflict(f"only running runs pause (now {status})")
-        if not _set_run(run, RUN_PAUSED, "已暂停"):
+        if not _set_run(run, RUN_PAUSED, USER_PAUSE_REASON):
             raise RunConflict("run changed concurrently")
         return get_run(run_id, tenant_id)
     if action == "resume":
         if status != RUN_PAUSED:
             raise RunConflict(f"only paused runs resume (now {status})")
-        steps = db.list_workflow_steps(run_id)
-        index = _safe_int(run.get("current_step_index"), 0)
-        if 0 <= index < len(steps) and steps[index]["status"] == STEP_FAILED:
-            # Escalate-paused (转人工), not a manual pause: resuming
-            # would strand the run in running with a failed step.
+        if run.get("status_reason") != USER_PAUSE_REASON:
+            # Escalate-paused (转人工), not a user pause: the step
+            # failed for good and advance() would strand the run in
+            # running forever. Human takeover is not resumable.
             raise RunConflict(
                 "run was handed to a human after a failed step; "
                 "retry or cancel it instead")
+        if _run_workflow(run) is None:
+            raise RunConflict("workflow template is gone; cannot resume")
+        steps = db.list_workflow_steps(run_id)
+        index = _safe_int(run.get("current_step_index"), 0)
+        if 0 <= index < len(steps) and steps[index]["status"] == STEP_FAILED:
+            raise RunConflict(
+                "current step failed; retry or cancel it instead")
         if not _set_run(run, RUN_RUNNING, None):
             raise RunConflict("run changed concurrently")
         advance(run_id)
@@ -1673,6 +1686,8 @@ def control_run(run_id, tenant_id, action):
     if action == "retry":
         if status != RUN_FAILED:
             raise RunConflict(f"only failed runs retry (now {status})")
+        if _run_workflow(run) is None:
+            raise RunConflict("workflow template is gone; cannot retry")
         steps = db.list_workflow_steps(run_id)
         index = _safe_int(run.get("current_step_index"), 0)
         if not 0 <= index < len(steps):
