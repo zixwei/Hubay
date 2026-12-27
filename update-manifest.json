@@ -1,7 +1,7 @@
 {
-  "notes": "0.1.101: update download fix (#457: resumable .part download with Range resume, up to 5 backoff retries, mirror fallback chain, partial kept on failure, user-language error). Reconnect cloud Hub after update.",
-  "version": "0.1.101",
-  "windows_sha256": "941c41ff473a88428f7cf62af71d7daec6a291b2047cdb608118e5d5390d060e",
-  "windows_size_mb": 52.5,
-  "windows_url": "https://github.com/zixwei/Hubay/releases/download/v0.1.101/octopus-setup-0.1.101.exe"
+  "notes": "0.1.102: Hubay rename lossless upgrade (#462), DeepSeek Harness adapter black-whale logo (#460), whole-card drag/Codex logo/narrower gaps/truthful running state (#461), OAuth engine plan docs (#463), ledger/budget tables removed per owner approval (#464), OAuth A-class logical providers (#465), liquid-metal primary buttons (#467). Reconnect cloud Hub after update.",
+  "version": "0.1.102",
+  "windows_sha256": "e59c67deb939236d9fbfd7e4bf32e2326bb0e71354628ba7b21115e5b1f93695",
+  "windows_size_mb": 52.6,
+  "windows_url": "https://github.com/zixwei/Hubay/releases/download/v0.1.102/hubay-setup-0.1.102.exe"
 }
