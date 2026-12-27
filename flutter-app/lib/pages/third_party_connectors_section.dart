@@ -251,6 +251,24 @@ class _ThirdPartyConnectorsSectionState
   }
 
 
+  /// legacy 单 key 等本机残留的可见清理: 只清残留键,
+  /// 已连接账号不动 (store.clearStoredResidue)。
+  Future<void> _clearResidue(ThirdPartyConnection connection) async {
+    setState(() => _busyIds.add(connection.def.id));
+    try {
+      await ref
+          .read(thirdPartyConnectorStoreProvider)
+          .clearStoredResidue(connection.def);
+      await _load();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(tr('清理残留失败, 请重试'))));
+    } finally {
+      if (mounted) setState(() => _busyIds.remove(connection.def.id));
+    }
+  }
+
   HubOAuthFlow get _hubFlow =>
       HubOAuthFlow.fromApi(ref.read(apiClientProvider));
 
@@ -541,6 +559,7 @@ class _ThirdPartyConnectorsSectionState
                 onConnect: () => _connect(connection),
                 onDisconnectAccount: (ThirdPartyAccount account) =>
                     _disconnect(connection, account),
+                onClearResidue: () => _clearResidue(connection),
                 onDisconnectHub: (HubOAuthBinding b) =>
                     _disconnectHub(connection, b),
                 onRefreshHub: (HubOAuthBinding b) =>
@@ -576,6 +595,7 @@ class _ThirdPartyConnectorsSectionState
                       onConnect: () => _connect(connection),
                       onDisconnectAccount: (ThirdPartyAccount account) =>
                           _disconnect(connection, account),
+                      onClearResidue: () => _clearResidue(connection),
                       onDisconnectHub: (HubOAuthBinding b) =>
                           _disconnectHub(connection, b),
                       onRefreshHub: (HubOAuthBinding b) =>
@@ -766,6 +786,7 @@ class _ThirdPartyCard extends StatelessWidget {
     required this.busy,
     required this.onConnect,
     required this.onDisconnectAccount,
+    this.onClearResidue,
     this.hubBindings = const <HubOAuthBinding>[],
     this.onDisconnectHub,
     this.onRefreshHub,
@@ -776,6 +797,9 @@ class _ThirdPartyCard extends StatelessWidget {
   final bool busy;
   final VoidCallback onConnect;
   final void Function(ThirdPartyAccount account) onDisconnectAccount;
+
+  /// 本机残留 (legacy 单 key 等) 可见清理入口。
+  final VoidCallback? onClearResidue;
 
   /// audit-s3 #1: 合并回显的 Hub 绑定 (已与本机去重)。
   final List<HubOAuthBinding> hubBindings;
@@ -899,6 +923,25 @@ class _ThirdPartyCard extends StatelessWidget {
                 def: connection.def,
                 busy: busy,
                 onDisconnect: () => onDisconnectAccount(account),
+              ),
+            ],
+            if (connection.hasStoredResidue) ...<Widget>[
+              const SizedBox(height: 10),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      tr('本机有旧版残留记录'),
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(
+                              color: colorScheme.onSurfaceVariant),
+                    ),
+                  ),
+                  OutlinedButton(
+                    onPressed: busy ? null : onClearResidue,
+                    child: Text(tr('清理残留')),
+                  ),
+                ],
               ),
             ],
             for (final HubOAuthBinding binding in hubBindings) ...<Widget>[

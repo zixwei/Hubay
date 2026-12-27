@@ -1,8 +1,11 @@
-"""Module 2 - Fleet Control Plane (Connector Registry).
+"""Hub connector service layer for the audit-S3 routes.
 
-Connectors are tenant-scoped. Admin enable/disable requires the caller's tenant
-to own the connector. No credentials are stored -- only the auth_method name
-and the endpoint, never a secret value.
+The old generic registry entry points (manual register / enable /
+disable) are removed; what remains is the service layer the
+audit_s3_connectors router reuses: list/search, detail, patch,
+delete and the SSRF-guarded health test. Connectors are
+tenant-scoped. No credentials are stored -- only the auth_method
+name and the endpoint, never a secret value.
 """
 import time
 
@@ -25,17 +28,6 @@ class ConnectorNotFound(ValueError):
     pass
 
 
-def register_connector(tenant_id, connector_id, vendor, api_type, protocol_version, sdk_version, connector_version, auth_method, endpoint, test_evidence="", known_limits="", status="Pending"):
-    existing = db.get_connector(connector_id)
-    if existing:
-        raise ValueError(f"connector {connector_id} already registered")
-    if status not in STATUSES:
-        raise ValueError(f"invalid connector status {status!r}")
-    created_at = now_iso()
-    db.insert_connector(connector_id, tenant_id, vendor, api_type, protocol_version, sdk_version, connector_version, auth_method, endpoint, test_evidence, known_limits, status, created_at)
-    return get_connector(connector_id, tenant_id)
-
-
 def get_connector(connector_id, tenant_id=None):
     row = db.get_connector(connector_id, tenant_id=tenant_id)
     if not row:
@@ -52,28 +44,6 @@ def _owned(tenant_id, connector_id):
     if not row:
         raise ConnectorNotFound(f"connector {connector_id} not found")
     return row
-
-
-def enable_connector(tenant_id, connector_id):
-    row = db.get_connector(connector_id, tenant_id=tenant_id)
-    if not row:
-        raise ValueError(f"connector {connector_id} not found")
-    if row["status"] not in ("Pending", "Disabled"):
-        raise ValueError(f"cannot move connector {connector_id} from {row['status']} to Active")
-    if not db.set_connector_status(connector_id, "Active", tenant_id=tenant_id):
-        raise ValueError(f"connector {connector_id} not found")
-    return get_connector(connector_id, tenant_id)
-
-
-def disable_connector(tenant_id, connector_id):
-    row = db.get_connector(connector_id, tenant_id=tenant_id)
-    if not row:
-        raise ValueError(f"connector {connector_id} not found")
-    if row["status"] not in ("Pending", "Active"):
-        raise ValueError(f"cannot move connector {connector_id} from {row['status']} to Disabled")
-    if not db.set_connector_status(connector_id, "Disabled", tenant_id=tenant_id):
-        raise ValueError(f"connector {connector_id} not found")
-    return get_connector(connector_id, tenant_id)
 
 
 # --- Audit S3: the 5 routed operations ---------------------------------

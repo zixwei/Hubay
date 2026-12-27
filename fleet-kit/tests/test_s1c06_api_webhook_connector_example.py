@@ -4,8 +4,7 @@
 T12 webhook 规范（POST /webhooks/platform 的行为）。
 
 示例链路：
-    POST /connectors 注册连接器（Pending）
-    -> POST /connectors/{id}/enable 启用连接器（Active）
+    直插连接器行（Pending）-> 置 Active（通用注册表写路由已删）
     -> 注册并批准 worker agent，创建任务
     -> 用 JWS 签名的 webhook 驱动 POST /webhooks/platform
        首次投递 202 {"duplicate": false}，重放 200 {"duplicate": true}
@@ -151,15 +150,18 @@ def _register_worker(c):
 def _register_connector(c, connector_id=CONNECTOR_ID):
     body = dict(CONNECTOR_BODY)
     body["connector_id"] = connector_id
-    r = c.post("/connectors", json=body, headers=TENANT_A_HEADERS)
-    assert r.status_code == 200, r.text
-    return r.json()
+    db.insert_connector(
+        body["connector_id"], "tenant-a", body["vendor"], body["api_type"],
+        body["protocol_version"], body["sdk_version"],
+        body["connector_version"], body["auth_method"], body["endpoint"],
+        body["test_evidence"], body["known_limits"],
+        "Pending", "2026-01-01T00:00:00Z")
+    return db.get_connector(connector_id, tenant_id="tenant-a")
 
 
 def _enable_connector(c, connector_id=CONNECTOR_ID):
-    r = c.post(f"/connectors/{connector_id}/enable", headers=TENANT_A_HEADERS)
-    assert r.status_code == 200, r.text
-    return r.json()
+    db.set_connector_status(connector_id, "Active", tenant_id="tenant-a")
+    return db.get_connector(connector_id, tenant_id="tenant-a")
 
 
 def _audit_rows_chronological(c):
@@ -217,8 +219,6 @@ def test_example_connector_end_to_end(client):
 
     rows = _audit_rows_chronological(client)
     actions = [row["action"] for row in rows]
-    assert "connector.register" in actions
-    assert "connector.enable" in actions
     assert any(
         row["action"] == "webhook.attempt"
         and row["detail"]["event_id"] == event_id

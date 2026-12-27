@@ -718,27 +718,6 @@ class ApiClient {
         .toList();
   }
 
-  Future<Connector> createConnector(Map<String, dynamic> body) async {
-    final Map<String, dynamic> data = await post('/connectors', data: body);
-    return Connector.fromJson(data);
-  }
-
-  Future<Connector> enableConnector(String connectorId) async {
-    final Map<String, dynamic> data = await post(
-      '/connectors/${_enc(connectorId)}/enable',
-      data: <String, dynamic>{},
-    );
-    return Connector.fromJson(data);
-  }
-
-  Future<Connector> disableConnector(String connectorId) async {
-    final Map<String, dynamic> data = await post(
-      '/connectors/${_enc(connectorId)}/disable',
-      data: <String, dynamic>{},
-    );
-    return Connector.fromJson(data);
-  }
-
   Future<Agent> approveAgent(String agentId) async {
     final Map<String, dynamic> data = await post(
       '/agents/${_enc(agentId)}/approve',

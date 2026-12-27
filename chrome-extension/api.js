@@ -135,17 +135,6 @@ class HubClient {
     return this.get('/connectors', params);
   }
 
-  createConnector(body) {
-    return this.post('/connectors', body);
-  }
-
-  enableConnector(id) {
-    return this.post(`/connectors/${enc(id)}/enable`);
-  }
-
-  disableConnector(id) {
-    return this.post(`/connectors/${enc(id)}/disable`);
-  }
 
   // ---- Tasks ----
   listTasks(params) {

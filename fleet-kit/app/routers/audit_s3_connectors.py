@@ -6,12 +6,10 @@
    (ssrf_guard probe, persists         incl. created_at; UI refresh)
    last_checked_at)
 
-Wiring (main session): include this router BEFORE the legacy
-GET /connectors and GET /connectors/{connector_id} routes in main.py
-(e.g. with the other include_router calls near the top), otherwise
-FastAPI matches the legacy routes first. Writes are tenant-auth only,
-like register/enable/disable; reads accept any key in the tenant.
-Cross-tenant ids are 404, never 403.
+This router is the only /connectors surface: the old generic
+registry routes in main.py (manual register, duplicate list/detail,
+enable/disable) are removed. Writes are tenant-auth only; reads
+accept any key in the tenant. Cross-tenant ids are 404, never 403.
 """
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
@@ -37,17 +35,16 @@ def _audit(auth, action, target, detail=None):
                  {**(detail or {}), "principal": audit.principal(auth)})
 
 
-# 4: search / filter / pagination. NOTE: envelope shape
-# {connectors, total, limit, offset} replaces the legacy bare list
-# when this router is wired in; the app reads it via the generic
-# api_client.get (connectors_page.dart).
+# 4: search / filter / pagination. Envelope shape
+# {connectors, total, limit, offset}; the app reads it via the
+# generic api_client.get (connectors_page.dart).
 @router.get("/connectors")
 def list_connectors(request: Request, q: str = "", status: str = "",
                     vendor: str = "", api_type: str = "",
                     limit: int = Query(50, ge=1, le=200),
                     offset: int = Query(0, ge=0),
                     auth=Depends(require_api_key)):
-    # Legacy bare-list shape when no query params (existing clients);
+    # Bare-list shape when no query params (existing clients);
     # any param (search/filter/pagination) gets the envelope.
     if not request.query_params:
         return connector_service.list_connectors(

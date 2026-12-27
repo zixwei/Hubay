@@ -22,7 +22,6 @@ import '../core/load_coalescer.dart';
 import '../core/models.dart';
 import '../core/quota_display.dart';
 import '../core/subscription_status.dart';
-import '../core/third_party_connectors.dart';
 import '../core/tunnel.dart';
 import '../core/vendor_logos.dart';
 import '../theme/app_theme.dart';
@@ -5222,8 +5221,7 @@ class _ConnectableAgentRow extends StatelessWidget {
   }
 }
 
-/// 接入指引弹窗: 形态 + 指引全文 + 添加成员入口。Gemini 本体未支持,
-/// 旧版模型 API 密钥填入口已移除, 只留已存密钥的删除清理。
+/// 接入指引弹窗: 形态 + 指引全文 + 添加成员入口。
 class _ConnectableAgentGuideDialog extends ConsumerStatefulWidget {
   const _ConnectableAgentGuideDialog({required this.def});
 
@@ -5236,77 +5234,10 @@ class _ConnectableAgentGuideDialog extends ConsumerStatefulWidget {
 
 class _ConnectableAgentGuideDialogState
     extends ConsumerState<_ConnectableAgentGuideDialog> {
-  ThirdPartyConnection? _apiKeyConnection;
-  bool _busy = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.def.hasLegacyApiKeyCleanup) _loadApiKey();
-  }
-
-  Future<void> _loadApiKey() async {
-    try {
-      final ThirdPartyConnection conn = await ref
-          .read(thirdPartyConnectorStoreProvider)
-          .connectionFor(geminiApiKeyDef);
-      if (mounted) setState(() => _apiKeyConnection = conn);
-    } catch (_) {
-      // 读不到本机记录不挡指引。
-    }
-  }
-
-  Future<void> _disconnectApiKey() async {
-    final bool? confirmed = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          title: Text(tr('断开 Gemini API 密钥')),
-          content: Text(
-            tr('断开后会删掉存在这台电脑上的 Gemini API 模型密钥。') +
-            tr('它本来就不是 Gemini 本体连接; 成员身份 (连接码) 不受影响。'),
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(tr('取消')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: Text(tr('断开')),
-            ),
-          ],
-        );
-      },
-    );
-    if (confirmed != true || !mounted) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await ref
-          .read(thirdPartyConnectorStoreProvider)
-          .disconnect(geminiApiKeyDef);
-      await _loadApiKey();
-    } catch (e) {
-      if (mounted) {
-        setState(() => _error =
-            e is ThirdPartyConnectException ? e.message : tr('断开失败, 请重试'));
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ConnectableAgentDef def = widget.def;
-    final bool keyConnected = _apiKeyConnection?.connected ?? false;
-    // 索引损坏时账号列表为空, 但残留记录还在: 清理区照样要可见可删。
-    final bool hasKeyResidue = _apiKeyConnection?.hasStoredResidue ?? false;
     return AlertDialog(
       title: Row(
         children: <Widget>[
@@ -5326,37 +5257,6 @@ class _ConnectableAgentGuideDialogState
                   style: theme.textTheme.labelMedium),
               const SizedBox(height: AppSpacing.md),
               SelectableText(def.guide),
-              if (def.hasLegacyApiKeyCleanup &&
-                  (keyConnected || hasKeyResidue)) ...<Widget>[
-                const SizedBox(height: AppSpacing.lg),
-                Text(tr('旧版 Gemini API 模型密钥 (仅清理, 不是本体连接)'),
-                    style: theme.textTheme.titleSmall),
-                const SizedBox(height: AppSpacing.xs),
-                Text(
-                  keyConnected
-                      ? trf('已保存{0}。', <Object?>[
-                            _apiKeyConnection!.accountLabel == null
-                                ? ''
-                                : ': ${_apiKeyConnection!.accountLabel}'
-                          ]) +
-                          tr('填 API 密钥只是模型能力, 不带历史会话/任务, ') +
-                          tr('入口已移除; 这里只能删掉以前存的密钥。')
-                      : tr('本机还有旧记录残留 (索引损坏或残留密钥)。') +
-                          tr('填 API 密钥只是模型能力, 不带历史会话/任务, ') +
-                          tr('入口已移除; 这里可以一并删掉残留。'),
-                  style: theme.textTheme.labelMedium,
-                ),
-                if (_error != null) ...<Widget>[
-                  const SizedBox(height: AppSpacing.sm),
-                  Text(_error!,
-                      style: TextStyle(color: theme.colorScheme.error)),
-                ],
-                const SizedBox(height: AppSpacing.sm),
-                TextButton(
-                  onPressed: _busy ? null : _disconnectApiKey,
-                  child: Text(tr('断开并删除密钥')),
-                ),
-              ],
             ],
           ),
         ),
@@ -5366,14 +5266,7 @@ class _ConnectableAgentGuideDialogState
           onPressed: () => Navigator.of(context).pop(),
           child: Text(tr('关闭')),
         ),
-        // 本体未支持: 可发连接码添加为普通成员 (明示非本体),
-        // 不给本体添加入口, 不冒充本体握手。
-        if (!def.canGenerateConnectCode)
-          FilledButton(
-            key: const Key('connectable-generic-add'),
-            onPressed: () => Navigator.of(context).pop('generic'),
-            child: Text(tr('以普通成员添加 (连接码)')),
-          ),
+        // 本体未支持: 只说明, 不给添加成员/连接码入口。
         if (def.canGenerateConnectCode)
           FilledButton(
             onPressed: () => Navigator.of(context).pop('add'),
