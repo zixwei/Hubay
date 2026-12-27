@@ -872,7 +872,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
           children: <Widget>[
             Row(children: <Widget>[
               Expanded(
-                child: Text(tr('始终允许'), style: theme.textTheme.titleMedium),
+                child: Text(tr('始终允许授权'), style: theme.textTheme.titleMedium),
               ),
               TextButton(
                 onPressed: _createGrantDialog,
@@ -1792,12 +1792,6 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
               Text(tr('始终允许列表没拉到, 可能不是最新'),
                   style: theme.textTheme.bodySmall),
             ],
-            const SizedBox(height: AppSpacing.sm),
-            _buildGrantsCard(theme),
-            if (_mcpPolicy != null) ...[
-              const SizedBox(height: AppSpacing.sm),
-              _buildPolicyCard(theme),
-            ],
             if (_selectedIds.isNotEmpty) ...[
               const SizedBox(height: AppSpacing.sm),
               Row(children: <Widget>[
@@ -1820,6 +1814,12 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
             ],
             const SizedBox(height: AppSpacing.md),
             _buildBody(theme, items),
+            const SizedBox(height: AppSpacing.sm),
+            _buildGrantsCard(theme),
+            if (_mcpPolicy != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              _buildPolicyCard(theme),
+            ],
           ],
         ),
       ),
