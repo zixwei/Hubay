@@ -59,11 +59,19 @@ def _rows(tenant_id, prefix):
     ]
 
 
+def _seed_connector(tenant_id="tenant-a"):
+    body = _connector()
+    db.insert_connector(
+        body["connector_id"], tenant_id, body["vendor"], body["api_type"],
+        body["protocol_version"], body["sdk_version"],
+        body["connector_version"], body["auth_method"], body["endpoint"],
+        "", "", "Pending", "2026-01-01T00:00:00Z")
+
+
 def test_connector_register_enable_disable_emit_events(client):
-    h = {"X-API-Key": KEY_A}
-    assert client.post("/connectors", json=_connector(), headers=h).status_code == 200
-    assert client.post("/connectors/conn-1/enable", headers=h).status_code == 200
-    assert client.post("/connectors/conn-1/disable", headers=h).status_code == 200
+    _seed_connector()
+    db.set_connector_status("conn-1", "Active", tenant_id="tenant-a")
+    db.set_connector_status("conn-1", "Disabled", tenant_id="tenant-a")
     rows = _rows("tenant-a", "connector.")
     assert [r["event_type"] for r in rows] == [
         "connector.registered",
@@ -79,18 +87,17 @@ def test_connector_register_enable_disable_emit_events(client):
 
 
 def test_connector_events_are_tenant_isolated(client):
-    assert client.post("/connectors", json=_connector(), headers={"X-API-Key": KEY_A}).status_code == 200
-    # tenant-b cannot see or move tenant-a's connector, and gets no rows.
-    assert client.post("/connectors/conn-1/enable", headers={"X-API-Key": KEY_B}).status_code == 404
+    _seed_connector()
+    # tenant-b cannot see tenant-a's connector, and gets no rows.
+    assert client.get("/connectors/conn-1", headers={"X-API-Key": KEY_B}).status_code == 404
     assert _rows("tenant-b", "") == []
     body = client.get("/events", headers={"X-API-Key": KEY_B}).json()
     assert body["events"] == []
 
 
 def test_connector_noop_status_writes_no_event(client):
-    h = {"X-API-Key": KEY_A}
-    client.post("/connectors", json=_connector(), headers=h)
-    client.post("/connectors/conn-1/enable", headers=h)
+    _seed_connector()
+    db.set_connector_status("conn-1", "Active", tenant_id="tenant-a")
     db.set_connector_status("conn-1", "Active", tenant_id="tenant-a")
     assert len(_rows("tenant-a", "connector.status.changed")) == 1
 
@@ -101,5 +108,6 @@ def test_connector_noop_status_writes_no_event(client):
 
 def test_existing_connector_responses_unchanged(client):
     h = {"X-API-Key": KEY_A}
-    created = client.post("/connectors", json=_connector(), headers=h).json()
+    _seed_connector()
+    created = client.get("/connectors/conn-1", headers=h).json()
     assert created["connector_id"] == "conn-1" and created["status"] == "Pending"

@@ -144,14 +144,13 @@ Dio _dioWith(HttpClientAdapter adapter) =>
 
 void main() {
   group('目录', () {
-    test('目录: 旧 6 家 + 通讯 7 家 + 第 2/3/4/5/6 批共 52 家, 模型 API 真连, 社交/Canva/Runway/Suno 即将支持', () {
+    test('目录: 通讯 6 家 + 第 2/3/4/5/6 批共 47 家, 社交/Canva/Runway/Suno 即将支持', () {
       final Map<String, ThirdPartyConnectorDef> byId =
           <String, ThirdPartyConnectorDef>{
         for (final ThirdPartyConnectorDef def in thirdPartyConnectorCatalog)
           def.id: def,
       };
       expect(byId['github']!.canConnect, isTrue);
-      expect(byId['crosswalk']!.canConnect, isTrue);
       expect(byId['google-workspace']!.canConnect, isTrue);
       expect(byId['notion']!.canConnect, isTrue);
       expect(byId['slack']!.canConnect, isTrue);
@@ -163,7 +162,6 @@ void main() {
         'gmail',
         'notion',
         'slack',
-        'crosswalk',
         'discord',
         'telegram',
         'whatsapp',
@@ -171,10 +169,6 @@ void main() {
         'microsoft-365',
         'outlook',
         'microsoft-teams',
-        'openai-api',
-        'anthropic-api',
-        'grok-api',
-        'perplexity-api',
         'youtube',
         'x',
         'instagram',
@@ -212,7 +206,7 @@ void main() {
         'replicate',
         'hugging-face',
       });
-      expect(thirdPartyConnectorCatalog.length, 52);
+      expect(thirdPartyConnectorCatalog.length, 47);
       // 构造级目录扫描 (wuse #317 R1 根治): 每 def 单 id 且
       // 全目录 id 无重复, 通讯 7 + 第 3 批 7 + 第 4 批 7
       // 三批并集逐项在场 (防合并时 def 边界丢失/整批掉队)。
@@ -266,19 +260,6 @@ void main() {
       expect(byId['outlook']!.keyHelp, contains('不证明能读邮件正文'));
       expect(byId['microsoft-teams']!.keyHelp, contains('Team.ReadBasic.All'));
       expect(byId['microsoft-teams']!.keyHelp, contains('工作/学校账号'));
-      // 第6批模型 API: 只是模型凭据, 不是 agent 本体, 可真连校验。
-      for (final String id in <String>[
-        'openai-api',
-        'anthropic-api',
-        'grok-api',
-        'perplexity-api',
-      ]) {
-        expect(byId[id]!.canConnect, isTrue, reason: id);
-        expect(byId[id]!.description, contains('非 agent 本体'), reason: id);
-        expect(byId[id]!.keyHelp, contains('不带历史会话与任务'), reason: id);
-        expect(byId[id]!.keyHelp, contains('加密存入云端 Hub 密钥库'), reason: id);
-        expect(byId[id]!.logoAsset, isNotNull, reason: id);
-      }
       // YouTube 复用 Google 官方 OAuth 只读登录。
       expect(byId['youtube']!.canConnect, isTrue);
       expect(byId['youtube']!.googleSignIn, isTrue);
@@ -402,11 +383,7 @@ void main() {
         expect(byId.containsKey(agentId), isFalse, reason: agentId);
         expect(connectableAgentById(agentId), isNotNull, reason: agentId);
       }
-      // Gemini API 密钥旧定义只留已存密钥清理, 不进目录, 不是本体连接。
-      expect(geminiApiKeyDef.canConnect, isTrue);
-      expect(geminiApiKeyDef.labelIsIdentity, isFalse);
       expect(byId['youtube']!.labelIsIdentity, isFalse);
-      expect(geminiApiKeyDef.logoAsset, 'assets/vendor/logo-gemini.png');
       expect(byId['google-workspace']!.canConnect, isTrue);
       expect(byId['notion']!.canConnect, isTrue);
       expect(byId['slack']!.canConnect, isTrue);
@@ -456,42 +433,42 @@ void main() {
         secrets: secrets,
         verifier: (ThirdPartyConnectorDef def, String key) async =>
             ThirdPartyVerifiedIdentity(
-              label: def.id == 'crosswalk' ? 'fleet-room' : null,
+              label: def.id == 'slack' ? 'fleet-room' : null,
             ),
       );
-      final ThirdPartyConnectorDef crosswalk = thirdPartyDefById('crosswalk')!;
+      final ThirdPartyConnectorDef slack = thirdPartyDefById('slack')!;
 
       List<ThirdPartyConnection> list = await store.listConnections();
       expect(
-        list.firstWhere((c) => c.def.id == 'crosswalk').connected,
+        list.firstWhere((c) => c.def.id == 'slack').connected,
         isFalse,
       );
 
       final ThirdPartyConnection connected = await store.connect(
-        crosswalk,
+        slack,
         '  test-key-123  ',
       );
       expect(connected.connected, isTrue);
       expect(connected.accountLabel, 'fleet-room');
-      expect(await store.readKey('crosswalk'), 'test-key-123');
+      expect(await store.readKey('slack'), 'test-key-123');
 
       list = await store.listConnections();
       final ThirdPartyConnection shown = list.firstWhere(
-        (c) => c.def.id == 'crosswalk',
+        (c) => c.def.id == 'slack',
       );
       expect(shown.connected, isTrue);
       expect(shown.accountLabel, 'fleet-room');
       expect(shown.connectedAt, isNotNull);
 
-      await store.disconnect(crosswalk);
-      expect(await store.readKey('crosswalk'), isNull);
+      await store.disconnect(slack);
+      expect(await store.readKey('slack'), isNull);
       expect(
-        secrets.values.keys.where((k) => k.contains('crosswalk')),
+        secrets.values.keys.where((k) => k.contains('slack')),
         isEmpty,
       );
       list = await store.listConnections();
       expect(
-        list.firstWhere((c) => c.def.id == 'crosswalk').connected,
+        list.firstWhere((c) => c.def.id == 'slack').connected,
         isFalse,
       );
     });
@@ -501,11 +478,11 @@ void main() {
       final ThirdPartyConnectorStore store = ThirdPartyConnectorStore(
         secrets: secrets,
         verifier: (ThirdPartyConnectorDef def, String key) async {
-          throw const ThirdPartyConnectException('Crosswalk 拒绝了这个密钥');
+          throw const ThirdPartyConnectException('Slack 拒绝了这个密钥');
         },
       );
       await expectLater(
-        store.connect(thirdPartyDefById('crosswalk')!, 'secret-xyz'),
+        store.connect(thirdPartyDefById('slack')!, 'secret-xyz'),
         throwsA(
           isA<ThirdPartyConnectException>().having(
             (ThirdPartyConnectException e) => e.message,
@@ -572,7 +549,7 @@ void main() {
       expect(await store.readKey('github'), 'key-b');
     });
 
-    test('旧单账号记录迁移为一个账号, 再连第二个不丢旧的', () async {
+    test('旧单账号记录不再迁移: 不展示, 新连只建新账号, 断开清旧键', () async {
       final _MemorySecretStore secrets = _MemorySecretStore();
       secrets.values['third_party_connector.github.key'] = 'legacy-key';
       secrets.values['third_party_connector.github.label'] = 'old-octo';
@@ -585,56 +562,58 @@ void main() {
       );
       List<ThirdPartyConnection> list = await store.listConnections();
       expect(
-        list
-            .firstWhere((c) => c.def.id == 'github')
-            .accounts
-            .single
-            .accountLabel,
-        'old-octo',
+        list.firstWhere((c) => c.def.id == 'github').accounts,
+        isEmpty,
       );
-      expect(await store.readKey('github'), 'legacy-key');
+      expect(await store.readKey('github'), isNull);
       final ThirdPartyConnection conn =
           await store.connect(thirdPartyDefById('github')!, 'new-key');
-      expect(conn.accounts.length, 2);
-      expect(await store.readKey('github', accountId: 'legacy'), 'legacy-key');
+      expect(conn.accounts.length, 1);
+      expect(conn.accounts.single.accountLabel, 'new-octo');
+      expect(await store.readKey('github'), 'new-key');
+      await store.disconnect(thirdPartyDefById('github')!);
+      expect(
+        secrets.values.keys.where((k) => k.contains('github')),
+        isEmpty,
+      );
       list = await store.listConnections();
       expect(
-        list.firstWhere((c) => c.def.id == 'github').accounts.length,
-        2,
+        list.firstWhere((c) => c.def.id == 'github').accounts,
+        isEmpty,
       );
     });
   });
 
-  test('模型 API 多账号: 同模型数不同密钥不覆盖, 同密钥模型数变化不重复 (F1)', () async {
+  test('label 非身份多账号: 同 label 不同密钥不覆盖, 同密钥 label 变化不重复 (F1)', () async {
     final _MemorySecretStore secrets = _MemorySecretStore();
     final Map<String, String> labels = <String, String>{
-      'key-a': '可用模型 3 个',
-      'key-b': '可用模型 3 个',
+      'key-a': 'Same Channel',
+      'key-b': 'Same Channel',
     };
     final ThirdPartyConnectorStore store = ThirdPartyConnectorStore(
       secrets: secrets,
       verifier: (ThirdPartyConnectorDef def, String key) async =>
           _v(labels[key]),
     );
-    final ThirdPartyConnectorDef openai = thirdPartyDefById('openai-api')!;
-    await store.connect(openai, 'key-a');
-    ThirdPartyConnection conn = await store.connect(openai, 'key-b');
+    final ThirdPartyConnectorDef youtube = thirdPartyDefById('youtube')!;
+    await store.connect(youtube, 'key-a');
+    ThirdPartyConnection conn = await store.connect(youtube, 'key-b');
     expect(conn.accounts.length, 2);
     final List<String> ids =
         conn.accounts.map((a) => a.accountId).toList();
     expect(
       <String?>[
-        await store.readKey('openai-api', accountId: ids[0]),
-        await store.readKey('openai-api', accountId: ids[1]),
+        await store.readKey('youtube', accountId: ids[0]),
+        await store.readKey('youtube', accountId: ids[1]),
       ],
       containsAll(<String>['key-a', 'key-b']),
     );
-    labels['key-a'] = '可用模型 5 个';
-    conn = await store.connect(openai, 'key-a');
+    labels['key-a'] = 'Renamed Channel';
+    conn = await store.connect(youtube, 'key-a');
     expect(conn.accounts.length, 2);
     expect(
       conn.accounts.map((a) => a.accountLabel),
-      containsAll(<String>['可用模型 5 个', '可用模型 3 个']),
+      containsAll(<String>['Renamed Channel', 'Same Channel']),
     );
   });
 
@@ -1106,73 +1085,57 @@ void main() {
     expect(secrets.values, isEmpty);
   });
 
-  test('已迁移空 label legacy 同密钥重连不重复 (F1-b)', () async {
+  test('空 label 旧条目同密钥重连不重复 (F1-b)', () async {
     final _MemorySecretStore secrets = _MemorySecretStore();
-    // 已迁移: 索引含 legacy 条目 (label 空), 密钥在 per-account
-    // 槽, 旧单账号槽已清。
-    secrets.values['third_party_connector.crosswalk.accounts'] =
+    // 索引含 legacy id 条目 (label 空), 密钥在 per-account 槽。
+    secrets.values['third_party_connector.slack.accounts'] =
         '[{"id":"legacy"}]';
-    secrets.values['third_party_connector.crosswalk.account.legacy.key'] =
+    secrets.values['third_party_connector.slack.account.legacy.key'] =
         'same-key';
     final ThirdPartyConnectorStore store = ThirdPartyConnectorStore(
       secrets: secrets,
       verifier: (ThirdPartyConnectorDef def, String key) async => _v(null),
     );
     final ThirdPartyConnection conn = await store.connect(
-      thirdPartyDefById('crosswalk')!,
+      thirdPartyDefById('slack')!,
       'same-key',
     );
     expect(conn.accounts.length, 1);
     expect(conn.accounts.single.accountId, 'legacy');
-    expect(await store.readKey('crosswalk'), 'same-key');
+    expect(await store.readKey('slack'), 'same-key');
   });
 
   test('同密钥重复条目重连清理为一条 (m3)', () async {
     final _MemorySecretStore secrets = _MemorySecretStore();
-    secrets.values['third_party_connector.openai-api.accounts'] =
-        '[{"id":"acct-1","label":"可用模型 3 个"},'
-        '{"id":"acct-2","label":"可用模型 3 个"}]';
-    secrets.values['third_party_connector.openai-api.account.acct-1.key'] =
+    secrets.values['third_party_connector.youtube.accounts'] =
+        '[{"id":"acct-1","label":"Same Channel"},'
+        '{"id":"acct-2","label":"Same Channel"}]';
+    secrets.values['third_party_connector.youtube.account.acct-1.key'] =
         'dup-key';
-    secrets.values['third_party_connector.openai-api.account.acct-2.key'] =
+    secrets.values['third_party_connector.youtube.account.acct-2.key'] =
         'dup-key';
     final ThirdPartyConnectorStore store = ThirdPartyConnectorStore(
       secrets: secrets,
       verifier: (ThirdPartyConnectorDef def, String key) async =>
-          _v('可用模型 5 个'),
+          _v('Renamed Channel'),
     );
     final ThirdPartyConnection conn = await store.connect(
-      thirdPartyDefById('openai-api')!,
+      thirdPartyDefById('youtube')!,
       'dup-key',
     );
     expect(conn.accounts.length, 1);
-    expect(conn.accounts.single.accountLabel, '可用模型 5 个');
+    expect(conn.accounts.single.accountLabel, 'Renamed Channel');
     expect(
       secrets.values.keys.where(
-        (String k) => k.contains('openai-api.account.'),
+        (String k) => k.contains('youtube.account.'),
       ),
       hasLength(1),
     );
   });
 
-  test('Gemini 移出目录后已存密钥仍读得回 (readKey 回退)', () async {
-    final _MemorySecretStore secrets = _MemorySecretStore();
-    final ThirdPartyConnectorStore store = ThirdPartyConnectorStore(
-      secrets: secrets,
-      verifier: (ThirdPartyConnectorDef def, String key) async =>
-          const ThirdPartyVerifiedIdentity(label: '可用模型 3 个'),
-    );
-    expect(thirdPartyDefById('gemini'), isNull);
-    await store.connect(geminiApiKeyDef, 'gemini-test-key');
-    expect(await store.readKey('gemini'), 'gemini-test-key');
-    expect((await store.connectionFor(geminiApiKeyDef)).connected, isTrue);
-    await store.disconnect(geminiApiKeyDef);
-    expect(await store.readKey('gemini'), isNull);
-  });
-
-  group('Gemini 旧密钥清理: 索引损坏仍可达可删 (F1)', () {
+  group('索引损坏仍可达可删 (F1)', () {
     // 每种坏索引都种一把 per-account 密钥 + 旧单账号键: 清理判定
-    // (hasStoredResidue) 必须为真, disconnect 后 gemini 键清零。
+    // (hasStoredResidue) 必须为真, disconnect 后 github 键清零。
     final Map<String, String> corruptIndexes = <String, String>{
       '截断 JSON': '[{"id":"acct-1","label":"a"',
       '非 List 字符串': '"acct-1"',
@@ -1184,75 +1147,158 @@ void main() {
     corruptIndexes.forEach((String name, String rawIndex) {
       test(name, () async {
         final _MemorySecretStore secrets = _MemorySecretStore();
-        secrets.values['third_party_connector.gemini.accounts'] = rawIndex;
-        secrets.values['third_party_connector.gemini.account.acct-1.key'] =
+        secrets.values['third_party_connector.github.accounts'] = rawIndex;
+        secrets.values['third_party_connector.github.account.acct-1.key'] =
             'orphan-key';
-        secrets.values['third_party_connector.gemini.key'] = 'legacy-key';
-        secrets.values['third_party_connector.gemini.label'] = 'old';
+        secrets.values['third_party_connector.github.key'] = 'legacy-key';
+        secrets.values['third_party_connector.github.label'] = 'old';
         final ThirdPartyConnectorStore store =
             ThirdPartyConnectorStore(secrets: secrets);
         final ThirdPartyConnection conn =
-            await store.connectionFor(geminiApiKeyDef);
+            await store.connectionFor(thirdPartyDefById('github')!);
         expect(conn.connected, isFalse, reason: name);
         expect(conn.hasStoredResidue, isTrue, reason: name);
-        await store.disconnect(geminiApiKeyDef);
+        await store.disconnect(thirdPartyDefById('github')!);
         expect(
-          secrets.values.keys.where((String k) => k.contains('gemini')),
+          secrets.values.keys.where((String k) => k.contains('github')),
           isEmpty,
           reason: name,
         );
         final ThirdPartyConnection after =
-            await store.connectionFor(geminiApiKeyDef);
+            await store.connectionFor(thirdPartyDefById('github')!);
         expect(after.hasStoredResidue, isFalse, reason: name);
       });
     });
 
     test('List 含非 Map 但有有效账号: 已连接, disconnect 清零', () async {
       final _MemorySecretStore secrets = _MemorySecretStore();
-      secrets.values['third_party_connector.gemini.accounts'] =
+      secrets.values['third_party_connector.github.accounts'] =
           '["x", {"id":"acct-1","label":"a"}, 1]';
-      secrets.values['third_party_connector.gemini.account.acct-1.key'] = 'k1';
-      secrets.values['third_party_connector.gemini.account.acct-9.key'] =
+      secrets.values['third_party_connector.github.account.acct-1.key'] = 'k1';
+      secrets.values['third_party_connector.github.account.acct-9.key'] =
           'orphan';
       final ThirdPartyConnectorStore store =
           ThirdPartyConnectorStore(secrets: secrets);
       final ThirdPartyConnection conn =
-          await store.connectionFor(geminiApiKeyDef);
+          await store.connectionFor(thirdPartyDefById('github')!);
       expect(conn.connected, isTrue);
       expect(conn.accounts.single.accountId, 'acct-1');
-      await store.disconnect(geminiApiKeyDef);
+      await store.disconnect(thirdPartyDefById('github')!);
       expect(
-        secrets.values.keys.where((String k) => k.contains('gemini')),
+        secrets.values.keys.where((String k) => k.contains('github')),
         isEmpty,
       );
+    });
+
+    test('legacy 单 key 残留: 检测可见, clearStoredResidue 清零', () async {
+      // 迁移删除后只剩 legacy 四键 (无索引/无账号): 残留必须
+      // 为真 (清理入口可见), 清理后四键清零且不再报残留。
+      final _MemorySecretStore secrets = _MemorySecretStore();
+      secrets.values['third_party_connector.github.key'] = 'legacy-key';
+      secrets.values['third_party_connector.github.label'] = 'old';
+      secrets.values['third_party_connector.github.connected_at'] =
+          '2026-01-01T00:00:00Z';
+      secrets.values['third_party_connector.github.base_url'] =
+          'https://example.com';
+      final ThirdPartyConnectorStore store =
+          ThirdPartyConnectorStore(secrets: secrets);
+      final ThirdPartyConnection conn =
+          await store.connectionFor(thirdPartyDefById('github')!);
+      expect(conn.connected, isFalse);
+      expect(conn.hasStoredResidue, isTrue);
+      await store.clearStoredResidue(thirdPartyDefById('github')!);
+      expect(
+        secrets.values.keys.where((String k) => k.contains('github')),
+        isEmpty,
+      );
+      final ThirdPartyConnection after =
+          await store.connectionFor(thirdPartyDefById('github')!);
+      expect(after.hasStoredResidue, isFalse);
+    });
+
+    test('legacy 残留与已连接账号并存: 清理只删 legacy 不动账号', () async {
+      final _MemorySecretStore secrets = _MemorySecretStore();
+      secrets.values['third_party_connector.github.accounts'] =
+          '[{"id":"acct-1","label":"a"}]';
+      secrets.values['third_party_connector.github.account.acct-1.key'] =
+          'k1';
+      secrets.values['third_party_connector.github.key'] = 'legacy-key';
+      final ThirdPartyConnectorStore store =
+          ThirdPartyConnectorStore(secrets: secrets);
+      final ThirdPartyConnection conn =
+          await store.connectionFor(thirdPartyDefById('github')!);
+      expect(conn.connected, isTrue);
+      expect(conn.hasStoredResidue, isTrue);
+      await store.clearStoredResidue(thirdPartyDefById('github')!);
+      expect(secrets.values['third_party_connector.github.key'], isNull);
+      expect(
+        secrets.values['third_party_connector.github.account.acct-1.key'],
+        'k1',
+      );
+      final ThirdPartyConnection after =
+          await store.connectionFor(thirdPartyDefById('github')!);
+      expect(after.connected, isTrue);
+      expect(after.hasStoredResidue, isFalse);
+    });
+
+    test('已移除六家存量键: listConnections purge 清零', () async {
+      // crosswalk + 模型 API 五家目录已删 (#475): 索引/账号密钥/
+      // legacy 四键存量必须在 list 时 purge, 不留孤儿密钥。
+      const List<String> removed = <String>[
+        'crosswalk',
+        'openai-api',
+        'anthropic-api',
+        'grok-api',
+        'perplexity-api',
+        'gemini',
+      ];
+      final _MemorySecretStore secrets = _MemorySecretStore();
+      for (final String id in removed) {
+        secrets.values['third_party_connector.$id.accounts'] =
+            '[{"id":"acct-1","label":"a"}]';
+        secrets.values['third_party_connector.$id.account.acct-1.key'] =
+            'k-$id';
+        secrets.values['third_party_connector.$id.account.orphan.key'] =
+            'orphan-$id';
+        secrets.values['third_party_connector.$id.key'] = 'legacy-$id';
+        secrets.values['third_party_connector.$id.label'] = 'old';
+        secrets.values['third_party_connector.$id.connected_at'] =
+            '2026-01-01T00:00:00Z';
+        secrets.values['third_party_connector.$id.base_url'] =
+            'https://example.com';
+      }
+      secrets.values['third_party_connector.github.key'] = 'keep-me';
+      final ThirdPartyConnectorStore store =
+          ThirdPartyConnectorStore(secrets: secrets);
+      await store.listConnections();
+      for (final String id in removed) {
+        expect(
+          secrets.values.keys.where(
+            (String k) => k.startsWith('third_party_connector.$id.'),
+          ),
+          isEmpty,
+          reason: id,
+        );
+      }
+      // 目录内家的 legacy 残留不被 purge 误清 (走可见清理入口)。
+      expect(secrets.values['third_party_connector.github.key'], 'keep-me');
     });
 
     test('无任何记录: 无残留, 清理区不显示', () async {
       final ThirdPartyConnectorStore store =
           ThirdPartyConnectorStore(secrets: _MemorySecretStore());
       final ThirdPartyConnection conn =
-          await store.connectionFor(geminiApiKeyDef);
+          await store.connectionFor(thirdPartyDefById('github')!);
       expect(conn.connected, isFalse);
       expect(conn.hasStoredResidue, isFalse);
     });
   });
 
   group('账号标识解析', () {
-    test('GitHub login / Crosswalk 字段', () {
+    test('GitHub login 字段', () {
       expect(githubAccountLabel(<String, Object>{'login': 'octo'}), 'octo');
       expect(githubAccountLabel(<String, Object>{'id': 1}), isNull);
       expect(githubAccountLabel('nope'), isNull);
-      expect(
-        crosswalkAccountLabel(<String, Object>{'account': 'fleet'}),
-        'fleet',
-      );
-      expect(
-        crosswalkAccountLabel(<String, Object>{
-          'user': <String, Object>{'name': 'zixwei'},
-        }),
-        'zixwei',
-      );
-      expect(crosswalkAccountLabel(<String, Object>{'text': 'hi'}), isNull);
     });
 
     test('Notion / Slack / Google 标识解析', () {
@@ -3574,11 +3620,11 @@ void main() {
     // 默认热门 5 (已连接优先, 其次预置目录序): 前五家在, 第六家不在。
     expect(find.text('热门连接器'), findsOneWidget);
     expect(find.text('GitHub'), findsOneWidget);
-    expect(find.text('Crosswalk'), findsOneWidget);
     expect(find.text('Google Workspace'), findsOneWidget);
     expect(find.text('Gmail'), findsOneWidget);
     expect(find.text('Notion'), findsOneWidget);
-    expect(find.text('Slack'), findsNothing);
+    expect(find.text('Slack'), findsOneWidget);
+    expect(find.text('Discord'), findsNothing);
     expect(find.text('Gemini'), findsNothing);
     expect(find.text('已连接'), findsNothing);
     // 点分类只显该类。
@@ -3646,8 +3692,8 @@ void main() {
   });
 
   group('官方 logo 与自定义连接器', () {
-    test('52 家全有官方 logo 且在资产目录 (2026-12-22 补齐)', () {
-      // 52 家官方 logo 全覆盖, 资产必是连接器目录下官方文件,
+    test('47 家全有官方 logo 且在资产目录 (2026-12-22 补齐)', () {
+      // 47 家官方 logo 全覆盖, 资产必是连接器目录下官方文件,
       // 来源见 assets/connectors/SOURCES.md。
       for (final ThirdPartyConnectorDef def in thirdPartyConnectorCatalog) {
         if (def.logoAsset != null) {
@@ -3660,7 +3706,6 @@ void main() {
       }
       for (final String id in <String>[
         'github',
-        'crosswalk',
         'google-workspace',
         'gmail',
         'notion',
@@ -3668,10 +3713,9 @@ void main() {
       ]) {
         expect(thirdPartyDefById(id)!.logoAsset, isNotNull, reason: id);
       }
-      // 全目录 52 家 logoAsset 逐个钉死: 丢图或换图都不能滑过。
+      // 全目录 47 家 logoAsset 逐个钉死: 丢图或换图都不能滑过。
       const Map<String, String?> pinnedLogos = <String, String?>{
         'github': 'assets/connectors/logo-github.png',
-        'crosswalk': 'assets/connectors/logo-crosswalk.png',
         'google-workspace': 'assets/connectors/logo-google-workspace.png',
         'gmail': 'assets/connectors/logo-gmail.png',
         'notion': 'assets/connectors/logo-notion.png',
@@ -3698,10 +3742,6 @@ void main() {
         'kling': 'assets/connectors/logo-kling.png',
         'replicate': 'assets/connectors/logo-replicate.png',
         'hugging-face': 'assets/connectors/logo-hugging-face.png',
-        'openai-api': 'assets/connectors/logo-openai-api.png',
-        'anthropic-api': 'assets/connectors/logo-anthropic-api.png',
-        'grok-api': 'assets/connectors/logo-grok-api.png',
-        'perplexity-api': 'assets/connectors/logo-perplexity-api.png',
         'youtube': 'assets/connectors/logo-youtube.png',
         'x': 'assets/connectors/logo-x.png',
         'instagram': 'assets/connectors/logo-instagram.png',
@@ -3723,7 +3763,7 @@ void main() {
         'outlook': 'assets/connectors/logo-outlook.png',
         'microsoft-teams': 'assets/connectors/logo-microsoft-teams.png',
       };
-      expect(pinnedLogos.length, 52);
+      expect(pinnedLogos.length, 47);
       expect(
         <String, String?>{
           for (final ThirdPartyConnectorDef def in thirdPartyConnectorCatalog)
@@ -3733,18 +3773,18 @@ void main() {
       );
     });
 
-    test('分类分组: 52 家每家一类, 七类计数守恒', () {
+    test('分类分组: 47 家每家一类, 七类计数守恒', () {
       final Map<ThirdPartyCategory, int> counts =
           <ThirdPartyCategory, int>{};
       for (final ThirdPartyConnectorDef def in thirdPartyConnectorCatalog) {
         counts[def.category] = (counts[def.category] ?? 0) + 1;
       }
       expect(counts, <ThirdPartyCategory, int>{
-        ThirdPartyCategory.communication: 7,
+        ThirdPartyCategory.communication: 6,
         ThirdPartyCategory.office: 13,
         ThirdPartyCategory.development: 8,
         ThirdPartyCategory.dataPayment: 6,
-        ThirdPartyCategory.ai: 10,
+        ThirdPartyCategory.ai: 6,
         ThirdPartyCategory.social: 6,
         ThirdPartyCategory.design: 2,
       });
@@ -3759,7 +3799,7 @@ void main() {
           ThirdPartyCategory.development);
       expect(thirdPartyDefById('stripe')!.category,
           ThirdPartyCategory.dataPayment);
-      expect(thirdPartyDefById('openai-api')!.category,
+      expect(thirdPartyDefById('elevenlabs')!.category,
           ThirdPartyCategory.ai);
       expect(thirdPartyDefById('youtube')!.category,
           ThirdPartyCategory.social);
@@ -5072,37 +5112,6 @@ void main() {
       return (label: verified?.label, req: adapter.last!);
     }
 
-    test('模型 API 四家走官方 models 探活, 密钥只进请求头', () async {
-      final Map<String, String> urls = <String, String>{
-        'openai-api': 'https://api.openai.com/v1/models',
-        'anthropic-api': 'https://api.anthropic.com/v1/models?limit=1000',
-        'grok-api': 'https://api.x.ai/v1/models',
-        'perplexity-api':
-            'https://api.perplexity.ai/orchestrator/v1/models',
-      };
-      for (final MapEntry<String, String> e in urls.entries) {
-        final ({String? label, RequestOptions req}) r = await runVerify(
-          e.key,
-          <String, Object?>{
-            'data': <Object?>[<String, String>{'id': 'm1'}, <String, String>{'id': 'm2'}],
-          },
-        );
-        expect(r.label, '可用模型 2 个', reason: e.key);
-        expect(r.req.uri.toString(), e.value, reason: e.key);
-        expect(r.req.uri.toString(), isNot(contains('test-secret-key')),
-            reason: e.key);
-        final String auth = e.key == 'anthropic-api'
-            ? '${r.req.headers['x-api-key']}'
-            : '${r.req.headers['Authorization']}';
-        expect(auth, contains('test-secret-key'), reason: e.key);
-      }
-      final ({String? label, RequestOptions req}) a = await runVerify(
-        'anthropic-api',
-        <String, Object?>{'data': <Object?>[]},
-      );
-      expect(a.req.headers['anthropic-version'], '2023-06-01');
-    });
-
     test('YouTube 粘贴令牌走 channels mine 校验并显示频道名', () async {
       final ({String? label, RequestOptions req}) r = await runVerify(
         'youtube',
@@ -5124,7 +5133,7 @@ void main() {
 
     test('密钥被拒 (401) 抛错且文案不带密钥', () async {
       await expectLater(
-        runVerify('openai-api', <String, Object?>{}, status: 401),
+        runVerify('youtube', <String, Object?>{}, status: 401),
         throwsA(
           isA<ThirdPartyConnectException>().having(
             (ThirdPartyConnectException e) => e.message,
@@ -5155,9 +5164,7 @@ void main() {
       expect(secrets.values, isEmpty);
     });
 
-    test('模型列表/频道响应形状不对返回 null 不抛', () {
-      expect(modelListAccountLabel(<String, Object?>{'data': 'x'}), isNull);
-      expect(modelListAccountLabel(null), isNull);
+    test('频道响应形状不对返回 null 不抛', () {
       expect(youtubeAccountLabel(<String, Object?>{'items': <Object?>[]}),
           isNull);
       expect(youtubeAccountLabel('x'), isNull);

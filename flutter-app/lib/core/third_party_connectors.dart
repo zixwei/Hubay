@@ -14,7 +14,7 @@ import 'connector_sync_pipeline.dart';
 import 'data_pay_probes.dart';
 import 'l10n.dart';
 
-/// 第三方连接器 (GitHub / Crosswalk / Google Workspace 等)。
+/// 第三方连接器 (GitHub / Google Workspace 等)。
 ///
 /// 安全边界 (硬规矩):
 /// - 密钥只存本机安全存储 (flutter_secure_storage, Windows 上走
@@ -43,7 +43,7 @@ import 'l10n.dart';
 ///   不是个人 WhatsApp), Zoom 是官方 OAuth 访问令牌, Microsoft
 ///   三家是 Microsoft Graph 访问令牌。当前只做连接与账号状态,
 ///   agent 还不能经 Hubay 收发消息, 文案如实标注。
-/// - 品牌 logo (2026-12-22 主人令补齐): 52 家全有官方 logo,
+/// - 品牌 logo (2026-12-22 主人令补齐): 47 家全有官方 logo,
 ///   取自各家官方域名声明的站点图标文件/官方品牌 CDN, 不改色
 ///   不重绘, 来源逐家记 assets/connectors/SOURCES.md; azure/jira
 ///   为母品牌站点图标, salesforce 为官方 32px favicon。通讯类校验必须同时解析到
@@ -70,13 +70,11 @@ import 'l10n.dart';
 ///   username / name), 展示名回退 (套餐/name/fullname/email)
 ///   只作展示绝不作身份; Runway 官方无稳定 id、Suno 无官方
 ///   公开 API, 均标 comingSoon, 已存条目仍可列出逐个删除。
-/// - 第 6 批 AI/社交: 模型 API (OpenAI/Anthropic/Grok/Perplexity)
-///   只是模型凭据, 不是 agent 本体连接, 不带历史会话/任务; Gemini
-///   同口径且旧定义只留清理, 不进目录。社交平台无官方自带密钥
-///   直连路的 (X/Instagram/TikTok/LinkedIn/Reddit) 只占位标注官方
-///   OAuth 即将支持, 不收账号密码、不碰非官方令牌; YouTube 复用
-///   Google 官方 OAuth 只读登录, 去重认频道 id (同邮箱不同频道
-///   是不同条目, 邮箱相交不得越过频道冲突合并)。
+/// - 第 6 批社交: 社交平台无官方自带密钥直连路的 (X/Instagram/
+///   TikTok/LinkedIn/Reddit) 只占位标注官方 OAuth 即将支持, 不收
+///   账号密码、不碰非官方令牌; YouTube 复用 Google 官方 OAuth
+///   只读登录, 去重认频道 id (同邮箱不同频道是不同条目, 邮箱
+///   相交不得越过频道冲突合并)。
 
 /// 工具页分类分组 (主人 2026-12-22: 三方工具缺少分类)。
 /// 顺序即工具页分组展示顺序; 每家连接器必须归一类, 不留无分类。
@@ -152,8 +150,8 @@ class ThirdPartyConnectorDef {
   /// Gmail 只申请 gmail.readonly)。
   final String googleScope;
 
-  /// 校验返回的 label 本身是不是账号身份: 模型 API 的「可用模型
-  /// N 个」、YouTube 频道名都不是 (同名/改名会误覆盖或重复),
+  /// 校验返回的 label 本身是不是账号身份: YouTube 频道名不是
+  /// (同名/改名会误覆盖或重复),
   /// 这类家去重只认稳定身份/同一把密钥, label 只作展示。
   final bool labelIsIdentity;
 
@@ -352,17 +350,6 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
         tr('令牌加密存入云端 Hub 密钥库, 本机只作缓存。'),
   ),
   ThirdPartyConnectorDef(
-    id: 'crosswalk',
-    category: ThirdPartyCategory.communication,
-    logoAsset: 'assets/connectors/logo-crosswalk.png',
-    name: 'Crosswalk',
-    description: tr('消息板、任务与共享文件'),
-    authKind: ThirdPartyAuthKind.apiKey,
-    keyHint: tr('Crosswalk API 密钥'),
-    keyHelp: tr('在 Crosswalk 的密钥页生成 API 密钥后粘贴到这里。') +
-        tr('密钥加密存入云端 Hub 密钥库, 本机只作缓存。'),
-  ),
-  ThirdPartyConnectorDef(
     id: 'google-workspace',
     category: ThirdPartyCategory.office,
     logoAsset: 'assets/connectors/logo-google-workspace.png',
@@ -539,58 +526,6 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
         tr('令牌会过期, 过期后重新粘贴; 官方 OAuth 一键登录需要先注册应用, 后续支持。') +
         tr('令牌加密存入云端 Hub 密钥库, 本机只作缓存。') +
         tr('目前只做连接与账号状态, agent 还不能经 Hubay 收发消息。'),
-  ),
-  ThirdPartyConnectorDef(
-    id: 'openai-api',
-    category: ThirdPartyCategory.ai,
-    logoAsset: 'assets/connectors/logo-openai-api.png',
-    name: 'OpenAI API',
-    description: tr('模型 API 凭据 (非 agent 本体)'),
-    authKind: ThirdPartyAuthKind.apiKey,
-    labelIsIdentity: false,
-    keyHint: tr('OpenAI API 密钥'),
-    keyHelp: tr('在 platform.openai.com 的 API keys 页生成密钥后粘贴到这里。') +
-        tr('这是模型 API 凭据, 不是 agent 本体连接, 不带历史会话与任务。') +
-        tr('密钥加密存入云端 Hub 密钥库, 本机只作缓存。'),
-  ),
-  ThirdPartyConnectorDef(
-    id: 'anthropic-api',
-    category: ThirdPartyCategory.ai,
-    logoAsset: 'assets/connectors/logo-anthropic-api.png',
-    name: 'Anthropic API',
-    description: tr('模型 API 凭据 (非 agent 本体)'),
-    authKind: ThirdPartyAuthKind.apiKey,
-    labelIsIdentity: false,
-    keyHint: tr('Anthropic API 密钥'),
-    keyHelp: tr('在 console.anthropic.com 的 API Keys 页生成密钥后粘贴到这里。') +
-        tr('这是模型 API 凭据, 不是 agent 本体连接, 不带历史会话与任务。') +
-        tr('密钥加密存入云端 Hub 密钥库, 本机只作缓存。'),
-  ),
-  ThirdPartyConnectorDef(
-    id: 'grok-api',
-    category: ThirdPartyCategory.ai,
-    logoAsset: 'assets/connectors/logo-grok-api.png',
-    name: 'Grok API (xAI)',
-    description: tr('模型 API 凭据 (非 agent 本体)'),
-    authKind: ThirdPartyAuthKind.apiKey,
-    labelIsIdentity: false,
-    keyHint: tr('Grok API 密钥'),
-    keyHelp: tr('在 console.x.ai 的 API Keys 页生成密钥后粘贴到这里。') +
-        tr('这是模型 API 凭据, 不是 agent 本体连接, 不带历史会话与任务。') +
-        tr('密钥加密存入云端 Hub 密钥库, 本机只作缓存。'),
-  ),
-  ThirdPartyConnectorDef(
-    id: 'perplexity-api',
-    category: ThirdPartyCategory.ai,
-    logoAsset: 'assets/connectors/logo-perplexity-api.png',
-    name: 'Perplexity API',
-    description: tr('模型 API 凭据 (非 agent 本体)'),
-    authKind: ThirdPartyAuthKind.apiKey,
-    labelIsIdentity: false,
-    keyHint: tr('Perplexity API 密钥'),
-    keyHelp: tr('在 console.perplexity.ai 的 API Keys 页生成密钥后粘贴到这里。') +
-        tr('这是模型 API 凭据, 不是 agent 本体连接, 不带历史会话与任务。') +
-        tr('密钥加密存入云端 Hub 密钥库, 本机只作缓存。'),
   ),
   ThirdPartyConnectorDef(
     id: 'youtube',
@@ -1127,21 +1062,6 @@ List<ThirdPartyConnectorDef> get thirdPartyConnectorCatalog =>
   ),
 ];
 
-/// Gemini 模型 API 密钥旧定义 (仅清理): Gemini 本体未支持, API 密钥
-/// 只是模型凭据, 不是 agent 本体连接。Agents 页已移除填 key 入口,
-/// 本定义只保留给已存密钥的读回/删除, 不进连接器目录。
-ThirdPartyConnectorDef geminiApiKeyDef = ThirdPartyConnectorDef(
-  id: 'gemini',
-  logoAsset: 'assets/vendor/logo-gemini.png',
-  name: 'Gemini',
-  description: tr('Gemini 本体未支持: API 密钥只是模型凭据 (旧入口仅清理)'),
-  authKind: ThirdPartyAuthKind.apiKey,
-  labelIsIdentity: false,
-  keyHint: tr('Gemini API 密钥'),
-  keyHelp: tr('Gemini API 密钥只是模型凭据, 不带历史会话/任务, ') +
-      tr('不是 Gemini 本体连接。旧入口已移除, 这里只清理已存密钥。'),
-);
-
 ThirdPartyConnectorDef? thirdPartyDefById(String id) {
   for (final ThirdPartyConnectorDef def in thirdPartyConnectorCatalog) {
     if (def.id == id) return def;
@@ -1222,7 +1142,7 @@ class ThirdPartyConnection {
   final List<ThirdPartyAccount> accounts;
 
   /// 账号列表为空, 但本机仍有原始记录 (账号索引损坏/非 List, 或
-  /// per-account/旧单账号密钥键残留)。清理入口必须凭它可见,
+  /// per-account 密钥键残留)。清理入口必须凭它可见,
   /// 不能只看 [connected], 否则索引一坏已存密钥就删不掉。
   final bool hasStoredResidue;
 
@@ -1452,7 +1372,7 @@ class ThirdPartyConnectorStore {
   /// 云端同步 (Hub 密钥库为准, 本机只缓存); 为空 = 纯本机 (测试)。
   final ConnectorCloudSync? _cloud;
 
-  // 旧单账号存储键 (迁移用, 新连接不再写)。
+  // 旧单账号存储键 (只在断开/清理时删, 不再读/迁移)。
   static String _keyKey(String id) => 'third_party_connector.$id.key';
   static String _labelKey(String id) => 'third_party_connector.$id.label';
   static String _atKey(String id) => 'third_party_connector.$id.connected_at';
@@ -1509,24 +1429,7 @@ class ThirdPartyConnectorStore {
       }
       return <ThirdPartyAccount>[];
     }
-    // 旧单账号迁移: 有旧记录就合成一个账号条目展示, 密钥仍在旧键下,
-    // 下次连接/断开时正式落进多账号索引。
-    final String? key = await _secrets.read(_keyKey(def.id));
-    final String? at = await _secrets.read(_atKey(def.id));
-    final bool legacy = key != null && key.trim().isNotEmpty;
-    if (!legacy) return <ThirdPartyAccount>[];
-    final String? legacyLabel =
-        cleanThirdPartyLabel(await _secrets.read(_labelKey(def.id)));
-    return <ThirdPartyAccount>[
-      ThirdPartyAccount(
-        accountId: 'legacy',
-        accountLabel: legacyLabel,
-        identities:
-            _withDerivedIdentity(def, legacyLabel, const <String>[]),
-        connectedAt: DateTime.tryParse(at ?? ''),
-        baseUrl: await _secrets.read(_urlKey(def.id)),
-      ),
-    ];
+    return <ThirdPartyAccount>[];
   }
 
   /// 旧条目无 identities 时的身份回填派生: YouTube 旧一键条目
@@ -1580,20 +1483,29 @@ class ThirdPartyConnectorStore {
   static String _accountKeyPrefix(String id) =>
       'third_party_connector.$id.account.';
 
-  /// 账号列表为空时本机是否仍有原始记录: 索引键有内容 (含损坏/非
-  /// List/全非 Map), 或任一密钥键 (旧单账号/per-account) 还在。
-  /// 枚举失败不挡其余判定。
+  /// 本机是否仍有原始记录残留: legacy 单 key 四键 (key/label/
+  /// connected_at/base_url, 迁移已删后只剩孤儿, 账号在不在都算),
+  /// 或账号列表为空时索引键有内容 (含损坏/非 List/全非 Map),
+  /// 或任一 per-account 密钥键还在。枚举失败不挡其余判定。
+  /// 清理入口 (clearStoredResidue) 必须凭它可见, 不留不可见孤儿。
   Future<bool> _hasStoredResidue(
     ThirdPartyConnectorDef def,
     List<ThirdPartyAccount> accounts,
   ) async {
+    for (final String k in <String>[
+      _keyKey(def.id),
+      _labelKey(def.id),
+      _atKey(def.id),
+      _urlKey(def.id),
+    ]) {
+      final String? v = await _secrets.read(k);
+      if (v != null && v.trim().isNotEmpty) return true;
+    }
     if (accounts.isNotEmpty) return false;
     final String? raw = await _secrets.read(_accountsKey(def.id));
     if (raw != null && raw.trim().isNotEmpty && raw.trim() != '[]') {
       return true;
     }
-    final String? legacyKey = await _secrets.read(_keyKey(def.id));
-    if (legacyKey != null && legacyKey.trim().isNotEmpty) return true;
     try {
       final String prefix = _accountKeyPrefix(def.id);
       final List<String> allKeys = await _secrets.keys();
@@ -1617,7 +1529,7 @@ class ThirdPartyConnectorStore {
         }
       }
     } catch (_) {
-      // best-effort: 调用方继续删索引与旧键。
+      // best-effort: 调用方继续删索引。
     }
   }
 
@@ -1635,10 +1547,32 @@ class ThirdPartyConnectorStore {
     );
   }
 
-  /// 已移除连接器 (Magpie, 主人 2026-12-15 定) 的本机残留清理:
-  /// 账号索引、每账号密钥与旧单账号键一起删, 不留孤儿密钥。
+  /// 只清本机残留 (hasStoredResidue 为真时的可见清理入口):
+  /// legacy 单 key 四键必删; 账号列表为空时再删 per-account
+  /// 孤儿密钥键与索引键。已连接账号条目与密钥不动。
+  Future<void> clearStoredResidue(ThirdPartyConnectorDef def) async {
+    await _clearLegacy(def);
+    final List<ThirdPartyAccount> accounts = await _readAccounts(def);
+    if (accounts.isEmpty) {
+      await _deleteAccountKeysByPrefix(def.id);
+      await _secrets.delete(_accountsKey(def.id));
+    }
+  }
+
+  /// 已移除连接器的本机残留清理: Magpie (主人 2026-12-15 定) +
+  /// crosswalk 与模型 API 五家 (openai-api/anthropic-api/grok-api/
+  /// perplexity-api/gemini, #475 目录删除) 的存量键: 账号索引、
+  /// 每账号密钥与旧单账号键一起删, 不留孤儿密钥。
   Future<void> _purgeRemovedConnectors() async {
-    for (final String id in <String>['magpie']) {
+    for (final String id in <String>[
+      'magpie',
+      'crosswalk',
+      'openai-api',
+      'anthropic-api',
+      'grok-api',
+      'perplexity-api',
+      'gemini',
+    ]) {
       final String? raw = await _secrets.read(_accountsKey(id));
       if (raw != null && raw.trim().isNotEmpty) {
         try {
@@ -2389,7 +2323,6 @@ class ThirdPartyConnectorStore {
     if (local == null) return true;
     try {
       await _secrets.delete(_accountKeyKey(cluster.def.id, local.accountId));
-      if (local.accountId == 'legacy') await _clearLegacy(cluster.def);
       final List<ThirdPartyAccount> accounts =
           await _readAccounts(cluster.def);
       accounts.removeWhere(
@@ -3211,7 +3144,7 @@ class ThirdPartyConnectorStore {
     }
     return out;
   }
-  /// 单个定义的当前状态 (目录外定义如 Gemini API 密钥也可用)。
+  /// 单个定义的当前状态。
   Future<ThirdPartyConnection> connectionFor(
     ThirdPartyConnectorDef def,
   ) {
@@ -3393,7 +3326,7 @@ class ThirdPartyConnectorStore {
     // 1) 排他身份命中 (stableId 相同 / youtube-channel 相交);
     // 2) 凭据证明 (同一把密钥, 或 Kling AccessKey 哈希相同);
     // 3) 非排他身份相交 (email);
-    // 4) labelIsIdentity 的 label 相同 (模型 API「可用模型 N
+    // 4) labelIsIdentity 的 label 相同 (展示 label 非身份的
     //    个」、YouTube 频道名不是身份, 永不走这一档)。
     // 双方排他身份都有且不相交 = 不同账号 (A18 同邮箱不同
     // 频道 / 同名不同 stableId), 其余档相交不得越过冲突
@@ -3429,8 +3362,7 @@ class ThirdPartyConnectorStore {
         identityHits.add(i);
       }
       if (key.isNotEmpty) {
-        // legacy 扫描镜像 readKey 解析序 (per-account 槽优先,
-        // 旧单账号槽兜底), 见 _storedSecret (F1-b)。
+        // 凭据扫描读 per-account 槽, 见 _storedSecret。
         final String? stored = await _storedSecret(def, a);
         if (stored != null &&
             (stored == key ||
@@ -3481,7 +3413,7 @@ class ThirdPartyConnectorStore {
     // (只有邮箱) 若同邮箱另有与本次冲突的频道条目, 它到底
     // 是哪个品牌频道定不了, 同样不合并 (A20 单条回填不受
     // 影响, 凭据档已证明同一账号的也不受影响)。
-    bool legacyAmbiguous(int i) {
+    bool ambiguousEntry(int i) {
       final List<String> mine = exclusiveOf(accounts[i]);
       final bool lacksIncomingExclusive = _exclusiveIdentityNamespaces.any(
         (String namespace) =>
@@ -3517,7 +3449,7 @@ class ThirdPartyConnectorStore {
       final List<int> rest = tier
           .where((int i) => !accepted.contains(i))
           .where((int i) => !conflictsWithAccepted(i, accepted))
-          .where((int i) => !legacyAmbiguous(i))
+          .where((int i) => !ambiguousEntry(i))
           .toList();
       bool ambiguous = false;
       for (int x = 0; x < rest.length && !ambiguous; x++) {
@@ -3627,23 +3559,6 @@ class ThirdPartyConnectorStore {
     for (final String removedId in removedIds) {
       await _secrets.delete(_accountKeyKey(def.id, removedId));
     }
-    // 旧单账号密钥搬进它自己的账号键, 再清旧键; per-account
-    // 槽已有密钥时不拿旧槽覆盖 (与 readKey 优先序一致)。
-    if (kept.any((ThirdPartyAccount a) => a.accountId == 'legacy') &&
-        accountId != 'legacy') {
-      final String? moved = await _secrets.read(
-        _accountKeyKey(def.id, 'legacy'),
-      );
-      if (moved == null || moved.trim().isEmpty) {
-        final String? legacyKey = await _secrets.read(_keyKey(def.id));
-        if (legacyKey != null && legacyKey.trim().isNotEmpty) {
-          await _secrets.write(
-            _accountKeyKey(def.id, 'legacy'),
-            legacyKey.trim(),
-          );
-        }
-      }
-    }
     if (key.isEmpty) {
       await _secrets.delete(_accountKeyKey(def.id, accountId));
     } else {
@@ -3683,18 +3598,14 @@ class ThirdPartyConnectorStore {
     return ThirdPartyConnection(def: def, accounts: current);
   }
 
-  /// 某条目当前存的密钥 (旧单账号条目在旧键或搬家后的账号键)。
+  /// 某条目当前存的密钥 (per-account 槽)。
   Future<String?> _storedSecret(
     ThirdPartyConnectorDef def,
     ThirdPartyAccount account,
   ) async {
-    final String? moved =
+    final String? stored =
         await _secrets.read(_accountKeyKey(def.id, account.accountId));
-    if (moved != null && moved.trim().isNotEmpty) return moved.trim();
-    if (account.accountId == 'legacy') {
-      final String? legacy = await _secrets.read(_keyKey(def.id));
-      if (legacy != null && legacy.trim().isNotEmpty) return legacy.trim();
-    }
+    if (stored != null && stored.trim().isNotEmpty) return stored.trim();
     return null;
   }
 
@@ -3719,7 +3630,6 @@ class ThirdPartyConnectorStore {
     );
     // 本机条目无条件清 (含无密钥残留/索引残留)。
     await _secrets.delete(_accountKeyKey(def.id, accountId));
-    if (accountId == 'legacy') await _clearLegacy(def);
     final List<ThirdPartyAccount> rest = await _readAccounts(def);
     rest.removeWhere((ThirdPartyAccount a) => a.accountId == accountId);
     if (rest.isEmpty) {
@@ -3774,22 +3684,13 @@ class ThirdPartyConnectorStore {
   /// 供本机后续调用取密钥 (只在本机进程内使用, 不外发 Hub)。
   /// 不指定账号时取第一个账号的密钥。
   Future<String?> readKey(String connectorId, {String? accountId}) async {
-    // Gemini 不在连接器目录 (入口在 Agents 页), 已存密钥仍要读得回。
-    final ThirdPartyConnectorDef? def = thirdPartyDefById(connectorId) ??
-        (connectorId == geminiApiKeyDef.id ? geminiApiKeyDef : null);
+    final ThirdPartyConnectorDef? def = thirdPartyDefById(connectorId);
     // comingSoon 家不读回任何残留密钥 (清理走 disconnect)。
     if (def == null || !def.canConnect) return null;
     final List<ThirdPartyAccount> accounts = await _readAccounts(def);
     final String? target =
         accountId ?? (accounts.isEmpty ? null : accounts.first.accountId);
     if (target == null) return null;
-    if (target == 'legacy') {
-      final String? moved = await _secrets.read(
-        _accountKeyKey(def.id, 'legacy'),
-      );
-      if (moved != null) return moved;
-      return _secrets.read(_keyKey(def.id));
-    }
     return _secrets.read(_accountKeyKey(def.id, target));
   }
 }
@@ -4014,35 +3915,6 @@ String? githubAccountLabel(Object? data) {
   if (data is Map) {
     final Object? login = data['login'];
     if (login is String && login.trim().isNotEmpty) return login.trim();
-  }
-  return null;
-}
-
-/// Crosswalk account whoami 响应 -> 账号标识。
-/// 响应形状以文本/字段混合为主, 只挑明确的标识字段, 挑不到返回 null
-/// (连接本身仍以 HTTP 200 为准)。
-String? crosswalkAccountLabel(Object? data) {
-  if (data is Map) {
-    for (final String field in <String>[
-      'account',
-      'name',
-      'username',
-      'handle',
-      'email',
-    ]) {
-      final Object? value = data[field];
-      if (value is String && value.trim().isNotEmpty) return value.trim();
-    }
-    final Object? nested = data['user'] ?? data['identity'];
-    if (nested is Map) return crosswalkAccountLabel(nested);
-  }
-  return null;
-}
-
-/// Gemini models 响应 -> 可用模型数标识; 形状不对返回 null。
-String? geminiAccountLabel(Object? data) {
-  if (data is Map && data['models'] is List) {
-    return trf('可用模型 {0} 个', <Object?>[(data['models'] as List).length]);
   }
   return null;
 }
@@ -4313,15 +4185,6 @@ String? microsoftAccountLabel(Object? data) {
   ]) {
     final String? value = _cleanField(data[field]);
     if (value != null) return value;
-  }
-  return null;
-}
-
-/// OpenAI 兼容 models 响应 (data 列表) -> 可用模型数标识。
-/// 只是展示, 不是身份 (同模型数的不同密钥是不同条目)。
-String? modelListAccountLabel(Object? data) {
-  if (data is Map && data['data'] is List) {
-    return trf('可用模型 {0} 个', <Object?>[(data['data'] as List).length]);
   }
   return null;
 }
@@ -5676,28 +5539,6 @@ Future<ThirdPartyVerifiedIdentity> verifyThirdPartyKey(
         );
         _throwForStatus(def, resp.statusCode);
         return _labelIdentity(githubAccountLabel(resp.data));
-      case 'crosswalk':
-        final Response<dynamic> resp = await client.post<dynamic>(
-          'https://mcp.crosswalk.to/v1/account',
-          data: <String, String>{'action': 'whoami'},
-          options: Options(
-            headers: <String, String>{
-              'Authorization': 'Bearer $key',
-              'Content-Type': 'application/json',
-            },
-          ),
-        );
-        _throwForStatus(def, resp.statusCode);
-        return _labelIdentity(crosswalkAccountLabel(resp.data));
-      case 'gemini':
-        final Response<dynamic> resp = await client.get<dynamic>(
-          'https://generativelanguage.googleapis.com/v1beta/models',
-          options: Options(
-            headers: <String, String>{'x-goog-api-key': key},
-          ),
-        );
-        _throwForStatus(def, resp.statusCode);
-        return _labelIdentity(geminiAccountLabel(resp.data));
       case 'gmail':
         final Response<dynamic> resp = await client.get<dynamic>(
           'https://gmail.googleapis.com/gmail/v1/users/me/profile',
@@ -5893,54 +5734,6 @@ Future<ThirdPartyVerifiedIdentity> verifyThirdPartyKey(
         }
         return _labelIdentity(paypalAccountLabel(resp.data, credential.environment));
 
-      case 'openai-api':
-        final Response<dynamic> resp = await client.get<dynamic>(
-          'https://api.openai.com/v1/models',
-          options: Options(
-            headers: <String, String>{'Authorization': 'Bearer $key'},
-          ),
-        );
-        _throwForStatus(def, resp.statusCode);
-        return ThirdPartyVerifiedAccount(
-          label: modelListAccountLabel(resp.data),
-        );
-      case 'anthropic-api':
-        final Response<dynamic> resp = await client.get<dynamic>(
-          'https://api.anthropic.com/v1/models?limit=1000',
-          options: Options(
-            headers: <String, String>{
-              'x-api-key': key,
-              'anthropic-version': '2023-06-01',
-            },
-          ),
-        );
-        _throwForStatus(def, resp.statusCode);
-        return ThirdPartyVerifiedAccount(
-          label: modelListAccountLabel(resp.data),
-        );
-      case 'grok-api':
-        final Response<dynamic> resp = await client.get<dynamic>(
-          'https://api.x.ai/v1/models',
-          options: Options(
-            headers: <String, String>{'Authorization': 'Bearer $key'},
-          ),
-        );
-        _throwForStatus(def, resp.statusCode);
-        return ThirdPartyVerifiedAccount(
-          label: modelListAccountLabel(resp.data),
-        );
-      case 'perplexity-api':
-        // 官方 Orchestrator 模型列表探活, 不发带计费的生成请求。
-        final Response<dynamic> resp = await client.get<dynamic>(
-          'https://api.perplexity.ai/orchestrator/v1/models',
-          options: Options(
-            headers: <String, String>{'Authorization': 'Bearer $key'},
-          ),
-        );
-        _throwForStatus(def, resp.statusCode);
-        return ThirdPartyVerifiedAccount(
-          label: modelListAccountLabel(resp.data),
-        );
       case 'youtube':
         final Response<dynamic> resp = await client.get<dynamic>(
           'https://www.googleapis.com/youtube/v3/channels',
@@ -6698,7 +6491,7 @@ class CustomConnector {
   }
 }
 
-/// 自定义连接器存储: 定义列表 + 每家一把密钥, 全在本机安全存储。
+/// 自定义连接器存储: 定义列表 + 每账号一把密钥, 全在本机安全存储。
 class CustomConnectorStore {
   CustomConnectorStore({SecretStore? secrets})
     : _secrets = secrets ?? FlutterSecureSecretStore();
@@ -6736,28 +6529,7 @@ class CustomConnectorStore {
   }
 
   Future<List<CustomConnector>> list() async {
-    final List<CustomConnector> defs = await _readDefs();
-    final List<CustomConnector> out = <CustomConnector>[];
-    for (final CustomConnector def in defs) {
-      if (def.accounts.isNotEmpty) {
-        out.add(def);
-        continue;
-      }
-      // 旧单账号迁移: 旧密钥合成一个账号条目。
-      final String? key = await _secrets.read(_keyKey(def.id));
-      if (key != null && key.trim().isNotEmpty) {
-        out.add(
-          def.copyWith(
-            accounts: const <ThirdPartyAccount>[
-              ThirdPartyAccount(accountId: 'legacy'),
-            ],
-          ),
-        );
-      } else {
-        out.add(def);
-      }
-    }
-    return out;
+    return _readDefs();
   }
 
   /// 新建自定义连接器; [key] 非空时同时保存密钥 (即已连接)。
@@ -6833,14 +6605,6 @@ class CustomConnectorStore {
             connectedAt: DateTime.now(),
           ),
         );
-    // 旧单账号密钥搬进它自己的账号键。
-    if (accounts.any((ThirdPartyAccount a) => a.accountId == 'legacy')) {
-      final String? legacyKey = await _secrets.read(_keyKey(id));
-      if (legacyKey != null && legacyKey.trim().isNotEmpty) {
-        await _secrets.write(_accountKeyKey(id, 'legacy'), legacyKey.trim());
-      }
-      await _secrets.delete(_keyKey(id));
-    }
     defs[index] = defs[index].copyWith(accounts: accounts);
     await _writeDefs(defs);
     await _secrets.write(_accountKeyKey(id, accountId), key);
@@ -6859,9 +6623,7 @@ class CustomConnectorStore {
     for (final ThirdPartyAccount a in removed) {
       await _secrets.delete(_accountKeyKey(id, a.accountId));
     }
-    if (accountId == null || accountId == 'legacy') {
-      await _secrets.delete(_keyKey(id));
-    }
+    await _secrets.delete(_keyKey(id));
     final List<ThirdPartyAccount> kept = accountId == null
         ? <ThirdPartyAccount>[]
         : defs[index].accounts
@@ -6888,11 +6650,6 @@ class CustomConnectorStore {
 
   Future<String?> readKey(String id, {String? accountId}) async {
     if (accountId != null) {
-      if (accountId == 'legacy') {
-        final String? moved = await _secrets.read(_accountKeyKey(id, 'legacy'));
-        if (moved != null) return moved;
-        return _secrets.read(_keyKey(id));
-      }
       return _secrets.read(_accountKeyKey(id, accountId));
     }
     final List<CustomConnector> defs = await list();

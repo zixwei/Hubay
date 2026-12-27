@@ -4,7 +4,7 @@ Fetched 2026-12-22. Each file is the official site icon file declared by
 the vendor's own domain (apple-touch-icon / favicon / official brand CDN),
 saved as PNG without recoloring or redrawing. Trademarks belong to their
 owners; used only to identify the connector. Pre-existing logos
-(github, crosswalk, google-workspace, gmail, notion, slack) were already
+(github, google-workspace, gmail, notion, slack) were already
 in the repo. Notes: azure and jira use the parent brand site icon
 (azure.microsoft.com / atlassian.com) because no product-specific
 official icon file was found; salesforce is the official 32px favicon.
@@ -12,7 +12,6 @@ official icon file was found; salesforce is the official 32px favicon.
 | connector | source | size |
 |---|---|---|
 | airtable | https://www.airtable.com/favicon.ico | 48x48 |
-| anthropic-api | https://www.anthropic.com/images/icons/apple-touch-icon.png | 180x180 |
 | asana | https://asana.com/assets/img/brand/asana-logo-favicon.ico | 100x100 |
 | aws | https://a0.awsstatic.com/libra-css/images/site/touch-icon-ipad-144-smile.png | 144x144 |
 | azure | https://azure.microsoft.com/favicon.ico | 128x128 |
@@ -24,7 +23,6 @@ official icon file was found; salesforce is the official 32px favicon.
 | firebase | https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/firebase/images/touchicon-180.png | 180x180 |
 | gcp | https://www.gstatic.com/cgc/super_cloud_gradient.png | 192x192 |
 | gitlab | https://about.gitlab.com/images/ico/favicon-192x192.png | 192x192 |
-| grok-api | https://x.ai/favicon.ico | 48x48 |
 | hubspot | https://www.hubspot.com/hubfs/HubSpot_Logos/HubSpot-Inversed-Favicon.png | 256x256 |
 | hugging-face | https://huggingface.co/favicon.ico | 256x256 |
 | instagram | https://static.cdninstagram.com/rsrc.php/yw/r/icwX0xAk0pz.webp | 180x180 |
@@ -35,10 +33,8 @@ official icon file was found; salesforce is the official 32px favicon.
 | microsoft-365 | https://res-1.cdn.office.net/files/fabric-cdn-prod_20230815.002/assets/brand-icons/product/png/m365_96x1.png | 96x96 |
 | microsoft-teams | https://teams.public.onecdn.static.microsoft/hashed/favicon/prod/favicon-f1722d9.ico | 256x256 |
 | mongodb | https://www.mongodb.com/favicon.ico | 64x64 |
-| openai-api | https://openai.com/apple-icon.png | 180x180 |
 | outlook | https://res-1.cdn.office.net/files/fabric-cdn-prod_20230815.002/assets/brand-icons/product/png/outlook_96x1.png | 96x96 |
 | paypal | https://www.paypalobjects.com/webstatic/icon/pp258.png | 256x256 |
-| perplexity-api | https://www.perplexity.ai/favicon.png | 192x192 |
 | postgresql | https://www.postgresql.org/favicon.ico | 48x48 |
 | reddit | https://www.redditstatic.com/desktop2x/img/favicon/apple-icon-180x180.png | 180x180 |
 | replicate | https://static.replicateassets.com/fe/bba52e70481a90133086b8f19e012435ec769914/favicon-CKiqAkf2.png | 256x256 |

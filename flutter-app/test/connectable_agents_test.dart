@@ -52,14 +52,12 @@ void main() {
     expect(connectableAgentById('gemini')!.vendorLabel, 'Google');
     expect(connectableAgentById('antigravity')!.vendorLabel, 'Google');
     expect(connectableAgentById('cue')!.vendorLabel, 'Manus');
-    // 最高指令审计线 B: Gemini 本体未支持, 旧 API 密钥入口只留清理;
+    // 最高指令审计线 B: Gemini 本体未支持;
     // Antigravity/Manus/Cue 是本体引导但无握手, 不得称已适配本体。
     expect(connectableAgentById('gemini')!.bodyStatus, 'unsupported');
     expect(connectableAgentById('gemini')!.form, contains('本体未支持'));
     expect(connectableAgentById('gemini')!.guide, contains('本体未支持'));
     expect(connectableAgentById('gemini')!.guide, contains('历史会话'));
-    expect(
-        connectableAgentById('gemini')!.hasLegacyApiKeyCleanup, isTrue);
     for (final String id in <String>['antigravity', 'manus', 'cue']) {
       expect(connectableAgentById(id)!.bodyStatus,
           'body-guide-unverified',
@@ -67,8 +65,6 @@ void main() {
       expect(connectableAgentById(id)!.form, contains('未握手'),
           reason: id);
       expect(connectableAgentById(id)!.guide, contains('不称已适配本体'),
-          reason: id);
-      expect(connectableAgentById(id)!.hasLegacyApiKeyCleanup, isFalse,
           reason: id);
     }
     expect(connectableAgentById('grok')!.vendorLabel, 'xAI');
@@ -154,7 +150,6 @@ void main() {
         'gmail',
         'notion',
         'slack',
-        'crosswalk',
         'discord',
         'telegram',
         'whatsapp',
@@ -162,11 +157,7 @@ void main() {
         'microsoft-365',
         'outlook',
         'microsoft-teams',
-        // 第6批: 模型 API 凭据 (非 agent 本体) + YouTube + 社交 OAuth 占位。
-        'openai-api',
-        'anthropic-api',
-        'grok-api',
-        'perplexity-api',
+        // 第6批: YouTube + 社交 OAuth 占位。
         'youtube',
         'x',
         'instagram',
@@ -220,9 +211,7 @@ void main() {
     );
     for (final ConnectableAgentDef def in connectableAgentCatalog) {
       if (!def.nativeOnly) continue;
-      // 本体入口不带模型 API 密钥区 (旧 hasApiKeyOption 已被
-      // hasLegacyApiKeyCleanup 取代, Gemini 亦仅清理), 不冒充 API 聊天窗口。
-      expect(def.hasLegacyApiKeyCleanup, isFalse, reason: def.id);
+      // 本体入口不带模型 API 密钥区, 不冒充 API 聊天窗口。
       expect(def.guide, contains('不是普通轮询成员'), reason: def.id);
     }
     final Agent pending = Agent.fromJson(<String, dynamic>{

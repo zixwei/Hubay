@@ -36,16 +36,18 @@ def _client(tenant="t1"):
 
 
 def _seed(tenant="t1", cid="c1", vendor="Acme", endpoint="https://example.com"):
-    return connectors.register_connector(
-        tenant, cid, vendor, "REST", "1.0", "1.0", "0.1.0",
-        "api-key", endpoint)
+    # Generic registry register route is removed; seed rows directly.
+    storage.insert_connector(
+        cid, tenant, vendor, "REST", "1.0", "1.0", "0.1.0",
+        "api-key", endpoint, "", "", "Pending", "2026-01-01T00:00:00Z")
+    return connectors.get_connector(cid, tenant)
 
 
 def test_search_filter_pagination():
     for i in range(5):
         _seed(cid=f"c{i}", vendor="Acme" if i % 2 else "Globex",
               endpoint=f"https://h{i}.example.com")
-    connectors.enable_connector("t1", "c1")
+    storage.set_connector_status("c1", "Active", tenant_id="t1")
     _seed(tenant="t2", cid="other")
     client = _client()
     body = client.get("/connectors", params={"limit": 50}).json()
