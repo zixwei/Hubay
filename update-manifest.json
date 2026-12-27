@@ -1,7 +1,7 @@
 {
-  "notes": "0.1.100: audit A1-A7 UI cleanup (#453: back/cancel/Esc on connect page, identity rows + Chinese task status, user-language server copy, coming-soon section collapsible, neutral placeholders, payment/Google-login gating, sheet close buttons) + sort dropdown and compact main card. Action after update: reconnect cloud Hub.",
-  "version": "0.1.100",
-  "windows_sha256": "ce89c7909797bd14bdbc2f6180acba51d7688d916bd6332d62665c4c91f53446",
+  "notes": "0.1.101: update download fix (#457: resumable .part download with Range resume, up to 5 backoff retries, mirror fallback chain, partial kept on failure, user-language error). Reconnect cloud Hub after update.",
+  "version": "0.1.101",
+  "windows_sha256": "941c41ff473a88428f7cf62af71d7daec6a291b2047cdb608118e5d5390d060e",
   "windows_size_mb": 52.5,
-  "windows_url": "https://github.com/zixwei/Hubay/releases/download/v0.1.100/octopus-setup-0.1.100.exe"
+  "windows_url": "https://github.com/zixwei/Hubay/releases/download/v0.1.101/octopus-setup-0.1.101.exe"
 }
