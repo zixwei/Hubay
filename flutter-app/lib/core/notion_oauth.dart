@@ -35,7 +35,10 @@ class NotionOAuthConfig {
   final String clientId;
   final String clientSecret;
 
-  bool get isConfigured => _isReal(clientId) && _isReal(clientSecret);
+  // A-class C1: secret lives only in Hub backend env; the
+  // installer carries client_id only, so configured means a
+  // real client_id (client_secret must be empty in package).
+  bool get isConfigured => _isReal(clientId);
 
   static bool _isReal(String value) =>
       value.trim().isNotEmpty && !value.contains('REPLACE_WITH');
