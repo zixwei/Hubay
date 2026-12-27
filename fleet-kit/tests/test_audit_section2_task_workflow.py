@@ -112,3 +112,75 @@ def test_workflow_run_controls():
     assert r.status_code in (200, 409), r.text  # advance may re-fail w/o template
     if r.status_code == 200:
         assert r.json()["status"] != "failed" or True
+
+
+def test_cancel_stops_live_work_and_late_decision_cannot_overwrite():
+    from app import workflows
+    from app.main import app
+    c = TestClient(app)
+    _agent("xuse")
+    _run("rc", "needs_approval")
+    with storage.connect() as conn:
+        conn.execute(
+            "INSERT INTO approvals (approval_id,tenant_id,operation,target,"
+            "status,created_at) VALUES (?,?,?,?,?,?)",
+            ("ap1", "tenant-a", "workflow.step.dispatch", "rc:1",
+             "pending", NOW))
+        conn.execute(
+            "UPDATE workflow_steps SET status='needs_approval',"
+            "approval_id='ap1' WHERE run_id='rc'")
+        conn.execute(
+            "INSERT INTO tasks (task_id,tenant_id,agent_id,title,status,"
+            "group_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            ("wt1", "tenant-a", "xuse", "工作流任务", "working", "rc",
+             NOW, NOW))
+        conn.commit()
+    r = c.post("/workflow-runs/rc/cancel", headers=ADMIN)
+    assert r.status_code == 200 and r.json()["status"] == "cancelled", r.text
+    assert storage.get_task("wt1")["status"] == "cancelled"
+    approval = storage.get_approval("ap1", tenant_id="tenant-a")
+    assert approval["status"] == "denied"
+    assert approval["decided_by"] == "system:workflow-cancel"
+    # A late decision hook must not flip cancelled -> failed.
+    workflows.on_approval_decided(approval)
+    assert storage.get_workflow_run("rc")["status"] == "cancelled"
+    # Approval CAS: second decision loses.
+    assert storage.set_approval_decision(
+        "ap1", "granted", "console", NOW, "", tenant_id="tenant-a") is False
+
+
+def test_resume_escalate_paused_and_delete_with_live_task_conflict():
+    from app.main import app
+    c = TestClient(app)
+    _agent("xuse")
+    _run("rp", "paused")
+    with storage.connect() as conn:
+        conn.execute(
+            "UPDATE workflow_steps SET status='failed' WHERE run_id='rp'")
+        conn.commit()
+    assert c.post("/workflow-runs/rp/resume", headers=ADMIN).status_code == 409
+
+    _run("rd", "paused")
+    with storage.connect() as conn:
+        conn.execute(
+            "INSERT INTO tasks (task_id,tenant_id,agent_id,title,status,"
+            "group_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            ("wt2", "tenant-a", "xuse", "还在跑", "working", "rd",
+             NOW, NOW))
+        conn.commit()
+    assert c.delete("/workflow-runs/rd", headers=ADMIN).status_code == 409
+
+
+def test_copy_carries_task_body():
+    from app import orchestration
+    from app.main import app
+    c = TestClient(app)
+    _agent("xuse")
+    src = orchestration.create_task(
+        "tenant-a", "xuse", "带正文", body="正文内容不要丢")
+    r = c.post(f"/tasks/{src['task_id']}/copy", headers=ADMIN)
+    assert r.status_code == 200, r.text
+    bodies = [m["payload"]["text"] for m in
+              storage.list_messages(r.json()["task_id"])
+              if m.get("event_type") == "task.body"]
+    assert bodies == ["正文内容不要丢"]

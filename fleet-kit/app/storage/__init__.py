@@ -3022,12 +3022,12 @@ def set_approval_decision(approval_id, status, decided_by, decided_at, reason, t
     with connect() as conn:
         if tenant_id is None:
             cur = conn.execute(
-                "UPDATE approvals SET status=?, decided_by=?, decided_at=?, reason=? WHERE approval_id=?",
+                "UPDATE approvals SET status=?, decided_by=?, decided_at=?, reason=? WHERE approval_id=? AND status='pending'",
                 (status, decided_by, decided_at, reason, approval_id),
             )
         else:
             cur = conn.execute(
-                "UPDATE approvals SET status=?, decided_by=?, decided_at=?, reason=? WHERE approval_id=? AND tenant_id=?",
+                "UPDATE approvals SET status=?, decided_by=?, decided_at=?, reason=? WHERE approval_id=? AND tenant_id=? AND status='pending'",
                 (status, decided_by, decided_at, reason, approval_id, tenant_id),
             )
         if cur.rowcount > 0:
@@ -4086,7 +4086,8 @@ def get_workflow_run(run_id):
 def delete_workflow_run(run_id, tenant_id):
     with connect() as conn:
         cur = conn.execute(
-            "DELETE FROM workflow_runs WHERE run_id = ? AND tenant_id = ?",
+            "DELETE FROM workflow_runs WHERE run_id = ? AND tenant_id = ?"
+            " AND status IN ('paused','completed','failed','cancelled')",
             (run_id, tenant_id))
         if cur.rowcount:
             conn.execute("DELETE FROM workflow_steps WHERE run_id = ?", (run_id,))

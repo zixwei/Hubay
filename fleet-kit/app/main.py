@@ -4079,8 +4079,17 @@ def assign_task(task_id: str, body: TaskAssignIn,
 def copy_task(task_id: str, auth=Depends(require_tenant_auth)):
     task = _get_task_for_tenant(task_id, auth["tenant_id"])
     _assert_member_can_accept(auth["tenant_id"], task["agent_id"])
+    body_text = None
+    for message in db.list_messages(task_id):
+        payload = message.get("payload")
+        if message.get("event_type") == "task.body" \
+                and isinstance(payload, dict) \
+                and isinstance(payload.get("text"), str):
+            body_text = payload["text"]
+            break
     copied = orchestration.create_task(
         auth["tenant_id"], task["agent_id"], task["title"],
+        body=body_text,
         task_class=task.get("task_class") or "REQUIRED",
         acceptance_criteria=task.get("acceptance_criteria") or "",
         project_id=task.get("project_id"))
