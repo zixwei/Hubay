@@ -87,7 +87,6 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
   bool _grantsStale = false;
   // Audit S3 perms extras: emergency stop, MCP policy, batch select,
   // search, per-approval detail cache.
-  Map<String, dynamic>? _emergencyStop;
   Map<String, dynamic>? _mcpPolicy;
   List<Map<String, dynamic>> _grantsRaw = <Map<String, dynamic>>[];
   final Set<String> _selectedIds = <String>{};
@@ -1188,11 +1187,9 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
   Future<void> _loadPermsExtras() async {
     final client = ref.read(apiClientProvider);
     try {
-      final Map<String, dynamic> stop = await client.get('/emergency-stop');
       final Map<String, dynamic> policy = await client.get('/mcp-policy');
       if (!mounted) return;
       setState(() {
-        _emergencyStop = stop;
         _mcpPolicy = policy;
       });
     } catch (_swE, _swSt) { logSwallowed('approvals_page.dart', _swE, _swSt); }
@@ -1213,30 +1210,6 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
     } catch (e) {
       _snack(e is ApiException ? e.message : tr('操作失败'));
     }
-  }
-
-  Future<void> _setEmergencyStop(bool active) async {
-    if (active) {
-      final bool? ok = await showDialog<bool>(
-        context: context,
-        builder: (BuildContext ctx) => AlertDialog(
-          title: Text(tr('开启紧急停机?')),
-          content: Text(tr('开启后所有非只读操作将被拒绝, 60 分钟后自动过期。确认开启?')),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: Text(tr('取消'))),
-            FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: Text(tr('确认停机'))),
-          ],
-        ),
-      );
-      if (ok != true) return;
-    }
-    await _permPost('/emergency-stop',
-        <String, dynamic>{'active': active, 'confirm': true, 'ttl_minutes': 60},
-        active ? tr('紧急停机已开启') : tr('紧急停机已关闭'));
   }
 
   Future<void> _runSearch() async {
@@ -1341,11 +1314,6 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
             <Object?>[(row['decision_reason'] as String?)?.isNotEmpty == true ? row['decision_reason'] : tr('无')])),
         if (row['assigned_to'] != null && '${row['assigned_to']}'.isNotEmpty)
           Text(trf('已改派给: {0}', <Object?>[row['assigned_to']])),
-        if ((row['quorum_required'] as num? ?? 1) > 1)
-          Text(trf('需 {0} 票通过 (已投 {1} 票)', <Object?>[
-            row['quorum_required'],
-            (detail['votes'] as List<dynamic>? ?? <dynamic>[]).length,
-          ])),
         Row(children: <Widget>[
           Expanded(
             child: Text(trf('目标: {0} ({1})',
@@ -1416,15 +1384,6 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
         if (body == null || body.trim().isEmpty) return;
         await _permPost('/approvals/${a.approvalId}/needs-info',
             <String, dynamic>{'body': body}, tr('已标记待补充'));
-      });
-      add(tr('投票通过'), () => _permPost('/approvals/${a.approvalId}/vote',
-          <String, dynamic>{'granted': true}, tr('已投票')));
-      add(tr('设票数'), () async {
-        final String? n = await _promptReason(tr('需要几票通过 (1-10)'));
-        final int? quorum = int.tryParse((n ?? '').trim());
-        if (quorum == null) return;
-        await _permPost('/approvals/${a.approvalId}/quorum',
-            <String, dynamic>{'quorum_required': quorum}, tr('已设置票数'));
       });
     }
     add(tr('评论'), () async {
@@ -1722,7 +1681,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
     final theme = Theme.of(context);
     final items = _filtered;
     return Scaffold(
-      body: Padding(
+      body: SingleChildScrollView(
         padding: PageHeader.pagePadding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1734,28 +1693,6 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
               subtitle: _subtitle,
             ),
             const SizedBox(height: AppSpacing.md),
-            if (_emergencyStop?['active'] == true) ...[
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(AppSpacing.sm),
-                color: theme.colorScheme.errorContainer,
-                child: Row(children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      trf('紧急停机已开启: 非只读操作全部拒绝。到期: {0}',
-                          <Object?>[_emergencyStop?['expires_at'] ?? tr('手动关闭')]),
-                      style: TextStyle(
-                          color: theme.colorScheme.onErrorContainer),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () => _setEmergencyStop(false),
-                    child: Text(tr('关闭停机')),
-                  ),
-                ]),
-              ),
-              const SizedBox(height: AppSpacing.sm),
-            ],
             Row(children: <Widget>[
               Expanded(
                 child: TextField(
@@ -1782,12 +1719,6 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
                 tooltip: tr('成员权限范围'),
                 onPressed: _scopesDialog,
               ),
-              if (_emergencyStop?['active'] != true)
-                IconButton(
-                  icon: const Icon(Icons.stop_circle_outlined),
-                  tooltip: tr('紧急停机'),
-                  onPressed: () => _setEmergencyStop(true),
-                ),
             ]),
             const SizedBox(height: AppSpacing.sm),
             Wrap(
@@ -1888,7 +1819,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
               ]),
             ],
             const SizedBox(height: AppSpacing.md),
-            Expanded(child: _buildBody(theme, items)),
+            _buildBody(theme, items),
           ],
         ),
       ),
@@ -1906,10 +1837,10 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
 
   Widget _buildBody(ThemeData theme, List<Approval> items) {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      return const SizedBox(height: 300, child: Center(child: CircularProgressIndicator()));
     }
     if (_error != null) {
-      return Center(
+      return SizedBox(height: 300, child: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1921,7 +1852,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
             ),
           ],
         ),
-      );
+      ));
     }
     final List<Agent> members =
         _showPendingMembers ? _pendingMembers : const <Agent>[];
@@ -1987,6 +1918,8 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
       );
     }
     return ListView.separated(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
       itemCount: members.length + items.length,
       separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.sm),
       itemBuilder: (context, index) => index < members.length
