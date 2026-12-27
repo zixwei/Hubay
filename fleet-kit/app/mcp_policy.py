@@ -314,10 +314,78 @@ def is_blacklisted(operation) -> bool:
                         for ctx in _CHARGE_BENIGN_CONTEXT))
 
 
-def emergency_stop_active() -> bool:
+def emergency_stop_env_active() -> bool:
     """Fail closed: any non-empty value outside {0,false,no,off} stops."""
     raw = os.environ.get(EMERGENCY_STOP_ENV, "")
     return str(raw).strip().lower() not in _FALSY
+
+
+def emergency_stop_state() -> dict:
+    """Effective stop state: env (operator, host-only) OR the DB switch
+    the tenant flips from the UI (auto-expires at expires_at). The DB
+    read is lazy + fail-safe so policy checks before init_db, or on a
+    pre-migration DB, degrade to the env flag alone."""
+    env_active = emergency_stop_env_active()
+    db_row = None
+    try:
+        from app import storage as _db
+
+        db_row = _db.get_emergency_stop_state()
+    except Exception:
+        db_row = None
+    db_active = False
+    expires_at = None
+    if db_row and db_row.get("active"):
+        expires_at = db_row.get("expires_at")
+        if expires_at:
+            try:
+                exp = datetime.fromisoformat(str(expires_at))
+                if exp.tzinfo is None:
+                    exp = exp.replace(tzinfo=timezone.utc)
+                db_active = datetime.now(timezone.utc) < exp
+            except ValueError:
+                db_active = True  # unparseable expiry: fail closed
+        else:
+            db_active = True
+    return {
+        "active": bool(env_active or db_active),
+        "env_active": env_active,
+        "db_active": db_active,
+        "set_by": (db_row or {}).get("set_by", ""),
+        "reason": (db_row or {}).get("reason", ""),
+        "set_at": (db_row or {}).get("set_at"),
+        "expires_at": expires_at if db_active else None,
+        "auto_expires": bool(db_active and expires_at),
+    }
+
+
+def emergency_stop_active() -> bool:
+    return emergency_stop_state()["active"]
+
+
+def policy_snapshot() -> dict:
+    """Read-only MCP policy view for the permissions UI (item 5).
+    No secrets, no mutation surface: tiers, gated variants, the DENY
+    classes in plain words, approval TTL and the stop state."""
+    return {
+        "tiers": [DENY, CONFIRM, ALLOW],
+        "confirm_tools": sorted(CONFIRM_TOOLS),
+        "confirm_variants": {
+            "update_task_status": "status=cancelled",
+            "post_blackboard": "kind=rule and pinned=true",
+        },
+        "deny_classes": [
+            "delete/remove/close/destroy/terminate account|tenant|user",
+            "cancel subscription",
+            "password change|reset",
+            "credential|secret export",
+            "payment|checkout|refund|purge|wipe|chargeback|payout",
+        ],
+        "unknown_tool": DENY,
+        "approval_ttl_minutes": int(APPROVAL_TTL.total_seconds() // 60),
+        "emergency_stop": emergency_stop_state(),
+        "read_only": True,
+    }
 
 
 def _clean(value) -> str:
