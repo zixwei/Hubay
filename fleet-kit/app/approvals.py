@@ -67,14 +67,17 @@ def decide_approval(tenant_id, approval_id, granted, decided_by, reason=""):
             f"cannot move approval {approval_id} from {row['status']}"
         )
     status = "granted" if granted else "denied"
-    db.set_approval_decision(
+    if not db.set_approval_decision(
         approval_id,
         status,
         mcp_policy.clean_surrogates(decided_by),
         now_iso(),
         mcp_policy.clean_surrogates(reason),
         tenant_id=tenant_id,
-    )
+    ):
+        raise ValueError(
+            f"cannot move approval {approval_id} from pending (concurrent decision)"
+        )
     return get_approval(approval_id, tenant_id=tenant_id)
 
 

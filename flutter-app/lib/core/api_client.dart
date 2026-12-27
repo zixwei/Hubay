@@ -865,11 +865,13 @@ class ApiClient {
 
 
   /// 类型化接口: 任务、消息、产出物。
-  Future<List<TaskItem>> listTasks({String? groupId}) async {
+  Future<List<TaskItem>> listTasks({String? groupId, String? query}) async {
     // Explicit page size: never rely on the server default (B3).
-    final String path = (groupId != null && groupId.isNotEmpty)
+    final String q = (query ?? '').trim();
+    String path = (groupId != null && groupId.isNotEmpty)
         ? '/tasks?limit=200&group_id=${Uri.encodeQueryComponent(groupId)}'
         : '/tasks?limit=200';
+    if (q.isNotEmpty) path += '&q=${Uri.encodeQueryComponent(q)}';
     final List<dynamic> data = await getList(path);
     return data
         .map((dynamic item) => TaskItem.fromJson(asJsonMap(item)))
@@ -933,6 +935,33 @@ class ApiClient {
     await post('/tasks/batch-archive?archived=$archived',
         data: <String, dynamic>{'task_ids': ids});
     requestBadgeRefresh();
+  }
+
+  Future<TaskItem> editTask(String id, Map<String, dynamic> body) async {
+    final Map<String, dynamic> data =
+        await patch('/tasks/${_enc(id)}', data: body);
+    return TaskItem.fromJson(data);
+  }
+
+  Future<TaskItem> assignTask(String id, String agentId) async {
+    final Map<String, dynamic> data = await post('/tasks/${_enc(id)}/assign',
+        data: <String, dynamic>{'agent_id': agentId});
+    requestBadgeRefresh();
+    return TaskItem.fromJson(data);
+  }
+
+  Future<TaskItem> copyTask(String id) async {
+    final Map<String, dynamic> data =
+        await post('/tasks/${_enc(id)}/copy');
+    requestBadgeRefresh();
+    return TaskItem.fromJson(data);
+  }
+
+  Future<TaskItem> retryTask(String id) async {
+    final Map<String, dynamic> data =
+        await post('/tasks/${_enc(id)}/retry');
+    requestBadgeRefresh();
+    return TaskItem.fromJson(data);
   }
 
   Future<void> batchDeleteTasks(List<String> ids) async {
@@ -1517,6 +1546,16 @@ class ApiClient {
     final Map<String, dynamic> data =
         await post('/workflows/${_enc(workflowId)}/runs', data: body);
     return WorkflowRun.fromJson(data);
+  }
+
+  Future<WorkflowRun> controlWorkflowRun(String runId, String action) async {
+    final Map<String, dynamic> data =
+        await post('/workflow-runs/${_enc(runId)}/$action');
+    return WorkflowRun.fromJson(data);
+  }
+
+  Future<void> deleteWorkflowRun(String runId) async {
+    await delete('/workflow-runs/${_enc(runId)}');
   }
 
   /// 类型化接口: 群聊 v0.1 (docs/group-chat-spec-v0.1.md §3.1)。动作一律

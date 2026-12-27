@@ -210,7 +210,7 @@ class _ScriptedClient extends ApiClient {
   }
 
   @override
-  Future<List<TaskItem>> listTasks({String? groupId}) async =>
+  Future<List<TaskItem>> listTasks({String? groupId, String? query}) async =>
       <TaskItem>[];
 
   @override
