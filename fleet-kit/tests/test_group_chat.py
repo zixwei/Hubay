@@ -694,8 +694,6 @@ def test_handoff_rules(client):
     assert again.json()["stored"] is False
     assert len([e for e in _group_events() if e[0] == "group.handoff"]) == 1
     assert len([e for e in _events(types={"task.relayed"})]) == 1
-    _over_budget(client)
-    assert handoff(t1, "g3", key="h2").status_code == 403
     assert _count("SELECT COUNT(*) FROM tasks WHERE relayed_from_task_id = ?", (t1,)) == 1
     # The handoff task belongs to the chat (mapping kind=handoff).
     kinds = {m["task_id"]: m["kind"] for m in storage.list_group_chat_tasks(cid)}

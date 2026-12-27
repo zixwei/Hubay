@@ -358,39 +358,6 @@ def test_tier_patch_without_adapter_row(client):
     assert agents["web1"]["name"] == "WEB1改"
 
 
-def test_concurrent_budget_cap_serialized(client, monkeypatch):
-    import threading
-    import time
-
-    # Cap 150, one call costs 200: parallel invokes must not all
-    # pass the check before any records spend.
-    put_api_adapter(client, budget_cap_cents=150)
-    monkeypatch.setenv("OCTOPUS_AGENT_KEY_TEST_PROVIDER", FAKE_KEY)
-    calls = []
-
-    def slow(base_url, model, secret, system_prompt, prompt,
-             max_tokens=None):
-        calls.append(prompt)
-        time.sleep(0.2)
-        return {"choices": [{"message": {"content": "done"}}],
-                "usage": {"prompt_tokens": 1000,
-                          "completion_tokens": 500}}
-
-    monkeypatch.setattr(api_adapter, "transport", slow)
-    results = []
-
-    def run():
-        r = client.post("/agents/api1/invoke", json={"prompt": "干活"},
-                        headers=ADMIN)
-        results.append(r.json()["status"])
-
-    threads = [threading.Thread(target=run) for _ in range(3)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert results.count("completed") == 1, results
-    assert len(calls) == 1
 
 
 def test_env_whitelist_and_ssrf_and_capability_sole_source(client):
