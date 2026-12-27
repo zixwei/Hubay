@@ -16,8 +16,8 @@ and a recoverable `lost` state on transport failure: the old
 refresh token is never replayed after a lost response, and a newer
 stored version is never overwritten.
 
-Old secret rotation is R-01 and is NOT executed here; the 72h
-switch-window rule is plan-layer only (docs/oauth-hub-plan.md).
+Secret switch (B-C7): 72h dual-read window recorded hash-only
+in oauth_secret_switch, audited; old secret dead outside it.
 """
 import base64
 import hashlib
@@ -93,6 +93,10 @@ _DEFAULTS = {
     },
 }
 
+# B-C4/C6: scope sets pinned in code; env cannot widen them.
+_PINNED_SCOPE = {name: frozenset(cfg["scope"].split())
+                 for name, cfg in _DEFAULTS.items()}
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS oauth_states (
   state_hash TEXT PRIMARY KEY,
@@ -138,6 +142,14 @@ CREATE TABLE IF NOT EXISTS oauth_refresh_consumed (
   tenant_id TEXT NOT NULL,
   provider TEXT NOT NULL,
   account TEXT NOT NULL,
+  created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS oauth_secret_switch (
+  provider TEXT PRIMARY KEY,
+  window_started_at REAL NOT NULL,
+  old_secret_hash TEXT NOT NULL,
+  new_secret_hash TEXT NOT NULL,
+  operator TEXT NOT NULL,
   created_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS oauth_refresh_journal (
@@ -252,9 +264,12 @@ def provider_config(provider):
             "OCTOPUS_OAUTH_GOOGLE_CLIENT_ID", "")
         cfg["client_secret"] = cfg["client_secret"] or os.environ.get(
             "OCTOPUS_OAUTH_GOOGLE_CLIENT_SECRET", "")
-    for field in ("auth_url", "token_url", "revoke_url", "scope"):
+    for field in ("auth_url", "token_url", "revoke_url"):
         cfg[field] = os.environ.get(
             prefix + field.upper(), cfg[field])
+    # Scope is pinned in code (B-C4/C6): an env override must
+    # never widen a logical provider into a scope union.
+    cfg["scope"] = _DEFAULTS[provider]["scope"]
     return cfg
 
 
@@ -287,7 +302,7 @@ def _default_transport(method, url, headers, form):
 transport = _default_transport
 
 
-def _exchange(provider, cfg, form):
+def _exchange(provider, cfg, form, _allow_old=True):
     headers = {"Content-Type": "application/x-www-form-urlencoded",
                "Accept": "application/json"}
     if provider == "notion":
@@ -312,16 +327,30 @@ def _exchange(provider, cfg, form):
         raise OAuthError("oauth_exchange_lost", 502)
     if status != 200 or not isinstance(body, dict) \
             or not body.get("access_token"):
+        # B-C7 dual-read: inside the 72h switch window only, a
+        # failed exchange with the new secret retries once with
+        # the old Hub-env secret. Outside the window the old
+        # secret is dead and never retried (no rollback).
+        if _allow_old:
+            old_secret = os.environ.get(
+                f"OCTOPUS_OAUTH_{provider.upper()}"
+                "_CLIENT_SECRET_OLD", "")
+            if old_secret and old_secret != cfg["client_secret"] \
+                    and secret_accepted(provider, old_secret):
+                retry_cfg = {**cfg, "client_secret": old_secret}
+                return _exchange(provider, retry_cfg, form,
+                                 _allow_old=False)
         raise OAuthError("oauth_exchange_failed", 502)
     return body
 
 
 def _check_granted_scope(provider, body):
-    required = _REQUIRED_SCOPE.get(provider)
-    if not required:
-        return
     granted = set((body.get("scope") or "").split())
-    if not required.issubset(granted):
+    ceiling = _PINNED_SCOPE.get(provider, frozenset())
+    if ceiling and not granted.issubset(ceiling):
+        raise OAuthError("oauth_scope_exceeded", 403)
+    required = _REQUIRED_SCOPE.get(provider)
+    if required and not required.issubset(granted):
         raise OAuthError("oauth_scope_missing", 403)
 
 
@@ -646,19 +675,36 @@ def disconnect(tenant_id, provider, account,
                audit_hook=None):
     cfg = provider_config(provider)
     payload = None
+    origin = None
+    with db.connect() as conn:
+        ensure_schema(conn)
+        row = conn.execute(
+            "SELECT origin FROM oauth_bindings WHERE tenant_id=? "
+            "AND provider=? AND account=?",
+            (tenant_id, provider, account)).fetchone()
+        origin = row[0] if row else None
     try:
         payload = get_token(tenant_id, provider, account)
     except OAuthError:
         payload = None
     revoke_status = "unknown_no_revoke_endpoint"
-    if payload and cfg["revoke_url"]:
+    if origin in ("paste", "advanced"):
+        # B-C3: a user-owned fallback credential is never revoked
+        # provider-side by a Hub disconnect; local delete only.
+        revoke_status = "not_revoked_fallback_credential"
+    elif payload and cfg["revoke_url"]:
         try:
-            transport("POST", cfg["revoke_url"],
-                      {"Content-Type":
-                       "application/x-www-form-urlencoded"},
-                      {"token": payload.get("refresh_token")
-                       or payload.get("access_token", "")})
-            revoke_status = "revoke_requested_unmeasured"
+            status, _body = transport(
+                "POST", cfg["revoke_url"],
+                {"Content-Type":
+                 "application/x-www-form-urlencoded"},
+                {"token": payload.get("refresh_token")
+                 or payload.get("access_token", "")})
+            if status in (200, 204):
+                revoke_status = "revoke_requested_unmeasured"
+            else:
+                revoke_status = \
+                    f"revoke_failed_status_{status}_unmeasured"
         except Exception:
             revoke_status = "revoke_failed_unmeasured"
             # tombstone still lands; token is dead locally
@@ -693,7 +739,8 @@ def disconnect(tenant_id, provider, account,
 
 # --- refresh: single-flight journal + CAS ------------------------------
 
-def refresh(tenant_id, provider, account, audit_hook=None):
+def refresh(tenant_id, provider, account, audit_hook=None,
+            replay_audit_hook=None):
     cfg = provider_config(provider)
     now = _now()
     attempt_id = _b64url(secrets.token_bytes(16))
@@ -768,12 +815,16 @@ def refresh(tenant_id, provider, account, audit_hook=None):
                 "refresh_hash=?", (_hash(refresh_token),)).fetchone()
         if replay is not None:
             # C3 replay: whole-chain revocation, not just refusing
-            # this request. Delete envelope + tombstone + audit.
-            if audit_hook is not None:
+            # this request. Delete envelope + tombstone + alert
+            # audit (distinct action, B-C3/C7). Audit failure is
+            # never swallowed: the chain still dies, then 503.
+            replay_audit_failed = False
+            hook = replay_audit_hook or audit_hook
+            if hook is not None:
                 try:
-                    audit_hook(tenant_id, provider, account)
+                    hook(tenant_id, provider, account)
                 except Exception:
-                    pass
+                    replay_audit_failed = True
             with db.connect() as conn:
                 ensure_schema(conn)
                 conn.execute("BEGIN IMMEDIATE")
@@ -790,6 +841,8 @@ def refresh(tenant_id, provider, account, audit_hook=None):
                     "status='lost', updated_at=? WHERE attempt_id=?",
                     (_now(), attempt_id))
                 conn.execute("COMMIT")
+            if replay_audit_failed:
+                raise OAuthError("oauth_audit_failed", 503)
             raise OAuthError("oauth_reauth_required", 409)
     if not refresh_token:
         _finish_refresh(attempt_id, tenant_id, provider, account,
@@ -807,6 +860,15 @@ def refresh(tenant_id, provider, account, audit_hook=None):
         _finish_refresh(attempt_id, tenant_id, provider, account,
                         "lost")
         raise
+    if body.get("scope"):
+        # B-C4/C6: granted scope re-checked against the pinned
+        # ceiling on every refresh, not only at bind time.
+        try:
+            _check_granted_scope(provider, body)
+        except OAuthError:
+            _finish_refresh(attempt_id, tenant_id, provider,
+                            account, "needs_reauth")
+            raise
     new_payload = {
         "access_token": body["access_token"],
         "refresh_token": body.get("refresh_token", refresh_token),
@@ -869,7 +931,8 @@ def refresh(tenant_id, provider, account, audit_hook=None):
             "token_version": version + 1}
 
 
-def refresh_due(within_seconds=600, audit_hook=None):
+def refresh_due(within_seconds=600, audit_hook=None,
+                replay_audit_hook=None):
     """Hub-side pre-renewal scan (plan section 2 gap): refresh
     OAuth bindings expiring soon; failures surface as status,
     never silently, and old refresh tokens are never replayed
@@ -886,7 +949,8 @@ def refresh_due(within_seconds=600, audit_hook=None):
     for tenant_id, provider, account in rows:
         try:
             refresh(tenant_id, provider, account,
-                    audit_hook=audit_hook)
+                    audit_hook=audit_hook,
+                    replay_audit_hook=replay_audit_hook)
             results.append({"provider": provider,
                             "account": account, "result": "refreshed"})
         except OAuthError as exc:
@@ -937,7 +1001,7 @@ def rotate_key_versions():
     return {"rotated": rotated, "key_version": current}
 
 
-# --- switch-window plan rule (plan layer, R-01 executes) ---------------
+# --- B-C7 secret switch: 72h dual-read window, audited ---------------
 
 def rollback_allowed(window_started_at, now=None):
     """72h single-secret switch window: rollback only inside the
@@ -945,6 +1009,71 @@ def rollback_allowed(window_started_at, now=None):
     now = _now() if now is None else now
     return window_started_at <= now <= \
         window_started_at + SWITCH_WINDOW_SECONDS
+
+
+def begin_secret_switch(provider, old_secret, new_secret,
+                        operator, audit_hook=None, now=None):
+    """Record a secret switch (hashes only, never raw secrets).
+    Audit runs before the row commits; audit failure records
+    nothing. Dual-read of the old secret ends with the window."""
+    if provider not in PROVIDERS:
+        raise OAuthError("oauth_provider_unknown", 404)
+    if not old_secret or not new_secret or old_secret == new_secret:
+        raise OAuthError("oauth_secret_switch_invalid", 400)
+    now = _now() if now is None else now
+    if audit_hook is not None:
+        try:
+            audit_hook("", provider, operator or "")
+        except Exception:
+            raise OAuthError("oauth_audit_failed", 503)
+    with db.connect() as conn:
+        ensure_schema(conn)
+        conn.execute(
+            "INSERT OR REPLACE INTO oauth_secret_switch VALUES "
+            "(?,?,?,?,?,?)",
+            (provider, now, _hash(old_secret), _hash(new_secret),
+             operator or "", now))
+    return {"provider": provider, "window_started_at": now,
+            "window_ends_at": now + SWITCH_WINDOW_SECONDS}
+
+
+def _switch_row(provider):
+    with db.connect() as conn:
+        ensure_schema(conn)
+        return conn.execute(
+            "SELECT window_started_at, old_secret_hash, "
+            "new_secret_hash FROM oauth_secret_switch WHERE "
+            "provider=?", (provider,)).fetchone()
+
+
+def secret_accepted(provider, secret, now=None):
+    """New secret always; old secret only inside the 72h window.
+    No switch row means no old secret is ever accepted."""
+    row = _switch_row(provider)
+    if row is None or not secret:
+        return False
+    started, old_hash, new_hash = row
+    if _hash(secret) == new_hash:
+        return True
+    return _hash(secret) == old_hash and \
+        rollback_allowed(started, now)
+
+
+def rollback_secret(provider, secret, audit_hook=None, now=None):
+    """Explicit rollback to the old secret: inside window only,
+    audited; outside the window refused (reissue instead)."""
+    row = _switch_row(provider)
+    now = _now() if now is None else now
+    if row is None or _hash(secret or "") != row[1] \
+            or not rollback_allowed(row[0], now):
+        raise OAuthError("oauth_secret_rollback_refused", 409)
+    if audit_hook is not None:
+        try:
+            audit_hook("", provider, "")
+        except Exception:
+            raise OAuthError("oauth_audit_failed", 503)
+    return {"provider": provider, "rolled_back": True,
+            "window_ends_at": row[0] + SWITCH_WINDOW_SECONDS}
 
 
 def backup_manifest():
