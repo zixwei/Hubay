@@ -835,7 +835,7 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
               disabledReason: widget.onTaskAction == null ? claimReason : null),
           reassignBtn(),
           editBtn(),
-          btn(tr('取消'), FleetTaskAction.cancel, tr('已取消'),
+          btn(tr('取消任务'), FleetTaskAction.cancel, tr('已取消'),
               confirm: true),
           deleteBtn(),
         ];
@@ -849,7 +849,7 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
           reassignBtn(),
           btn(tr('催办'), FleetTaskAction.urge, tr('已催办')),
           editBtn(),
-          btn(tr('取消'), FleetTaskAction.cancel, tr('已取消'),
+          btn(tr('取消任务'), FleetTaskAction.cancel, tr('已取消'),
               confirm: true),
         ];
       case 'claimed':
@@ -867,7 +867,7 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
       case 'suspended':
         return <Widget>[
           btn(tr('恢复'), FleetTaskAction.restore, tr('已恢复到待领')),
-          btn(tr('取消'), FleetTaskAction.cancel, tr('已取消'),
+          btn(tr('取消任务'), FleetTaskAction.cancel, tr('已取消'),
               confirm: true),
           editBtn(),
           deleteBtn(),
@@ -877,7 +877,7 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
           btn(tr('完成'), FleetTaskAction.complete, tr('已完成'),
               confirm: true),
           btn(tr('催办'), FleetTaskAction.urge, tr('已催办')),
-          btn(tr('取消'), FleetTaskAction.cancel, tr('已取消'),
+          btn(tr('取消任务'), FleetTaskAction.cancel, tr('已取消'),
               confirm: true),
           editBtn(),
         ];

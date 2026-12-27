@@ -1362,8 +1362,8 @@ class _MainShellState extends ConsumerState<MainShell> {
         pageIndex: 2,
         label: tr('权限'),
         icon: Icons.front_hand_outlined),
-    // 账本入口已删 (预算/流水/审计/推送健康/成本汇总不再可见);
-    // 后端数据与账本页代码保留, 只是导航不可达。
+    // 账本入口与账本页代码已删 (预算/流水/审计/推送健康/成本汇总
+    // 不再可见, 后端预算/成本表亦已按主人批准删除, 见 #464)。
     _NavEntry(
         id: 'assets',
         pageIndex: 3,

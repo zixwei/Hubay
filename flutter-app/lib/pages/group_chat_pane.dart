@@ -1320,12 +1320,6 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
       final ApiClient api = ref.read(apiClientProvider);
       final List<GroupTimelineEntry> entries =
           await api.getGroupTimeline(chatId, limit: _searching ? 500 : null);
-      GroupMessageStates states = _states;
-      try {
-        states = await api.getGroupMessageStates(chatId);
-      } catch (_) {
-        // 旧 Hub 无 states 路由: 标记保持现状, 不挡时间线。
-      }
       // 期间有更新请求或已切群: 本次快照已旧, 丢弃等补跑,
       // 不覆盖新数据。
       if (!mounted ||
@@ -1335,7 +1329,6 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
       }
       setState(() {
         _entries = entries;
-        _states = states;
         _loading = false;
         _error = null;
         final List<GroupLocalSend> kept =
@@ -1345,6 +1338,22 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
           ..addAll(kept);
       });
       _scrollToBottom();
+      // 消息标记后到后补, 不挡时间线落屏与补跑 (旧 Hub 无此路由
+      // 时保持现状); 过期代际的标记不覆盖新快照。
+      unawaited(() async {
+        try {
+          final GroupMessageStates states =
+              await api.getGroupMessageStates(chatId);
+          if (!mounted ||
+              _chat.chatId != chatId ||
+              !_loadCoalescer.isCurrent(generation)) {
+            return;
+          }
+          setState(() => _states = states);
+        } catch (_) {
+          // 旧 Hub 无 states 路由: 标记保持现状。
+        }
+      }());
     } catch (e) {
       if (!mounted ||
           _chat.chatId != chatId ||

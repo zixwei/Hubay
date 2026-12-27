@@ -353,6 +353,9 @@ const Map<String, int> _bareCjkWhitelist = <String, int>{
   'pages/global_board_pane.dart| @全体 ': 1,
   // ownerCanReview 里的服务端角色 token (非显示文案):
   'core/models.dart|主人': 1,
+  // 群文件消息协议标记 (写进消息正文靠它解析文件卡, 非显示文案):
+  'pages/group_chat_pane.dart|【群文件】(.+?) file_id=([A-Za-z0-9._:-]+)': 1,
+  'pages/group_chat_pane.dart|【群文件】 () file_id=': 1,
 };
 
 /// 一段字符串字面量的扫描结果: 静态文本 (插值部分剔除)、结束下标、
