@@ -1823,7 +1823,6 @@ def revoke_connect_keys(agent_id: str, auth=Depends(require_tenant_auth)):
 # fixed codes (app/secret_vault.py).
 
 _VAULT_ERROR_STATUS = {
-    "secret_in_trash": 409,
     "invalid_secret_name": 400,
     "invalid_secret_value": 400,
     "invalid_agent_id": 400,
