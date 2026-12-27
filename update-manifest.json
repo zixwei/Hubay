@@ -1,7 +1,7 @@
 {
-  "notes": "0.1.102: Hubay rename lossless upgrade (#462), DeepSeek Harness adapter black-whale logo (#460), whole-card drag/Codex logo/narrower gaps/truthful running state (#461), OAuth engine plan docs (#463), ledger/budget tables removed per owner approval (#464), OAuth A-class logical providers (#465), liquid-metal primary buttons (#467). Reconnect cloud Hub after update.",
-  "version": "0.1.102",
-  "windows_sha256": "e59c67deb939236d9fbfd7e4bf32e2326bb0e71354628ba7b21115e5b1f93695",
-  "windows_size_mb": 52.6,
-  "windows_url": "https://github.com/zixwei/Hubay/releases/download/v0.1.102/hubay-setup-0.1.102.exe"
+  "notes": "0.1.103: scaled three-pane proportions and slim top bar (#469); wired audit section2 task/workflow operations (#470); wired audit section3 connectors/secrets/permissions (#471); fixed audit section4 half-stubs and backend-wired gaps (#472); wired backend SSRF/secret guards, dropped cost_calls, added ops backup (#473); connector cleanup crosswalk/registry/model-api/legacy (#475); wired audit section1 workspace/board/group chat/top bar/navigation actions, 21 placeholder + 37 missing (#474). Reconnect cloud Hub after update.",
+  "version": "0.1.103",
+  "windows_sha256": "8ac0f0a236b7754c95195799478eb973ad468ae105aa8a6899c01a8d87b7e764",
+  "windows_size_mb": 52.8,
+  "windows_url": "https://github.com/zixwei/Hubay/releases/download/v0.1.103/hubay-setup-0.1.103.exe"
 }
