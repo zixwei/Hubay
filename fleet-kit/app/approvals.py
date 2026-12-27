@@ -22,8 +22,7 @@ PENDING_TTL = timedelta(days=7)
 
 
 def request_approval(tenant_id, operation, target, requested_by, reason="",
-                     reviewer_agent_id=None, expires_at=None,
-                     quorum_required=1):
+                     reviewer_agent_id=None, expires_at=None):
     """reviewer_agent_id is set only by the workflow engine (never from a
     request body): the one agent allowed to decide a workflow review."""
     approval_id = uuid.uuid4().hex
@@ -41,14 +40,12 @@ def request_approval(tenant_id, operation, target, requested_by, reason="",
         created_at,
         reviewer_agent_id=reviewer_agent_id,
     )
-    # Audit S3 item 9/11: pending rows carry an expiry (default 7d)
-    # and a quorum; both are plain fields the UI counts down / votes on.
+    # Audit S3 item 9: pending rows carry an expiry (default 7d),
+    # a plain field the UI counts down.
     if expires_at is None:
         expires_at = (datetime.now(timezone.utc) + PENDING_TTL).isoformat()
-    extra = {"expires_at": expires_at}
-    if quorum_required and int(quorum_required) > 1:
-        extra["quorum_required"] = int(quorum_required)
-    db.update_approval_fields(approval_id, tenant_id, created_at, extra)
+    db.update_approval_fields(approval_id, tenant_id, created_at,
+                              {"expires_at": expires_at})
     return get_approval(approval_id)
 
 
@@ -79,10 +76,6 @@ def decide_approval(tenant_id, approval_id, granted, decided_by, reason=""):
         raise ValueError(
             f"cannot move approval {approval_id} from {row['status']}"
         )
-    if int(row.get("quorum_required") or 1) > 1:
-        # Quorum rows decide by votes only (vote_approval); a single
-        # approve/deny click must not bypass the count.
-        raise ValueError("quorum_required")
     status = "granted" if granted else "denied"
     db.set_approval_decision(
         approval_id,
@@ -439,7 +432,7 @@ def reassign_approval(tenant_id, approval_id, assigned_to):
 
 def batch_decide(tenant_id, approval_ids, granted, decided_by, reason=""):
     """Item 3: decide many pending rows; per-item outcome, never a
-    silent partial. Action cards and quorum rows stay individual."""
+    silent partial. Action cards stay individual."""
     results = []
     for approval_id in list(approval_ids or [])[:100]:
         row = db.get_approval(str(approval_id), tenant_id=tenant_id)
@@ -450,10 +443,6 @@ def batch_decide(tenant_id, approval_ids, granted, decided_by, reason=""):
         if is_action_card(row):
             results.append({"approval_id": approval_id, "ok": False,
                             "error": "action_card_individual"})
-            continue
-        if int(row.get("quorum_required") or 1) > 1:
-            results.append({"approval_id": approval_id, "ok": False,
-                            "error": "quorum_required"})
             continue
         try:
             updated = decide_approval(
@@ -524,67 +513,6 @@ def respond_info(tenant_id, approval_id, author, body):
     return {"approval": enrich(updated), "comment": comment}
 
 
-def set_quorum(tenant_id, approval_id, quorum_required):
-    row = db.get_approval(approval_id, tenant_id=tenant_id)
-    if row is None:
-        raise ValueError("not found")
-    if row["status"] not in ("pending", "needs_info"):
-        raise ValueError(f"cannot set quorum in {row['status']}")
-    quorum = int(quorum_required)
-    if quorum < 1 or quorum > 10:
-        raise ValueError("quorum_out_of_range")
-    return enrich(db.update_approval_fields(
-        approval_id, tenant_id, now_iso(), {"quorum_required": quorum}))
-
-
-def active_delegate_for(tenant_id, delegate_agent_id, now=None):
-    """Delegator whose live delegation covers this agent, or None."""
-    now = now or datetime.now(timezone.utc)
-    for d in db.list_approval_delegates(tenant_id):
-        if d["delegate_agent_id"] != delegate_agent_id:
-            continue
-        exp = _parse_iso(d.get("expires_at"))
-        if exp is None or exp > now:
-            return d["delegator"]
-    return None
-
-
-def vote_approval(tenant_id, approval_id, voter, granted, reason="",
-                  via_delegate=""):
-    """Item 11: one vote toward quorum. Grant votes reaching quorum
-    grant; deny votes reaching quorum deny. Re-voting replaces the
-    voter's own vote. Blacklisted ops can never collect a grant."""
-    row = db.get_approval(approval_id, tenant_id=tenant_id)
-    if row is None:
-        raise ValueError("not found")
-    if row["status"] not in ("pending", "needs_info"):
-        raise ValueError(f"cannot vote in {row['status']}")
-    if granted and mcp_policy.is_blacklisted(row.get("operation")):
-        raise ValueError("operation_blacklisted")
-    votes = db.upsert_approval_vote(
-        approval_id, tenant_id, mcp_policy.clean_surrogates(voter),
-        "granted" if granted else "denied",
-        mcp_policy.clean_surrogates(reason),
-        mcp_policy.clean_surrogates(via_delegate), now_iso())
-    quorum = int(row.get("quorum_required") or 1)
-    grants = sum(1 for v in votes if v["decision"] == "granted")
-    denies = sum(1 for v in votes if v["decision"] == "denied")
-    final = None
-    if grants >= quorum:
-        final = "granted"
-    elif denies >= quorum:
-        final = "denied"
-    if final:
-        db.set_approval_decision(
-            approval_id, final, voter, now_iso(),
-            mcp_policy.clean_surrogates(reason), tenant_id=tenant_id)
-    return {"approval": enrich(db.get_approval(approval_id,
-                                               tenant_id=tenant_id)),
-            "votes": votes, "quorum_required": quorum,
-            "grant_votes": grants, "deny_votes": denies,
-            "decided": final}
-
-
 def resolve_target(tenant_id, row):
     """Item 12: what the target points at, for jump/copy in the UI."""
     target = (row or {}).get("target") or ""
@@ -617,7 +545,6 @@ def approval_detail(tenant_id, approval_id):
     if row is None:
         return None
     comments = db.list_approval_comments(approval_id, tenant_id)
-    votes = db.list_approval_votes(approval_id, tenant_id)
     timeline = [{"at": row.get("created_at"), "kind": "requested",
                  "actor": row.get("requested_by", ""),
                  "body": row.get("reason", "")}]
@@ -627,9 +554,6 @@ def approval_detail(tenant_id, approval_id):
     for c in comments:
         timeline.append({"at": c["created_at"], "kind": c["kind"],
                          "actor": c["author"], "body": c["body"]})
-    for v in votes:
-        timeline.append({"at": v["created_at"], "kind": f"vote:{v['decision']}",
-                         "actor": v["voter"], "body": v["reason"]})
     if row.get("decided_at"):
         timeline.append({"at": row["decided_at"],
                          "kind": f"status:{row['status']}",
@@ -637,5 +561,5 @@ def approval_detail(tenant_id, approval_id):
                          "body": row.get("decision_reason", "") or ""})
     timeline.sort(key=lambda e: str(e.get("at") or ""))
     return {"approval": enrich(row), "comments": comments,
-            "votes": votes, "timeline": timeline,
+            "timeline": timeline,
             "target": resolve_target(tenant_id, row)}
