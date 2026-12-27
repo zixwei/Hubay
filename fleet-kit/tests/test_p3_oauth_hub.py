@@ -72,7 +72,8 @@ def test_start_state_pkce_and_hash_only(hub):
     oauth_hub, _ = hub
     url, session, state = _start(hub)
     q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
-    assert q["code_challenge_method"] == ["S256"]
+    # C2: Notion has no PKCE; state + Hub secret only.
+    assert "code_challenge" not in q
     assert len(state) >= 43
     from app import storage as db
     with db.connect() as conn:
@@ -103,9 +104,8 @@ def test_callback_bind_positive_and_envelope_no_plaintext(hub):
         raw = conn.execute(
             "SELECT envelope FROM oauth_bindings").fetchone()[0]
     assert "at-1" not in raw and "rt-1" not in raw
-    # exchange carried the PKCE verifier
-    form = calls[-1][2]
-    assert 43 <= len(form["code_verifier"]) <= 128
+    # C2: Notion exchange carries no PKCE verifier.
+    assert "code_verifier" not in calls[-1][2]
 
 
 def test_state_replay_and_concurrent_consume_one_winner(hub):
