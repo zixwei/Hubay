@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/api_client.dart';
 import '../core/google_oauth.dart';
 import '../core/notion_oauth.dart';
 import '../core/third_party_connectors.dart';
@@ -81,11 +82,17 @@ class _ThirdPartyConnectorsSectionState
     ThirdPartyConnection connection, {
     bool pasteExpanded = false,
   }) async {
-    // B-WIRE/C5: unconfigured A-class provider greys the login
-    // button in the dialog with explicit wording.
+    // B-WIRE/C5 r2: grey state comes from Hub
+    // GET /oauth/providers for every A-class entry (notion /
+    // gmail / youtube / google-workspace), never from a
+    // bundled local config. Unconfigured greys the button.
+    final String? hubProvider =
+        hubOAuthProviderByConnectorId[connection.def.id];
     bool oauthConfigured = true;
-    if (connection.def.notionSignIn) {
-      oauthConfigured = await NotionSignIn().isConfigured();
+    if (hubProvider != null) {
+      oauthConfigured = await HubOAuthFlow.fromApi(
+              ref.read(apiClientProvider))
+          .isConfigured(hubProvider);
     } else if (connection.def.googleSignIn) {
       oauthConfigured = await GoogleWorkspaceSignIn().isConfigured();
     }
@@ -105,15 +112,13 @@ class _ThirdPartyConnectorsSectionState
     if (result == null || !mounted) return;
     setState(() => _busyIds.add(connection.def.id));
     try {
-      if (result.notionLogin) {
-        // Notion 一键登录: 浏览器选工作区 -> 令牌包存本机, 按工作区名
-        // 分条目, 再连第二个工作区不会覆盖第一个; 旧粘贴令牌条目保留。
-        final NotionTokens tokens = await NotionSignIn().signIn();
-        await ref.read(thirdPartyConnectorStoreProvider).connectVerified(
-              connection.def,
-              tokens.toJsonString(),
-              label: tokens.workspaceName,
-            );
+      if (hubProvider != null &&
+          (result.notionLogin || result.googleLogin)) {
+        // A-class Hub flow (notion/gmail/youtube/workspace):
+        // binding lands on the Hub; no secret/refresh/token
+        // bundle is stored on this client.
+        await HubOAuthFlow.fromApi(ref.read(apiClientProvider))
+            .signIn(hubProvider);
       } else if (result.googleLogin) {
         // Google 一键登录: 浏览器选账号 -> 令牌包存本机, 按邮箱分条目,
         // 再连第二个 Google 账号不会覆盖第一个。Gmail 只申请 Gmail
