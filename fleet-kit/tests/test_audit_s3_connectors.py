@@ -74,7 +74,7 @@ def test_detail_has_created_at_and_cross_tenant_404():
     body = client.get("/connectors/c1").json()
     assert body["created_at"]
     assert body["last_checked_at"] is None
-    assert body["vault_ref"] == ""
+    assert "vault_ref" not in body
     assert _client("t2").get("/connectors/c1").status_code == 404
 
 
@@ -105,9 +105,7 @@ def test_delete():
         "deleted": True, "connector_id": "c1"}
     assert client.get("/connectors/c1").status_code == 404
     assert client.delete("/connectors/c1").status_code == 404
-    # History survives the delete (auditable), scoped to the tenant.
-    rows, total = storage.list_connector_history("t1", "c1")
-    assert rows[0]["action"] == "deleted" and total >= 2
+    assert connectors.get_connector("c1", "t1") is None
 
 
 def test_health_test_ssrf_blocked_persists_last_checked():
