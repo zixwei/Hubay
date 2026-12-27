@@ -1,8 +1,6 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api_client.dart';
@@ -283,146 +281,6 @@ class _ConnectorsPageState extends ConsumerState<ConnectorsPage> {
     });
   }
 
-  Future<void> _reauth(Connector connector) async {
-    final Map<String, String>? payload =
-        await showDialog<Map<String, String>>(
-      context: context,
-      builder: (BuildContext dialogContext) =>
-          _ReauthConnectorDialog(connector: connector),
-    );
-    if (payload == null) return;
-    await _runAction(connector.connectorId, () async {
-      await ref.read(apiClientProvider).post(
-            '/connectors/${_enc(connector.connectorId)}/reauth',
-            data: payload,
-          );
-      _snack(tr('重新认证已保存'));
-    });
-  }
-
-  Future<void> _showHistory(Connector connector) async {
-    try {
-      ref.read(apiClientProvider).invalidateGetCache();
-      final Map<String, dynamic> data = await ref.read(apiClientProvider).get(
-        '/connectors/${_enc(connector.connectorId)}/history',
-        queryParameters: <String, dynamic>{'limit': 50, 'offset': 0},
-      );
-      if (!mounted) return;
-      final List<dynamic> rows =
-          data['history'] is List ? data['history'] as List : <dynamic>[];
-      await showDialog<void>(
-        context: context,
-        builder: (BuildContext dialogContext) {
-          return AlertDialog(
-            title: Text(tr('连接器历史')),
-            content: SizedBox(
-              width: 420,
-              child: rows.isEmpty
-                  ? Text(tr('暂无历史记录'))
-                  : SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          for (final dynamic row in rows)
-                            if (row is Map) ...<Widget>[
-                              Text(
-                                '${row['action'] ?? ''} · ${row['created_at'] ?? ''}',
-                                style: Theme.of(dialogContext)
-                                    .textTheme
-                                    .bodySmall,
-                              ),
-                              if (row['detail'] is Map &&
-                                  (row['detail'] as Map).isNotEmpty)
-                                Text(
-                                  jsonEncode(row['detail']),
-                                  style: Theme.of(dialogContext)
-                                      .textTheme
-                                      .bodySmall,
-                                ),
-                              const SizedBox(height: 8),
-                            ],
-                        ],
-                      ),
-                    ),
-            ),
-            actions: <Widget>[
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: Text(tr('关闭')),
-              ),
-            ],
-          );
-        },
-      );
-    } catch (error) {
-      _snack(_messageFor(error));
-    }
-  }
-
-  Future<void> _export() async {
-    try {
-      ref.read(apiClientProvider).invalidateGetCache();
-      final Map<String, dynamic> data =
-          await ref.read(apiClientProvider).get('/connectors/export');
-      if (!mounted) return;
-      final String text =
-          const JsonEncoder.withIndent('  ').convert(data);
-      await showDialog<void>(
-        context: context,
-        builder: (BuildContext dialogContext) {
-          return AlertDialog(
-            title: Text(tr('导出连接器')),
-            content: SizedBox(
-              width: 480,
-              child: SingleChildScrollView(child: SelectableText(text)),
-            ),
-            actions: <Widget>[
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: Text(tr('关闭')),
-              ),
-              FilledButton(
-                onPressed: () async {
-                  await Clipboard.setData(ClipboardData(text: text));
-                  if (dialogContext.mounted) {
-                    Navigator.of(dialogContext).pop();
-                  }
-                  _snack(tr('已复制导出内容'));
-                },
-                child: Text(tr('复制')),
-              ),
-            ],
-          );
-        },
-      );
-    } catch (error) {
-      _snack(_messageFor(error));
-    }
-  }
-
-  Future<void> _import() async {
-    final Map<String, dynamic>? payload =
-        await showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (BuildContext dialogContext) => const _ImportConnectorDialog(),
-    );
-    if (payload == null) return;
-    try {
-      final Map<String, dynamic> result =
-          await ref.read(apiClientProvider).post('/connectors/import',
-              data: payload);
-      _snack(trf('导入完成: 新建 {0}, 更新 {1}, 跳过 {2}', <Object?>[
-        result['created_count'] ?? 0,
-        result['updated_count'] ?? 0,
-        result['skipped_count'] ?? 0,
-      ]));
-      await _fetchConnectors(showLoading: false);
-    } catch (error) {
-      _snack(_messageFor(error));
-    }
-  }
-
   Future<void> _runAction(
       String connectorId, Future<void> Function() action) async {
     setState(() {
@@ -481,16 +339,6 @@ class _ConnectorsPageState extends ConsumerState<ConnectorsPage> {
                         style: Theme.of(context).textTheme.labelMedium)
                     : null,
                 actions: <Widget>[
-                  OutlinedButton.icon(
-                    onPressed: _export,
-                    icon: const Icon(Icons.upload_outlined),
-                    label: Text(tr('导出')),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: _import,
-                    icon: const Icon(Icons.download_outlined),
-                    label: Text(tr('导入')),
-                  ),
                   FilledButton.icon(
                     onPressed: _openCreateDialog,
                     icon: const Icon(Icons.add),
@@ -685,8 +533,6 @@ class _ConnectorsPageState extends ConsumerState<ConnectorsPage> {
             onEdit: () => _edit(connector),
             onDelete: () => _delete(connector),
             onTest: () => _test(connector),
-            onReauth: () => _reauth(connector),
-            onHistory: () => _showHistory(connector),
           ),
           const SizedBox(height: 8),
         ],
@@ -715,8 +561,6 @@ class _ConnectorCard extends StatelessWidget {
     required this.onEdit,
     required this.onDelete,
     required this.onTest,
-    required this.onReauth,
-    required this.onHistory,
   });
 
   final Connector connector;
@@ -729,8 +573,6 @@ class _ConnectorCard extends StatelessWidget {
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final VoidCallback onTest;
-  final VoidCallback onReauth;
-  final VoidCallback onHistory;
 
   @override
   Widget build(BuildContext context) {
@@ -849,14 +691,6 @@ class _ConnectorCard extends StatelessWidget {
                       OutlinedButton(
                         onPressed: busy ? null : onTest,
                         child: Text(tr('健康测试')),
-                      ),
-                      OutlinedButton(
-                        onPressed: busy ? null : onReauth,
-                        child: Text(tr('重新认证')),
-                      ),
-                      OutlinedButton(
-                        onPressed: busy ? null : onHistory,
-                        child: Text(tr('历史')),
                       ),
                       OutlinedButton(
                         onPressed: busy ? null : onDelete,
@@ -1209,167 +1043,3 @@ class _EditConnectorDialogState extends State<_EditConnectorDialog> {
   }
 }
 
-class _ReauthConnectorDialog extends StatefulWidget {
-  const _ReauthConnectorDialog({required this.connector});
-
-  final Connector connector;
-
-  @override
-  State<_ReauthConnectorDialog> createState() =>
-      _ReauthConnectorDialogState();
-}
-
-class _ReauthConnectorDialogState extends State<_ReauthConnectorDialog> {
-  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
-  late final TextEditingController _vaultRefController =
-      TextEditingController(text: widget.connector.vaultRef);
-  late final TextEditingController _authMethodController =
-      TextEditingController(text: widget.connector.authMethod);
-
-  @override
-  void dispose() {
-    _vaultRefController.dispose();
-    _authMethodController.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    if (!_formKey.currentState!.validate()) return;
-    Navigator.of(context).pop(<String, String>{
-      'vault_ref': _vaultRefController.text.trim(),
-      if (_authMethodController.text.trim().isNotEmpty)
-        'auth_method': _authMethodController.text.trim(),
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(tr('重新认证')),
-      content: SizedBox(
-        width: 420,
-        child: Form(
-          key: _formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Text(
-                tr('只填写密钥库里的引用名, 不要填写密钥本身。'),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _vaultRefController,
-                decoration: InputDecoration(
-                  labelText: tr('密钥库引用名 *'),
-                  hintText: tr('如 github-pat'),
-                ),
-                validator: (String? value) =>
-                    (value == null || value.trim().isEmpty)
-                        ? tr('必填项')
-                        : null,
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _authMethodController,
-                decoration: InputDecoration(labelText: tr('认证方式')),
-              ),
-            ],
-          ),
-        ),
-      ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(tr('取消')),
-        ),
-        FilledButton(onPressed: _submit, child: Text(tr('保存'))),
-      ],
-    );
-  }
-}
-
-class _ImportConnectorDialog extends StatefulWidget {
-  const _ImportConnectorDialog();
-
-  @override
-  State<_ImportConnectorDialog> createState() =>
-      _ImportConnectorDialogState();
-}
-
-class _ImportConnectorDialogState extends State<_ImportConnectorDialog> {
-  final TextEditingController _textController = TextEditingController();
-  String _mode = 'skip';
-  String? _error;
-
-  @override
-  void dispose() {
-    _textController.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    try {
-      final dynamic decoded = jsonDecode(_textController.text);
-      final List<dynamic> items;
-      if (decoded is Map && decoded['connectors'] is List) {
-        items = decoded['connectors'] as List<dynamic>;
-      } else if (decoded is List) {
-        items = decoded;
-      } else {
-        setState(() => _error = tr('导入内容格式不对, 需要导出文件里的 JSON'));
-        return;
-      }
-      Navigator.of(context).pop(<String, dynamic>{
-        'connectors': items,
-        'mode': _mode,
-      });
-    } on FormatException {
-      setState(() => _error = tr('导入内容格式不对, 需要导出文件里的 JSON'));
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(tr('导入连接器')),
-      content: SizedBox(
-        width: 480,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            TextField(
-              controller: _textController,
-              decoration: InputDecoration(
-                labelText: tr('粘贴导出的 JSON'),
-                errorText: _error,
-              ),
-              maxLines: 8,
-            ),
-            const SizedBox(height: 12),
-            DropdownButton<String>(
-              value: _mode,
-              items: <DropdownMenuItem<String>>[
-                DropdownMenuItem<String>(
-                    value: 'skip', child: Text(tr('同名跳过'))),
-                DropdownMenuItem<String>(
-                    value: 'upsert', child: Text(tr('同名覆盖'))),
-              ],
-              onChanged: (String? value) {
-                if (value != null) setState(() => _mode = value);
-              },
-            ),
-          ],
-        ),
-      ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(tr('取消')),
-        ),
-        FilledButton(onPressed: _submit, child: Text(tr('导入'))),
-      ],
-    );
-  }
-}
