@@ -29,7 +29,7 @@
 - 本 PR 代码回滚: 端点下线不影响既有 secret_vault/连接器路径;
   oauth_* 表保留不删 (tombstone 不回滚, G1).
 
-## A类定版口径 (2026-12-27 ET, docs/oauth-plan.md C1-C8)
+## A-class final (2026-12-27 ET, docs/oauth-plan.md C1-C8)
 
 本节 supersede 上文与之冲突的本机口径: secret/令牌包只 Hub
 后端 env/envelope, refresh 只 Hub 后端续期, 客户端不存
