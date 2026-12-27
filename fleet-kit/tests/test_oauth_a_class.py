@@ -683,6 +683,11 @@ def test_b_c1_r3_per_provider_secret_required_utf16_alignments():
     assert text.count("1..($bytes.Length - 1)") == 1
     assert text.count("GetString($cfgShifted)") == 2
     assert text.count("GetString($shifted)") == 2
+    # gmail/youtube: own secret if configured, else shared
+    # workspace connector secret (repo has no separate
+    # gmail/youtube secret); both scan steps, both providers.
+    assert text.count(
+        "else { $env:GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET }") == 4
 
 
 def test_b_c3_r3_consumed_scoped_no_cross_tenant_poison(hub):
