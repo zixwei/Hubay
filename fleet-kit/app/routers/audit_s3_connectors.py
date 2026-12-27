@@ -78,7 +78,7 @@ class ConnectorPatchIn(BaseModel):
     known_limits: str | None = None
 
 
-# 2: edit (partial; connector_id/status/vault_ref are not patchable).
+# 2: edit (partial; connector_id/status are not patchable).
 @router.patch("/connectors/{connector_id}")
 def patch_connector(connector_id: str, body: ConnectorPatchIn,
                     auth=Depends(require_tenant_auth)):
