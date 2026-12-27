@@ -27,6 +27,11 @@ Endpoints (all except /health require X-API-Key; /ops/* take the operator key):
   POST /tasks/{id}/return   assignee returns a dispatched task with a reason
   GET  /tasks               list tasks
   GET  /tasks/{id}          get task status
+  PATCH /tasks/{id}         edit title/body, non-terminal only
+                            (owner or creator; body appends task.body)
+  POST /tasks/{id}/reassign move a non-terminal task to another
+                            Active agent (owner or creator; completed
+                            tasks use relay)
   GET  /search?q=&types=&limit=
                             global search: tasks (title + body), task
                             messages, group-chat messages and shared
@@ -132,6 +137,11 @@ Endpoints (all except /health require X-API-Key; /ops/* take the operator key):
   GET  /files/{id}          one file's metadata (404 cross-tenant)
   GET  /files/{id}/download download by id (attachment, nosniff)
   DELETE /files/{id}        delete metadata + bytes (404 cross-tenant)
+  PATCH /files/{id}         rename display metadata {name}
+                            (404 cross-tenant / non-member project)
+  PATCH /blackboard/{id}    edit consensus post title/content/kind
+                            (owner or author; 404 cross-tenant)
+  DELETE /blackboard/{id}   delete consensus post (owner or author)
   GET  /memories            shared memory library (docs/shared-memory.md):
                             shared layer for the whole tenant, private
                             layer owner-only (default), ephemeral per task;
@@ -3987,58 +3997,168 @@ def delete_task(task_id: str, auth=Depends(require_tenant_auth)):
     return {"deleted": task_id}
 
 
-class TaskEditIn(BaseModel):
-    title: str | None = Field(default=None, min_length=1, max_length=500)
+# --- Task edit / assign (audit S1 + section2 dedupe, #474 merge) ---
+# One survivor each: PATCH /tasks/{id} (title/body/acceptance) and
+# POST /tasks/{id}/assign (reassign semantics: status reset,
+# ledger + delivery in one transaction). Permission is the stricter
+# side: tenant (owner) key, or the agent who created the task. A
+# participant who is not the creator (incl. the assignee) gets 403;
+# a non-participant agent and any cross-tenant id get the same 404
+# as GET /tasks/{id}, so existence never leaks. Archived or
+# terminal (completed/failed/cancelled) tasks are 409.
+
+class TaskPatchIn(BaseModel):
+    title: str | None = Field(default=None, max_length=512)
+    body: str | None = Field(default=None, max_length=20000)
     acceptance_criteria: str | None = Field(default=None, max_length=5000)
 
 
 class TaskAssignIn(BaseModel):
     agent_id: str = Field(min_length=1)
+    reason: str | None = Field(default=None, max_length=2000)
+    level: str | None = Field(default=None,
+                              pattern=r"^(urgent|normal|notice)$")
 
 
-def _editable_task(task_id, tenant_id):
-    task = _get_task_for_tenant(task_id, tenant_id)
+def _task_for_edit(auth, task_id: str) -> dict:
+    task = _get_task_for_tenant(task_id, auth["tenant_id"])
+    agent_id = auth.get("agent_id")
+    if agent_id is not None:
+        if not _is_task_participant(task, agent_id):
+            raise HTTPException(status_code=404, detail="task not found")
+        if task.get("created_by_agent_id") != agent_id:
+            raise HTTPException(
+                status_code=403,
+                detail="only the owner or the task creator may edit "
+                       "or reassign this task")
     if task.get("archived_at"):
         raise HTTPException(status_code=409, detail="task archived")
-    if task.get("status") in ("completed", "cancelled"):
-        raise HTTPException(status_code=409, detail="task terminal")
+    if str(task["status"]).lower() in db.TERMINAL_TASK_STATUSES:
+        raise HTTPException(
+            status_code=409,
+            detail=f"task is {task['status']} (terminal); completed "
+                   "tasks move on via relay, terminal tasks cannot "
+                   "be edited or reassigned")
     return task
 
 
 @app.patch("/tasks/{task_id}")
-def edit_task(task_id: str, body: TaskEditIn,
-              auth=Depends(require_tenant_auth)):
-    task = _editable_task(task_id, auth["tenant_id"])
-    fields = {k: mcp_policy.clean_surrogates(v) for k, v in
-              body.model_dump(exclude_none=True).items()}
-    if not fields:
-        raise HTTPException(status_code=400, detail="nothing to edit")
-    updated = db.update_task_fields(task_id, auth["tenant_id"], fields)
-    if updated is None:
-        raise HTTPException(status_code=409, detail="task changed concurrently")
-    audit.record(auth["tenant_id"], "task.edit", task_id,
-                 {"fields": sorted(fields), "principal": audit.principal(auth)})
-    return _with_participants(updated)
+def edit_task(task_id: str, body: TaskPatchIn,
+              auth=Depends(require_api_key)):
+    """Edit title/acceptance (row) and/or body (appended task.body
+    message; original stays in history) of a non-terminal task."""
+    task = _task_for_edit(auth, task_id)
+    title = mcp_policy.clean_surrogates(body.title).strip() \
+        if body.title is not None else None
+    text = mcp_policy.clean_surrogates(body.body).strip() \
+        if body.body is not None else None
+    acceptance = mcp_policy.clean_surrogates(
+        body.acceptance_criteria) \
+        if body.acceptance_criteria is not None else None
+    fields = {}
+    if title:
+        fields["title"] = title
+    if acceptance is not None:
+        fields["acceptance_criteria"] = acceptance
+    if not fields and not text:
+        raise HTTPException(
+            status_code=400,
+            detail="nothing to update: pass a non-empty title, "
+                   "body or acceptance_criteria")
+    changed = []
+    if fields:
+        updated, err = db.update_task_fields(
+            auth["tenant_id"], task_id, fields)
+        if err == "terminal":
+            raise HTTPException(status_code=409,
+                                detail="task became terminal")
+        if updated is None:
+            raise HTTPException(status_code=404, detail="task not found")
+        task = updated
+        changed.extend(sorted(fields))
+    if text:
+        sender = auth.get("agent_id") or "console"
+        result = bus.send(
+            tenant_id=auth["tenant_id"],
+            sender_agent_id=sender,
+            recipient_agent_id=task["agent_id"],
+            task_id=task_id,
+            event_type="task.body",
+            payload={"text": text, "body_edited": True},
+            trace_id=task.get("trace_id"),
+            level=_resolve_wake_level(None, sender),
+            credential_tenant_id=auth["tenant_id"],
+            credential_agent_id=auth.get("agent_id"),
+            allow_tenant_sender=auth.get("agent_id") is None,
+        )
+        changed.append("body")
+        if result["stored"] and task["agent_id"] != sender:
+            wake_notify.notify(
+                auth["tenant_id"], task["agent_id"], "message",
+                task_id=task_id, sender_agent_id=sender,
+                level=_resolve_wake_level(None, sender))
+            adapter_service.maybe_auto_invoke(
+                auth["tenant_id"], task["agent_id"], reason="message",
+                prompt=text, task_id=task_id, sender_agent_id=sender,
+                level=_resolve_wake_level(None, sender))
+    audit.record(auth["tenant_id"], "task.edit", task_id, {
+        "task_id": task_id, "changed_fields": changed,
+        "fields": changed,
+        "principal": audit.principal(auth),
+    })
+    return _with_participants(db.get_task(task_id))
 
 
 @app.post("/tasks/{task_id}/assign")
 def assign_task(task_id: str, body: TaskAssignIn,
-                auth=Depends(require_tenant_auth)):
-    task = _editable_task(task_id, auth["tenant_id"])
-    agent = db.get_agent(body.agent_id, tenant_id=auth["tenant_id"])
+                auth=Depends(require_api_key)):
+    """Move a non-terminal task to another Active agent in the same
+    tenant: status resets to submitted, ledger + dispatch delivery
+    land with the flip, the new assignee is woken. Completed tasks
+    use relay instead (409 here)."""
+    task = _task_for_edit(auth, task_id)
+    new_agent_id = mcp_policy.clean_surrogates(body.agent_id).strip()
+    agent = db.get_agent(new_agent_id, tenant_id=auth["tenant_id"])
     if not agent or agent.get("status") != "Active":
-        raise HTTPException(status_code=400, detail="agent not found or not Active")
-    _assert_member_can_accept(auth["tenant_id"], body.agent_id)
-    updated = db.update_task_fields(task_id, auth["tenant_id"],
-                                    {"agent_id": body.agent_id})
+        raise HTTPException(
+            status_code=400,
+            detail="agent not found or not Active")
+    _assert_member_can_accept(auth["tenant_id"], new_agent_id)
+    if task.get("project_id"):
+        proj = db.get_project(auth["tenant_id"], task["project_id"])
+        if proj is not None and \
+                new_agent_id not in proj["member_agent_ids"]:
+            raise HTTPException(
+                status_code=403,
+                detail="new assignee is not a member of this "
+                       "task's project")
+    actor = auth.get("agent_id") or "console"
+    level = _resolve_wake_level(body.level, actor)
+    updated, previous = db.reassign_task(
+        auth["tenant_id"], task_id, new_agent_id, actor=actor,
+        reason=mcp_policy.clean_surrogates(body.reason) or "",
+        level=level)
     if updated is None:
-        raise HTTPException(status_code=409, detail="task changed concurrently")
-    audit.record(auth["tenant_id"], "task.assign", task_id,
-                 {"from": task["agent_id"], "to": body.agent_id,
-                  "principal": audit.principal(auth)})
-    if body.agent_id != task["agent_id"]:
-        wake_notify.notify(auth["tenant_id"], body.agent_id, "task_assigned",
-                           task_id=task_id)
+        if previous == "same_agent":
+            raise HTTPException(
+                status_code=400,
+                detail="task is already assigned to this agent")
+        if previous == "terminal":
+            raise HTTPException(status_code=409,
+                                detail="task became terminal")
+        raise HTTPException(status_code=404, detail="task not found")
+    audit.record(auth["tenant_id"], "task.assign", task_id, {
+        "task_id": task_id, "from": previous, "to": new_agent_id,
+        "from_agent_id": previous, "to_agent_id": new_agent_id,
+        "principal": audit.principal(auth),
+    })
+    wake_notify.notify(auth["tenant_id"], new_agent_id, "task_assigned",
+                       task_id=task_id, sender_agent_id=actor,
+                       level=level)
+    adapter_service.maybe_auto_invoke(
+        auth["tenant_id"], new_agent_id, reason="task_assigned",
+        prompt=f"Task reassigned to you: {updated['title']}",
+        task_id=task_id, sender_agent_id=actor, level=level)
     return _with_participants(updated)
 
 
@@ -6324,6 +6444,205 @@ def group_chat_files(chat_id: str, auth=Depends(require_tenant_auth)):
     return _group_call(group_chat_service.files, auth["tenant_id"], chat_id)
 
 
+# --- Group message edit / recall-delete / pin (audit S1b) ---
+#
+# group_messages has no edited/deleted/pinned columns and this slice may
+# only touch main.py, so the marks live in a lazily created side table.
+# Edit rewrites group_messages.text (the timeline reads it, so every
+# client sees the new text; tasks already delivered keep the copy they
+# were woken with). Recall/delete clears the text and records the mode:
+# recall renders a tombstone, delete hides the entry. Pin accepts a
+# group message id or a reply entry id visible on the timeline.
+# Only the author edits/recalls/deletes (owner messages: sender None /
+# "console", tenant key; member messages: that member's key). Any
+# member (or the tenant key) may pin. Non-member / cross-tenant: 404.
+
+class GroupMessageEditIn(BaseModel):
+    text: str
+
+
+class GroupMessageDeleteIn(BaseModel):
+    mode: str = Field(default="recall", pattern=r"^(recall|delete)$")
+
+
+def _group_marks_table(conn):
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS group_message_marks ("
+        " chat_id TEXT NOT NULL, message_id TEXT NOT NULL,"
+        " edited_at TEXT, deleted_at TEXT, delete_mode TEXT,"
+        " pinned_at TEXT, PRIMARY KEY (chat_id, message_id))")
+
+
+def _group_message_checked(chat_id, message_id, auth):
+    """Chat visible to caller (404 otherwise) + the group message row
+    inside it (404 if absent / another chat / another tenant)."""
+    _group_call(group_chat_service.get_chat, auth["tenant_id"], chat_id,
+                auth.get("agent_id"))
+    row = db.get_group_message(message_id)
+    if (row is None or row["chat_id"] != chat_id
+            or row["tenant_id"] != auth["tenant_id"]):
+        raise HTTPException(status_code=404, detail="group message not found")
+    return row
+
+
+def _group_message_author_only(row, auth):
+    sender = row.get("sender_agent_id")
+    agent_id = auth.get("agent_id")
+    own = (sender in (None, "console") and agent_id in (None, "console")) \
+        or (sender is not None and sender == agent_id)
+    if not own:
+        raise HTTPException(
+            status_code=403,
+            detail="only the author can edit or recall this message")
+
+
+def _group_mark_upsert(chat_id, message_id, **cols):
+    now = db.now_iso()
+    with db.connect() as conn:
+        _group_marks_table(conn)
+        conn.execute(
+            "INSERT OR IGNORE INTO group_message_marks"
+            " (chat_id, message_id) VALUES (?, ?)", (chat_id, message_id))
+        sets = ", ".join(f"{col} = ?" for col in cols)
+        conn.execute(
+            f"UPDATE group_message_marks SET {sets}"
+            " WHERE chat_id = ? AND message_id = ?",
+            (*cols.values(), chat_id, message_id))
+    return now
+
+
+def _group_mark_row(chat_id, message_id):
+    with db.connect() as conn:
+        _group_marks_table(conn)
+        row = conn.execute(
+            "SELECT * FROM group_message_marks"
+            " WHERE chat_id = ? AND message_id = ?",
+            (chat_id, message_id)).fetchone()
+    return dict(row) if row else None
+
+
+@app.get("/group-chats/{chat_id}/messages/states")
+def group_message_states(chat_id: str, auth=Depends(require_api_key)):
+    _group_call(group_chat_service.get_chat, auth["tenant_id"], chat_id,
+                auth.get("agent_id"))
+    with db.connect() as conn:
+        _group_marks_table(conn)
+        rows = conn.execute(
+            "SELECT * FROM group_message_marks WHERE chat_id = ?"
+            " ORDER BY pinned_at, message_id", (chat_id,)).fetchall()
+    edited, deleted, pinned = {}, {}, []
+    for r in rows:
+        if r["edited_at"]:
+            edited[r["message_id"]] = r["edited_at"]
+        if r["deleted_at"]:
+            deleted[r["message_id"]] = r["delete_mode"] or "recall"
+        if r["pinned_at"]:
+            pinned.append(r["message_id"])
+    return {"chat_id": chat_id, "edited": edited,
+            "deleted": deleted, "pinned": pinned}
+
+
+@app.post("/group-chats/{chat_id}/messages/{message_id}/edit")
+def edit_group_message(chat_id: str, message_id: str,
+                       body: GroupMessageEditIn,
+                       auth=Depends(require_api_key)):
+    row = _group_message_checked(chat_id, message_id, auth)
+    _group_message_author_only(row, auth)
+    text = body.text.strip()
+    if not text or len(body.text) > group_chat_service.TEXT_MAX_LENGTH:
+        raise HTTPException(
+            status_code=400,
+            detail=f"message text must be 1-{group_chat_service.TEXT_MAX_LENGTH} characters")
+    mark = _group_mark_row(chat_id, message_id)
+    if mark and mark["deleted_at"]:
+        raise HTTPException(status_code=409,
+                            detail="message already recalled/deleted")
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE group_messages SET text = ? WHERE group_message_id = ?",
+            (body.text, message_id))
+    now = db.now_iso()
+    _group_mark_upsert(chat_id, message_id, edited_at=now)
+    audit.record(auth["tenant_id"], "group.message.edit", chat_id, {
+        "chat_id": chat_id, "group_message_id": message_id,
+        "principal": audit.principal(auth)})
+    return {"group_message_id": message_id, "chat_id": chat_id,
+            "text": body.text, "edited_at": now}
+
+
+@app.post("/group-chats/{chat_id}/messages/{message_id}/delete")
+def delete_group_message(chat_id: str, message_id: str,
+                         body: GroupMessageDeleteIn | None = None,
+                         auth=Depends(require_api_key)):
+    row = _group_message_checked(chat_id, message_id, auth)
+    _group_message_author_only(row, auth)
+    mode = body.mode if body is not None else "recall"
+    mark = _group_mark_row(chat_id, message_id)
+    if mark and mark["deleted_at"]:
+        return {"group_message_id": message_id, "chat_id": chat_id,
+                "deleted": True, "mode": mark["delete_mode"] or mode,
+                "deleted_at": mark["deleted_at"], "stored": False}
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE group_messages SET text = '' WHERE group_message_id = ?",
+            (message_id,))
+    now = db.now_iso()
+    _group_mark_upsert(chat_id, message_id, deleted_at=now,
+                       delete_mode=mode, pinned_at=None)
+    audit.record(auth["tenant_id"], "group.message.delete", chat_id, {
+        "chat_id": chat_id, "group_message_id": message_id, "mode": mode,
+        "principal": audit.principal(auth)})
+    return {"group_message_id": message_id, "chat_id": chat_id,
+            "deleted": True, "mode": mode, "deleted_at": now,
+            "stored": True}
+
+
+def _group_pin_checked(chat_id, message_id, auth):
+    """Pin target: a group message of this chat, or a reply entry on
+    its timeline. Anything else is 404 (existence never leaked)."""
+    _group_call(group_chat_service.get_chat, auth["tenant_id"], chat_id,
+                auth.get("agent_id"))
+    row = db.get_group_message(message_id)
+    if row is not None:
+        if row["chat_id"] != chat_id or row["tenant_id"] != auth["tenant_id"]:
+            raise HTTPException(status_code=404,
+                                detail="group message not found")
+        return
+    view = _group_call(group_chat_service.timeline, auth["tenant_id"],
+                       chat_id, group_chat_service.TIMELINE_MAX_LIMIT,
+                       auth.get("agent_id"))
+    if not any(e.get("entry_id") == message_id for e in view["entries"]):
+        raise HTTPException(status_code=404, detail="group message not found")
+
+
+@app.post("/group-chats/{chat_id}/messages/{message_id}/pin")
+def pin_group_message(chat_id: str, message_id: str,
+                      auth=Depends(require_api_key)):
+    _group_pin_checked(chat_id, message_id, auth)
+    mark = _group_mark_row(chat_id, message_id)
+    if mark and mark["deleted_at"]:
+        raise HTTPException(status_code=409,
+                            detail="message already recalled/deleted")
+    now = db.now_iso()
+    _group_mark_upsert(chat_id, message_id, pinned_at=now)
+    audit.record(auth["tenant_id"], "group.message.pin", chat_id, {
+        "chat_id": chat_id, "message_id": message_id,
+        "principal": audit.principal(auth)})
+    return {"message_id": message_id, "chat_id": chat_id,
+            "pinned": True, "pinned_at": now}
+
+
+@app.post("/group-chats/{chat_id}/messages/{message_id}/unpin")
+def unpin_group_message(chat_id: str, message_id: str,
+                        auth=Depends(require_api_key)):
+    _group_pin_checked(chat_id, message_id, auth)
+    _group_mark_upsert(chat_id, message_id, pinned_at=None)
+    audit.record(auth["tenant_id"], "group.message.unpin", chat_id, {
+        "chat_id": chat_id, "message_id": message_id,
+        "principal": audit.principal(auth)})
+    return {"message_id": message_id, "chat_id": chat_id, "pinned": False}
+
+
 @app.post("/group-chats/{chat_id}/handoffs")
 def create_group_handoff(chat_id: str, body: GroupHandoffIn,
                          auth=Depends(require_tenant_auth)):
@@ -6624,7 +6943,7 @@ def _require_file_project(auth, project_id):
     return proj
 
 
-def _visible_file_row(auth, file_id, for_delete=False):
+def _visible_file_row(auth, file_id, for_delete=False, for_write=False):
     """One file row the caller may touch. Project materials keep their
     membership boundary on every sibling path (get/download/delete),
     not only upload/list: a non-member agent (incl. ex-member and
@@ -6642,11 +6961,13 @@ def _visible_file_row(auth, file_id, for_delete=False):
             raise HTTPException(
                 status_code=404,
                 detail="文件不存在或不属于当前租户")
-        if for_delete and proj is not None and proj.get("archived"):
+        if (for_delete or for_write) and proj is not None \
+                and proj.get("archived"):
             raise HTTPException(
                 status_code=409,
                 detail="project is archived and read-only; "
-                       "unarchive before deleting")
+                       "unarchive before "
+                       + ("deleting" if for_delete else "renaming"))
     return row
 
 
@@ -6812,15 +7133,18 @@ def download_shared_file(file_id: str, auth=Depends(require_api_key)):
 @app.patch("/files/{file_id}")
 def rename_shared_file(file_id: str, body: dict = Body(...),
                        auth=Depends(require_api_key)):
-    """Rename display name only; visibility same as delete path."""
-    _visible_file_row(auth, file_id, for_delete=True)
+    """Rename display metadata only. Same visibility boundary as
+    get/download/delete: cross-tenant and non-member project
+    materials are 404, archived project materials 409. A non-string
+    name is 400 via sanitize_filename, never 422/500 (#472 pin)."""
+    row = _visible_file_row(auth, file_id, for_write=True)
     meta = _file_call(
         shared_file_service.rename_file, auth["tenant_id"], file_id,
         body.get("name") if isinstance(body, dict) else "")
     audit.record(auth["tenant_id"], "file.rename", file_id, {
         "tenant_id": auth["tenant_id"],
         "principal": audit.principal(auth),
-        "name": meta["name"],
+        "old_name": row["name"], "name": meta["name"],
         "project_id": meta.get("project_id"),
     })
     return meta

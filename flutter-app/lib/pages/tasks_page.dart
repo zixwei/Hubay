@@ -55,6 +55,7 @@ class _TasksPageState extends ConsumerState<TasksPage> {
   Timer? _clockTimer;
   final Set<String> _resolvingQuestionIds = <String>{};
   bool _resolveUnsupported = false;
+  bool _fleetRefreshing = false;
   bool _bulkReviewing = false;
   // P4: 单卡验收 in-flight 集, 与批量互斥查在途, 防双入口并发。
   final Set<String> _reviewingTaskIds = <String>{};
@@ -170,6 +171,7 @@ class _TasksPageState extends ConsumerState<TasksPage> {
   /// 新鲜板, 刷新失败/被新代次取代都算不新鲜)。
   Future<bool> _loadFleet() async {
     final int generation = ++_fleetGeneration;
+    if (mounted) setState(() => _fleetRefreshing = true);
     try {
       final FleetBoard board =
           await ref.read(apiClientProvider).getFleetBoard();
@@ -183,13 +185,177 @@ class _TasksPageState extends ConsumerState<TasksPage> {
         _fleetRetainedFields = merged.retainedFields;
         _fleetStale = false;
         _fleetLoaded = true;
+        _fleetRefreshing = false;
       });
       return true;
     } catch (_swE, _swSt) { logSwallowed('tasks_page.dart', _swE, _swSt);
       if (!mounted || generation != _fleetGeneration) return false;
-      setState(() => _fleetStale = true);
+      setState(() {
+        _fleetStale = true;
+        _fleetRefreshing = false;
+      });
       return false;
     }
+  }
+
+  /// stale 重试刷新: 任务列表 + 任务板一起重拉 (先失效 GET 缓存,
+  /// 不拿 5 秒缓存冒充刷新成功)。
+  Future<void> _retryRefresh() async {
+    if (_fleetRefreshing) return;
+    ref.read(apiClientProvider).invalidateGetCache();
+    await Future.wait<void>(<Future<void>>[
+      _loadTasks(showSpinner: false),
+      _loadFleet(),
+    ]);
+  }
+
+  /// 待主人决定选项的禁用原因 (null=可操作): 条件逐项明示,
+  /// 不只灰掉按钮。stale 时先刷新再决议, 防按旧板答已变的问题。
+  String? _questionBlockReason(FleetQuestion q) {
+    if (_resolvingQuestionIds.contains(q.questionId)) {
+      return tr('提交中, 请稍候');
+    }
+    if (_resolveUnsupported) {
+      return tr('当前 Hub 不支持决议接口, 请升级 Hub 后再决定');
+    }
+    if (q.defaultExecuted) return tr('已按默认执行, 不能再改');
+    if (q.expiresAt != null && q.expiresAt!.isBefore(_clock.now())) {
+      return tr('决议已过期, 请刷新确认最新状态');
+    }
+    if (_fleetStale || _fleetRetainedFields.contains('questions')) {
+      return tr('数据可能已过期, 请先重试刷新再决定');
+    }
+    if (q.options.isEmpty) return tr('该决议没有可选项, 请联系提出者补齐');
+    return null;
+  }
+
+  Future<void> _pickQuestionOption(
+      FleetQuestion q, MapEntry<String, String> option) async {
+    if (!q.reversible) {
+      final bool? ok = await showDialog<bool>(
+        context: context,
+        builder: (BuildContext ctx) => AlertDialog(
+          title: Text(tr('确认决定')),
+          content: Text(trf('选择「{0}」。不可逆, 提交后不能改。',
+              <Object?>[option.value.isEmpty ? option.key : option.value])),
+          actions: <Widget>[
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(tr('取消'))),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(tr('确认提交'))),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    await _resolveQuestion(q, option.key);
+  }
+
+  /// 待主人决定 (人看区置顶): 选项可直接操作; 被条件禁用时
+  /// 同行给原因 + 可执行的下一步 (刷新/升级提示)。
+  Widget _buildOwnerQuestions() {
+    final List<FleetQuestion> questions =
+        _fleet.questions.where(isOwnerQuestion).toList();
+    if (questions.isEmpty && !_resolveUnsupported) {
+      return const SizedBox.shrink();
+    }
+    final ThemeData theme = Theme.of(context);
+    return Card(
+      key: const Key('owner-questions'),
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.sm),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(children: <Widget>[
+              Expanded(
+                child: Text(trf('待主人决定 ({0})', <Object?>[questions.length]),
+                    style: theme.textTheme.titleSmall),
+              ),
+              TextButton.icon(
+                key: const Key('owner-questions-refresh'),
+                onPressed: _fleetRefreshing ? null : _retryRefresh,
+                icon: const Icon(Icons.refresh, size: 16),
+                label: Text(_fleetRefreshing ? tr('刷新中…') : tr('刷新')),
+              ),
+            ]),
+            if (_resolveUnsupported && questions.isEmpty)
+              Text(tr('当前 Hub 不支持决议接口, 请升级 Hub 后再决定'),
+                  style: theme.textTheme.bodySmall),
+            for (final FleetQuestion q in questions) ...<Widget>[
+              const Divider(height: AppSpacing.md),
+              Text(q.text, style: theme.textTheme.bodyMedium),
+              if (!q.reversible || q.escalated)
+                Text(
+                  <String>[
+                    if (!q.reversible) tr('不可逆'),
+                    if (q.escalated) tr('已升级'),
+                  ].join(' · '),
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: theme.colorScheme.error),
+                ),
+              const SizedBox(height: AppSpacing.xs),
+              Builder(builder: (BuildContext ctx) {
+                final String? block = _questionBlockReason(q);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Wrap(
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.sm,
+                      children: <Widget>[
+                        for (final MapEntry<String, String> option
+                            in q.options.entries)
+                          FilledButton.tonal(
+                            key: Key(
+                                'owner-question-${q.questionId}-${option.key}'),
+                            onPressed: block != null
+                                ? null
+                                : () => _pickQuestionOption(q, option),
+                            child: Text(q.recommendation == option.key
+                                ? trf('{0} (推荐)', <Object?>[
+                                    option.value.isEmpty
+                                        ? option.key
+                                        : option.value
+                                  ])
+                                : (option.value.isEmpty
+                                    ? option.key
+                                    : option.value)),
+                          ),
+                      ],
+                    ),
+                    if (block != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: AppSpacing.xs),
+                        child: Row(children: <Widget>[
+                          Expanded(
+                            child: Text(block,
+                                key: Key(
+                                    'owner-question-block-${q.questionId}'),
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                    color: AppColors.statusAmber)),
+                          ),
+                          if (_fleetStale ||
+                              _fleetRetainedFields.contains('questions'))
+                            TextButton(
+                              key: Key(
+                                  'owner-question-retry-${q.questionId}'),
+                              onPressed:
+                                  _fleetRefreshing ? null : _retryRefresh,
+                              child: Text(tr('重试刷新')),
+                            ),
+                        ]),
+                      ),
+                  ],
+                );
+              }),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   Future<List<Map<String, dynamic>>> _loadAgents() async {
@@ -461,6 +627,255 @@ class _TasksPageState extends ConsumerState<TasksPage> {
       loader: () => ref.read(apiClientProvider).listNamedAcks(),
       expectedCount: _fleet.namedAcksOpen,
       now: _clock.now(),
+      onVoid: _voidNamedAck,
+      onUrge: _urgeNamedAck,
+    );
+  }
+
+  // --- 舰队板动作接线 (audit S1b 整合): FleetBoardPane 回调映射
+  // api_client fleet 方法, 动作后刷新任务板 (invalidate 缓存防
+  // 5 秒 GET 缓存冒充新板); 失败原样上抛, 由 pane 弹错误, 不假报。
+
+  Future<void> _refreshFleetAfterAction() async {
+    if (_suppressFleetRefresh) return;
+    ref.read(apiClientProvider).invalidateGetCache();
+    await _loadFleet();
+  }
+
+  /// 舰队成员名 (holder/assignee/named_for) -> Hub agent_id:
+  /// 先按 agent_id 精确/忽略大小写匹配, 再按成员名匹配; 匹配不到
+  /// 返回 null, 调用方明示无法催办, 不拿角色名冒充 agent_id 派单。
+  Future<String?> _resolveAgentId(String member) async {
+    final String want = member.trim().toLowerCase();
+    if (want.isEmpty) return null;
+    final List<Map<String, dynamic>> agents = await _loadAgents();
+    for (final Map<String, dynamic> a in agents) {
+      if (a['agent_id']?.toString().toLowerCase() == want) {
+        return a['agent_id'].toString();
+      }
+    }
+    for (final Map<String, dynamic> a in agents) {
+      if (a['name']?.toString().trim().toLowerCase() == want) {
+        return a['agent_id']?.toString();
+      }
+    }
+    return null;
+  }
+
+  Future<void> _urgeMember(String member, String text) async {
+    final String? agentId = await _resolveAgentId(member);
+    if (agentId == null) {
+      throw StateError(trf('成员 {0} 没匹配到 Hub 成员, 无法催办',
+          <Object?>[member]));
+    }
+    await ref.read(apiClientProvider).nudgeAgent(
+          agentId,
+          text: text,
+          idempotencyKey: 'nudge-${_newDispatchKey()}',
+        );
+  }
+
+  Future<void> _runFleetTaskAction(FleetTaskActionRequest req) async {
+    final ApiClient api = ref.read(apiClientProvider);
+    final FleetTask task = req.task;
+    switch (req.action) {
+      case FleetTaskAction.claim:
+      case FleetTaskAction.acceptHandoff:
+        // 后端只认 agent 本人 key; 主人身份会被拒, 错误原样上抛。
+        await api.claimFleetTask(task.taskId);
+      case FleetTaskAction.rejectHandoff:
+      case FleetTaskAction.restore:
+        await api.transitionFleetTask(task.taskId, 'open',
+            reason: req.reason);
+      case FleetTaskAction.terminate:
+      case FleetTaskAction.cancel:
+        await api.transitionFleetTask(task.taskId, 'void',
+            reason: req.reason);
+      case FleetTaskAction.suspend:
+        await api.transitionFleetTask(task.taskId, 'suspended',
+            reason: req.reason);
+      case FleetTaskAction.reassign:
+        final String to = (req.targetMember ?? '').trim();
+        if (to.isEmpty) {
+          throw StateError(tr('改派目标不能为空'));
+        }
+        await api.handoffFleetTask(task.taskId, to,
+            note: req.reason,
+            snapshot: <String, dynamic>{
+              'goal': task.goal.isEmpty ? task.title : task.goal,
+              'acceptance':
+                  task.snapshot['acceptance']?.toString() ?? '',
+              'next_steps':
+                  task.snapshot['next_steps']?.toString() ?? '',
+            });
+      case FleetTaskAction.complete:
+        await api.completeFleetTask(task.taskId, reason: req.reason);
+      case FleetTaskAction.edit:
+        if (req.change.trim().isEmpty || req.impact.trim().isEmpty) {
+          throw StateError(tr('编辑须填写改了什么与影响范围'));
+        }
+        await api.amendFleetTask(task.taskId,
+            change: req.change.trim(),
+            impact: req.impact.trim(),
+            instructionText: req.instructionText.trim().isEmpty
+                ? null
+                : req.instructionText.trim());
+      case FleetTaskAction.urge:
+        final String member =
+            task.holder ?? task.assignee ?? task.reviewer ?? '';
+        if (member.isEmpty) {
+          throw StateError(tr('这张卡没有持有/待接手成员, 无人可催'));
+        }
+        await _urgeMember(
+            member,
+            trf('催办: 任务卡 {0}「{1}」请回报当前进度与卡点',
+                <Object?>[task.taskId, task.title]));
+    }
+    await _refreshFleetAfterAction();
+  }
+
+  Future<void> _runBulkFleetTaskAction(
+    FleetTaskAction action,
+    List<FleetTask> tasks, {
+    String? targetMember,
+    String? reason,
+  }) async {
+    final List<String> failed = <String>[];
+    for (final FleetTask task in tasks) {
+      try {
+        // 逐张走单卡映射但不逐张刷新; 整批后统一刷新一次。
+        await _runFleetTaskActionNoRefresh(FleetTaskActionRequest(
+          action: action,
+          task: task,
+          targetMember: targetMember,
+          reason: reason ?? '',
+        ));
+      } catch (e) {
+        failed.add('${task.taskId}: $e');
+      }
+    }
+    await _refreshFleetAfterAction();
+    if (failed.isNotEmpty) {
+      throw StateError(trf('成功 {0} 张, 失败: {1}', <Object?>[
+        tasks.length - failed.length,
+        failed.join('; '),
+      ]));
+    }
+  }
+
+  Future<void> _runFleetTaskActionNoRefresh(
+      FleetTaskActionRequest req) async {
+    // 单卡入口动作后刷新; 批量复用同一映射时用标志位抑制逐张刷新。
+    _suppressFleetRefresh = true;
+    try {
+      await _runFleetTaskAction(req);
+    } finally {
+      _suppressFleetRefresh = false;
+    }
+  }
+
+  bool _suppressFleetRefresh = false;
+
+  Future<void> _createFleetCard(FleetTaskDraft draft) async {
+    await ref.read(apiClientProvider).createFleetTask(
+          taskId: draft.taskId,
+          title: draft.title,
+          assignee: draft.assignee,
+          reviewer: draft.reviewer,
+          acceptance: draft.acceptance,
+        );
+    await _refreshFleetAfterAction();
+  }
+
+  Future<void> _voidNamedAck(FleetNamedAck ack, String reason) async {
+    await ref.read(apiClientProvider).voidNamedAck(
+          ack.messageRef,
+          namedFor: ack.namedFor.isEmpty ? null : ack.namedFor,
+          channel: ack.channel.isEmpty ? 'hub' : ack.channel,
+          reason: reason,
+        );
+    await _refreshFleetAfterAction();
+  }
+
+  Future<void> _urgeNamedAck(FleetNamedAck ack) async {
+    await _urgeMember(
+        ack.namedFor,
+        trf('催办: 你有一条未回点名 ({0}), 请尽快回复确认',
+            <Object?>[ack.messageRef]));
+    await _refreshFleetAfterAction();
+  }
+
+  /// 在场 chip 点开成员: 列该成员持有/待接手/派单/验收的卡,
+  /// 点卡开关联 Hub 任务详情 (无关联时明示)。
+  void _openFleetMember(FleetPresenceEntry entry) {
+    final List<FleetTask> mine = _fleet.tasks
+        .where((FleetTask t) =>
+            t.holder == entry.agentId ||
+            t.assignee == entry.agentId ||
+            t.dispatcher == entry.agentId ||
+            t.reviewer == entry.agentId)
+        .toList();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (BuildContext sheetContext) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(sheetContext).size.height * 0.6,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                child: Row(children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      trf('成员 {0} · {1}', <Object?>[
+                        entry.name.isEmpty ? entry.agentId : entry.name,
+                        fleetPresenceLabel(entry.state),
+                      ]),
+                      style: Theme.of(sheetContext).textTheme.titleMedium,
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    tooltip: tr('关闭'),
+                    onPressed: () => Navigator.of(sheetContext).pop(),
+                  ),
+                ]),
+              ),
+              Expanded(
+                child: mine.isEmpty
+                    ? Center(child: Text(tr('暂无相关卡')))
+                    : ListView.builder(
+                        itemCount: mine.length,
+                        itemBuilder: (BuildContext c, int i) {
+                          final FleetTask t = mine[i];
+                          return ListTile(
+                            title: Text(
+                                t.title.isEmpty ? t.taskId : t.title),
+                            subtitle: Text(
+                                '${t.taskId} · ${t.statusLabel ?? t.status}'),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () {
+                              Navigator.of(sheetContext).pop();
+                              final String? hubId = t.hubTaskId;
+                              if (hubId != null && hubId.isNotEmpty) {
+                                _openHubTask(hubId);
+                              } else {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                        content: Text(tr(
+                                            '这张卡没有关联 Hub 任务'))));
+                              }
+                            },
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -910,6 +1325,37 @@ class _TasksPageState extends ConsumerState<TasksPage> {
               ],
             ),
             const SizedBox(height: AppSpacing.md),
+            if (_fleetStale ||
+                _fleetStaleFields.isNotEmpty ||
+                _fleetRetainedFields.isNotEmpty)
+              Padding(
+                key: const Key('fleet-stale-banner'),
+                padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                child: Row(children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      _fleetStale
+                          ? tr('任务板刷新失败, 显示的是上次数据, 决议与验收请先刷新')
+                          : tr('任务板部分数据未更新, 显示的是上次数据'),
+                      style: Theme.of(context)
+                          .textTheme
+                          .bodySmall
+                          ?.copyWith(color: AppColors.statusAmber),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('fleet-stale-retry'),
+                    onPressed: _fleetRefreshing ? null : _retryRefresh,
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: Text(_fleetRefreshing ? tr('刷新中…') : tr('重试刷新')),
+                  ),
+                ]),
+              ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 260),
+              child: SingleChildScrollView(child: _buildOwnerQuestions()),
+            ),
+            const SizedBox(height: AppSpacing.sm),
             // 人看三格置顶 (2026-12-22 主人定)。
             // 不设高度帽: 220 内滚会把点开的详情遮在折线下只露边。
             // 三格每格最多 5 行, 自然高有限, 展开直接撑开。
@@ -949,6 +1395,15 @@ class _TasksPageState extends ConsumerState<TasksPage> {
                 onResolve: _resolveQuestion,
                 onOpenNamedAcks: _openNamedAcks,
                   onOpenHubTask: _openHubTask,
+                  onTaskAction: _runFleetTaskAction,
+                  onBulkTaskAction: _runBulkFleetTaskAction,
+                  onCreateTask: _createFleetCard,
+                  onRefresh: _retryRefresh,
+                  onOpenMember: _openFleetMember,
+                  namedAcksLoader: () =>
+                      ref.read(apiClientProvider).listNamedAcks(),
+                  onVoidNamedAck: _voidNamedAck,
+                  onUrgeNamedAck: _urgeNamedAck,
                 ),
               ),
             const Divider(),

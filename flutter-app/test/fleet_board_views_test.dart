@@ -659,10 +659,12 @@ void main() {
       expect(find.text('还有 5 条, 点开全部'), findsNothing);
     });
 
-    test('api_client 无 ack/void 方法调用 (源文件断言)', () {
+    test('api_client ack/void 方法在 (S1b), 主人界面不代 ack', () {
       final String src = File('lib/core/api_client.dart').readAsStringSync();
-      expect(src.contains('/ack'), isFalse);
-      expect(src.contains('named-acks/'), isFalse);
+      // S1b 接后端已有 ack/void: void 主人可, ack 只认 agent 本人,
+      // 方法注释明示前端不代 ack; 抽屉无回调时仍只读 (上条用例)。
+      expect(src.contains('voidNamedAck'), isTrue);
+      expect(src.contains('ackNamedAck'), isTrue);
       expect(src.contains('listNamedAcks'), isTrue);
       expect(src.contains('resolveFleetQuestion'), isTrue);
     });

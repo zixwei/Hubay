@@ -7,6 +7,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../core/agent_sort.dart';
 import '../core/agent_state.dart';
@@ -32,6 +33,7 @@ import '../widgets/quota_snapshot_row.dart';
 import 'global_board_pane.dart';
 import 'group_chat_pane.dart';
 import 'project_dialog.dart';
+import 'task_detail_page.dart';
 import '../core/l10n.dart';
 
 export '../core/agent_state.dart';
@@ -92,6 +94,7 @@ bool connectWaitConfirmed(Agent? agent, DateTime codeGeneratedAt) {
 
 /// 是否作为真实成员展示。
 bool isDisplayMember(Agent agent) => !kSeedAgentIds.contains(agent.agentId);
+
 /// 1:1 对话只认双方: 参与者集恰为 {console, 对方} 的任务才是单聊。
 /// 服务端下发 participant_agent_ids; 旧 Hub 无此字段时退 creator 代理
 /// (发送前复核 fail-closed, 见 _deliver)。console 是用户本人身份。
@@ -135,7 +138,6 @@ bool hasThirdPartyMessage(List<TaskMessage> msgs, String agentId) {
           m.recipientAgentId != agentId));
 }
 
-
 /// 拖动落位 (#yta086): ReorderableListView 的 newIndex 是移除前坐标,
 /// 向下拖时要减一。越界/原地不动都原样返回。
 List<String> reorderVisibleIds(
@@ -153,8 +155,8 @@ List<String> reorderVisibleIds(
 /// 把可见段的新顺序并回完整成员顺序: 不可见的成员 (主聊槽位) 位置
 /// 不动, 可见成员按新顺序填回它们原来占的槽位。存 Hub 的是完整顺序,
 /// 多端与重启一致。
-List<String> mergeReorderedIds(List<String> fullIds, List<String> visibleIds,
-    List<String> newVisibleIds) {
+List<String> mergeReorderedIds(
+    List<String> fullIds, List<String> visibleIds, List<String> newVisibleIds) {
   final Set<String> visible = visibleIds.toSet();
   int next = 0;
   return <String>[
@@ -207,8 +209,8 @@ class AgentSortSelector extends StatelessWidget {
           ),
       ],
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.xs, vertical: 2),
+        padding:
+            const EdgeInsets.symmetric(horizontal: AppSpacing.xs, vertical: 2),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
@@ -522,7 +524,6 @@ class AgentsPage extends ConsumerStatefulWidget {
 }
 
 class _AgentsPageState extends ConsumerState<AgentsPage> {
-
   List<Agent> _agents = <Agent>[];
   List<TaskItem> _tasks = <TaskItem>[];
   List<Approval> _approvals = <Approval>[];
@@ -544,9 +545,23 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
   String? _selectedProjectId;
   String? _openChatId;
   String _query = '';
+  final TextEditingController _searchController = TextEditingController();
+  // 状态筛选 (null=全部) + 成员置顶/归档/已删本地集 (Hub 无成员
+  // 归档/删除端点: 归档=suspend+本地隐藏, 删除=disconnect+本地
+  // 隐藏, 见 api_client.deleteAgentMember; 置顶纯本地排序)。
+  AgentState? _statusFilter;
+  bool _showArchived = false;
+  bool _batchMode = false;
+  final Set<String> _batchSelected = <String>{};
+  Set<String> _pinnedIds = <String>{};
+  Set<String> _archivedIds = <String>{};
+  Set<String> _deletedIds = <String>{};
+  static const FlutterSecureStorage _localStorage = FlutterSecureStorage();
+  static const String _localStateKey = 'agents_local_state_v1';
   // 主人 2026-12-22: 可连接的 agent 默认只留一个入口收起,
   // 点开才看列表, 不全摆开铺在成员列表里。搜索时自动展开命中。
   bool _connectableExpanded = false;
+
   /// 全局看板抽屉展开覆盖: null 时宽屏 (>=980) 默认展开, 窄屏默认收起。
   bool? _boardVisibleOverride;
   // 三栏拖动调宽: null = 默认宽度; 拖动后存本地, 重启恢复。
@@ -585,6 +600,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
 
   @override
   void dispose() {
+    _searchController.dispose();
     _refreshDebounce?.cancel();
     _fallback.dispose();
     unawaited(_eventSubscription?.cancel());
@@ -602,6 +618,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
     final String slot = await store.readMainSlot();
     final Map<String, double> paneWidths = await store.readPaneWidths();
     final AgentSortMode sortMode = await store.readAgentSortMode();
+    await _loadLocalMemberSets();
     if (!mounted) return;
     setState(() {
       _vendorMap = vendors;
@@ -611,6 +628,38 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
       _boardWidthOverride = paneWidths['board'];
       _sortMode = sortMode;
     });
+  }
+
+  Future<void> _loadLocalMemberSets() async {
+    try {
+      final String? raw = await _localStorage.read(key: _localStateKey);
+      if (raw == null || raw.isEmpty) return;
+      final dynamic decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      Set<String> ids(String key) => decoded[key] is List
+          ? (decoded[key] as List).map((dynamic e) => e.toString()).toSet()
+          : <String>{};
+      _pinnedIds = ids('pinned');
+      _archivedIds = ids('archived');
+      _deletedIds = ids('deleted');
+    } catch (_) {
+      // 本地集损坏按空处理, 不挡成员列表。
+    }
+  }
+
+  Future<void> _persistLocalMemberSets() async {
+    try {
+      await _localStorage.write(
+        key: _localStateKey,
+        value: jsonEncode(<String, List<String>>{
+          'pinned': _pinnedIds.toList(),
+          'archived': _archivedIds.toList(),
+          'deleted': _deletedIds.toList(),
+        }),
+      );
+    } catch (_) {
+      // 存不上只影响重启恢复, 本次会话内状态照常生效。
+    }
   }
 
   void _startEventStream() {
@@ -704,7 +753,8 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
           await ref.read(apiClientProvider).getUnread();
       final Map<String, Map<String, dynamic>> out =
           <String, Map<String, dynamic>>{};
-      for (final dynamic a in (data['agents'] as List<dynamic>? ?? <dynamic>[])) {
+      for (final dynamic a
+          in (data['agents'] as List<dynamic>? ?? <dynamic>[])) {
         if (a is Map && a['agent_id'] != null) {
           out[a['agent_id'].toString()] = Map<String, dynamic>.from(a);
         }
@@ -749,7 +799,8 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
 
   Future<void> _refreshFleet() async {
     try {
-      final FleetBoard board = await ref.read(apiClientProvider).getFleetBoard();
+      final FleetBoard board =
+          await ref.read(apiClientProvider).getFleetBoard();
       if (!mounted) return;
       setState(() => _fleet = board);
     } catch (_) {
@@ -786,11 +837,23 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
   }
 
   /// 真实成员 (排除 Hub 预置种子): 列表、计数、槽位、群聊选人都用它。
-  List<Agent> get _members => _agents.where(isDisplayMember).toList();
+  List<Agent> get _members => _agents
+      .where(isDisplayMember)
+      .where((Agent a) => !_deletedIds.contains(a.agentId))
+      .where((Agent a) => _showArchived || !_archivedIds.contains(a.agentId))
+      .toList();
+
+  /// 含归档的真实成员 (归档区计数/恢复用), 已删永不回列表。
+  List<Agent> get _allMembers => _agents
+      .where(isDisplayMember)
+      .where((Agent a) => !_deletedIds.contains(a.agentId))
+      .toList();
+
   /// 已连接成员: 项目筛选与收起不得误藏 (主人 2026-12-23 05:55 ET)。
   bool _isConnected(Agent a) =>
-      a.status.toLowerCase() == 'active' && !a.isNativePending && !a.isDisconnected;
-
+      a.status.toLowerCase() == 'active' &&
+      !a.isNativePending &&
+      !a.isDisconnected;
 
   /// 本租户群聊映射的任务 (单聊面板要排除, §5 单聊面板修正)。
   Set<String> get _groupTaskIds => <String>{
@@ -925,8 +988,54 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
     final Set<String>? allowed = proj?.memberAgentIds.toSet();
     return _members
         .where((Agent a) => a.agentId != _mainSlotId)
-        .where((Agent a) => allowed == null || allowed.contains(a.agentId) || _isConnected(a))
+        .where((Agent a) =>
+            allowed == null || allowed.contains(a.agentId) || _isConnected(a))
         .toList();
+  }
+
+  /// 项目条删除: 二次确认后 DELETE /projects/{id} (成员本身不删)。
+  Future<void> _deleteProject(ProjectItem project) async {
+    if (!await _confirm(
+      trf('删除项目 {0}?', <Object?>[project.name]),
+      tr('只删项目分组, 成员和任务都保留。'),
+      tr('删除项目'),
+    )) {
+      return;
+    }
+    try {
+      await ref.read(apiClientProvider).deleteProject(project.projectId);
+      if (!mounted) return;
+      setState(() {
+        if (_selectedProjectId == project.projectId) {
+          _selectedProjectId = null;
+        }
+      });
+      _snack(trf('已删除项目 {0}', <Object?>[project.name]));
+      await _refreshProjects();
+    } on ApiException catch (e) {
+      _snack(trf('删除项目失败: {0}', <Object?>[e.message]));
+    }
+  }
+
+  Future<void> _showProjectMenu(ProjectItem project, Offset position) async {
+    final RenderBox overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final String? choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        position & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(value: 'rename', child: Text(tr('更名'))),
+        PopupMenuItem<String>(value: 'members', child: Text(tr('管理成员'))),
+        PopupMenuItem<String>(value: 'delete', child: Text(tr('删除项目'))),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'rename') await _renameProject(project);
+    if (choice == 'members') await _openProjectEditor(existing: project);
+    if (choice == 'delete') await _deleteProject(project);
   }
 
   /// 已建项目更名：专用弹窗 + PATCH /projects/{id} 只改 name。
@@ -954,8 +1063,12 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
   List<GroupChat> get _listGroupChats {
     final String q = _query.trim().toLowerCase();
     return _scopedGroupChats.where((GroupChat c) {
-      if (q.isNotEmpty && !c.name.toLowerCase().contains(q)) return false;
-      return true;
+      if (q.isEmpty) return true;
+      if (c.name.toLowerCase().contains(q)) return true;
+      if (c.preview.toLowerCase().contains(q)) return true;
+      return c.members.any((GroupChatMember m) =>
+          m.displayName.toLowerCase().contains(q) ||
+          m.agentId.toLowerCase().contains(q));
     }).toList();
   }
 
@@ -1137,14 +1250,15 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
       deriveAgentState(agent, _tasks, _approvals);
 
   int _loadOf(Agent agent) => _tasks
-      .where((TaskItem t) => t.agentId == agent.agentId && t.status == 'working')
+      .where(
+          (TaskItem t) => t.agentId == agent.agentId && t.status == 'working')
       .length;
 
   String _statusLine(Agent agent) {
     final SubscriptionReminder reminder = subscriptionReminder(
         agent.subscriptionStatus, agent.subscriptionExpiresAt);
-    final String suffix = (reminder.level ==
-                SubscriptionReminderLevel.expiringSoon ||
+    final String suffix =
+        (reminder.level == SubscriptionReminderLevel.expiringSoon ||
             reminder.level == SubscriptionReminderLevel.expired)
         ? ' · ${reminder.text}'
         : '';
@@ -1205,9 +1319,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
         if (agent.status.toLowerCase() == 'suspended') {
           return tr('已暂停') + hbSuffix;
         }
-        return (agent.isNativeVerified
-                ? tr('本体已握手 · 会话未在线')
-                : tr('离线')) +
+        return (agent.isNativeVerified ? tr('本体已握手 · 会话未在线') : tr('离线')) +
             hbSuffix;
       case AgentState.idle:
         // 旧 working 任务/自报 working 已过期降空闲时明说, 带最后心跳。
@@ -1218,8 +1330,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                 !hasFreshHeartbeat(agent));
         if (staleWorking) {
           final String hbLabel = lastHeartbeatLabel(agent);
-          return tr('空闲 · 旧运行状态已过期') +
-              (hbLabel.isEmpty ? '' : ' · $hbLabel');
+          return tr('空闲 · 旧运行状态已过期') + (hbLabel.isEmpty ? '' : ' · $hbLabel');
         }
         if (hasActiveLease(agent) && agent.leaseAttemptId.isNotEmpty) {
           return trf('在线 · 持有租约 {0}', <Object?>[agent.leaseAttemptId]);
@@ -1245,27 +1356,36 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
   List<Agent> get _listAgents {
     final String q = _query.trim().toLowerCase();
     final ProjectItem? proj = _selectedProject;
-    final Set<String>? allowed =
-        proj?.memberAgentIds.toSet();
+    final Set<String>? allowed = proj?.memberAgentIds.toSet();
     final List<Agent> list = _members
         .where((Agent a) => a.agentId != _mainSlotId)
-        .where((Agent a) => allowed == null || allowed.contains(a.agentId) || _isConnected(a))
+        .where((Agent a) =>
+            allowed == null || allowed.contains(a.agentId) || _isConnected(a))
         .where((Agent a) => !_onlyUnread || _unreadOf(a.agentId) > 0)
+        .where(
+            (Agent a) => _statusFilter == null || _stateOf(a) == _statusFilter)
         .where((Agent a) =>
             q.isEmpty ||
             a.name.toLowerCase().contains(q) ||
             a.agentId.toLowerCase().contains(q) ||
             _roleFor(a).toLowerCase().contains(q))
         .toList();
+    final List<Agent> sorted;
     if (_onlyUnread && _sortMode == AgentSortMode.manual) {
       list.sort((Agent a, Agent b) {
         final String la = _unread[a.agentId]?['latest_at']?.toString() ?? '';
         final String lb = _unread[b.agentId]?['latest_at']?.toString() ?? '';
         return lb.compareTo(la);
       });
-      return list;
+      sorted = list;
+    } else {
+      sorted = sortAgentsForMode(list, _sortMode, _stateOf);
     }
-    return sortAgentsForMode(list, _sortMode, _stateOf);
+    // 成员置顶: 置顶段在前, 段内保原排序 (稳定分区)。
+    return <Agent>[
+      ...sorted.where((Agent a) => _pinnedIds.contains(a.agentId)),
+      ...sorted.where((Agent a) => !_pinnedIds.contains(a.agentId)),
+    ];
   }
 
   /// 拖动手柄落位: 先本地乐观换位, 再把完整成员顺序存 Hub; 存失败
@@ -1316,8 +1436,10 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
     for (final Agent a in _members) {
       counts[_stateOf(a)] = counts[_stateOf(a)]! + 1;
     }
-    return trf('{0} 运行中 · {1} 空闲 · ', <Object?>[counts[AgentState.running], counts[AgentState.idle]]) +
-        trf('{0} 等批准 · {1} 离线', <Object?>[counts[AgentState.waiting], counts[AgentState.offline]]) +
+    return trf('{0} 运行中 · {1} 空闲 · ',
+            <Object?>[counts[AgentState.running], counts[AgentState.idle]]) +
+        trf('{0} 等批准 · {1} 离线',
+            <Object?>[counts[AgentState.waiting], counts[AgentState.offline]]) +
         (_unreadTotal > 0 ? trf(' · {0} 未读', <Object?>[_unreadTotal]) : '');
   }
 
@@ -1333,9 +1455,290 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
     if (mode == _sortMode) return;
     setState(() => _sortMode = mode);
     final VendorStore store = ref.read(vendorStoreProvider);
-    _sortModeWrite =
-        _sortModeWrite.then((_) => store.writeAgentSortMode(mode));
+    _sortModeWrite = _sortModeWrite.then((_) => store.writeAgentSortMode(mode));
     unawaited(_sortModeWrite);
+  }
+
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<bool> _confirm(String title, String body, String okLabel) async {
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(tr('取消'))),
+          FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(okLabel)),
+        ],
+      ),
+    );
+    return ok == true && mounted;
+  }
+
+  /// 未连接/非 active 成员去连接: 打开连接弹窗并预置已有档案,
+  /// 直接生成连接码 (不重建档案)。本体未支持成员走普通成员路。
+  Future<void> _reconnectMember(Agent agent) async {
+    final String? done = await showDialog<String>(
+      context: context,
+      builder: (_) => _RegisterAgentDialog(
+        initialName: agent.displayName,
+        existingAgentId: agent.agentId,
+        vendor: _vendorFor(agent.agentId),
+        productPrefill: agent.product.isEmpty ? null : agent.product,
+        allowGenericConnectCode: true,
+      ),
+    );
+    if (done == null || !mounted) return;
+    await _refresh();
+  }
+
+  /// 重发连接码: 先吊旧 key/码再生成新码并复制完整指令包。
+  Future<void> _resendConnectCode(Agent agent) async {
+    try {
+      final ApiClient api = ref.read(apiClientProvider);
+      try {
+        await api.revokeConnectKeys(agent.agentId);
+      } on ApiException catch (e) {
+        if (e.statusCode != 404) rethrow;
+      }
+      final Map<String, dynamic> res = await api.createConnectCode(
+        agentId: agent.agentId,
+        name: agent.displayName,
+        vendor: agent.product,
+      );
+      final String code = (res['code'] ?? '').toString();
+      if (code.isEmpty) throw StateError('empty code');
+      final String? hubUrl =
+          await ref.read(authStoreProvider).connectHubUrl(tunnel.url);
+      final String pack = hubUrl == null
+          ? code
+          : buildConnectInstructionPack(
+              connectString: buildConnectString(hubUrl, code),
+              name: agent.displayName,
+              agentId: agent.agentId,
+              product: agent.product.isEmpty ? null : agent.product,
+            );
+      await Clipboard.setData(ClipboardData(text: pack));
+      _snack(
+          trf('新连接码已生成并复制, 发给 {0} 就行 (旧码已失效)', <Object?>[agent.displayName]));
+      await _refresh();
+    } catch (e) {
+      _snack(e is ApiException
+          ? trf('重发连接码失败: {0}', <Object?>[e.message])
+          : tr('重发连接码失败, 请重试'));
+    }
+  }
+
+  /// 非 active 重连: 先试 approve, 被拦改走连接码弹窗。
+  Future<void> _reconnectNonActive(Agent agent) async {
+    if (agent.status.toLowerCase() == 'pending') {
+      try {
+        await ref.read(apiClientProvider).reconnectAgent(agent.agentId);
+        _snack(trf('{0} 已批准接入', <Object?>[agent.displayName]));
+        await _refresh();
+        return;
+      } on ApiException {
+        // 准入被订阅/确认拦: 落到连接码正路, 不报死路。
+      }
+    }
+    await _reconnectMember(agent);
+  }
+
+  Future<void> _togglePinMember(Agent agent) async {
+    setState(() {
+      if (!_pinnedIds.remove(agent.agentId)) _pinnedIds.add(agent.agentId);
+    });
+    await _persistLocalMemberSets();
+  }
+
+  Future<void> _archiveMember(Agent agent, {bool archive = true}) async {
+    if (archive) {
+      if (!await _confirm(
+        trf('归档 {0}?', <Object?>[agent.displayName]),
+        tr('归档后它会被暂停、不能接活, 并从成员列表隐藏; '
+            '可在筛选里打开「显示归档」恢复可见。'),
+        tr('归档'),
+      )) {
+        return;
+      }
+      try {
+        await ref.read(apiClientProvider).archiveAgentMember(agent.agentId);
+      } on ApiException catch (e) {
+        _snack(trf('归档失败: {0}', <Object?>[e.message]));
+        return;
+      }
+    }
+    setState(() {
+      if (archive) {
+        _archivedIds.add(agent.agentId);
+        if (_openAgentId == agent.agentId) _openAgentId = null;
+      } else {
+        _archivedIds.remove(agent.agentId);
+      }
+    });
+    await _persistLocalMemberSets();
+    _snack(archive
+        ? trf('已归档 {0}', <Object?>[agent.displayName])
+        : trf('已取消归档 {0} (状态以 Hub 为准, 可能仍暂停)', <Object?>[agent.displayName]));
+    await _refresh();
+  }
+
+  /// 删除成员: Hub 无真删除端点时回退断开+本地隐藏 (见
+  /// api_client.deleteAgentMember), 文案如实说明, 不冒充真删。
+  Future<void> _deleteMember(Agent agent) async {
+    if (!await _confirm(
+      trf('删除成员 {0}?', <Object?>[agent.displayName]),
+      tr('删除后它会立即离线、连接密钥失效, 并从成员列表移除。'
+          'Hub 没有真删除接口时, 档案会以断开状态留在 Hub, '
+          '之后发新连接码还能连回。'),
+      tr('删除成员'),
+    )) {
+      return;
+    }
+    try {
+      final bool hard =
+          await ref.read(apiClientProvider).deleteAgentMember(agent.agentId);
+      setState(() {
+        _deletedIds.add(agent.agentId);
+        _pinnedIds.remove(agent.agentId);
+        _archivedIds.remove(agent.agentId);
+        _batchSelected.remove(agent.agentId);
+        if (_openAgentId == agent.agentId) _openAgentId = null;
+      });
+      await _persistLocalMemberSets();
+      _snack(hard
+          ? trf('已删除 {0}', <Object?>[agent.displayName])
+          : trf('已删除 {0} (Hub 无真删除接口, 已断开并移除)', <Object?>[agent.displayName]));
+      await _refresh();
+    } on ApiException catch (e) {
+      _snack(trf('删除失败: {0}', <Object?>[e.message]));
+    }
+  }
+
+  /// 心跳行催办: 按角色名匹配成员, 派一条催办任务; 匹配不到
+  /// 如实提示, 不乱派给别人。
+  Future<void> _nudgeHeartbeat(FleetHeartbeat h) async {
+    final String role = h.role.trim().toLowerCase();
+    Agent? target;
+    for (final Agent a in _allMembers) {
+      if (a.agentId.toLowerCase() == role ||
+          a.displayName.toLowerCase() == role ||
+          role.contains(a.agentId.toLowerCase())) {
+        target = a;
+        break;
+      }
+    }
+    if (target == null) {
+      _snack(trf('心跳角色 {0} 没匹配到成员, 无法催办', <Object?>[h.role]));
+      return;
+    }
+    await _nudgeMember(target, heartbeat: h);
+  }
+
+  Future<void> _nudgeMember(Agent agent, {FleetHeartbeat? heartbeat}) async {
+    final String detail = heartbeat == null
+        ? ''
+        : ' (${fleetHeartbeatLabel(heartbeat.status)}'
+            '${heartbeat.attemptId == null ? '' : ' · ${heartbeat.attemptId}'})';
+    final String text = trf('催办: 请回报当前进度与卡点{0}', <Object?>[detail]);
+    if (!await _confirm(
+      trf('催办 {0}?', <Object?>[agent.displayName]),
+      trf('将给它派一条催办任务: {0}', <Object?>[text]),
+      tr('催办'),
+    )) {
+      return;
+    }
+    try {
+      await ref.read(apiClientProvider).nudgeAgent(
+            agent.agentId,
+            text: text,
+            idempotencyKey: 'nudge-${newDispatchKey()}',
+          );
+      _snack(trf('已催办 {0}', <Object?>[agent.displayName]));
+      await _refresh();
+    } on ApiException catch (e) {
+      _snack(trf('催办失败: {0}', <Object?>[e.message]));
+    }
+  }
+
+  /// 批量操作: 对勾选成员逐个执行, 失败计数如实报, 不整批假成功。
+  Future<void> _batchAction(String action) async {
+    final List<Agent> targets = _allMembers
+        .where((Agent a) => _batchSelected.contains(a.agentId))
+        .toList();
+    if (targets.isEmpty) {
+      _snack(tr('先勾选成员'));
+      return;
+    }
+    if (action == 'archive' || action == 'delete') {
+      final bool ok = await _confirm(
+        action == 'archive'
+            ? trf('批量归档 {0} 名成员?', <Object?>[targets.length])
+            : trf('批量删除 {0} 名成员?', <Object?>[targets.length]),
+        action == 'archive'
+            ? tr('归档后它们会被暂停并从列表隐藏, 可恢复可见。')
+            : tr('删除后它们会离线、密钥失效并从列表移除。'),
+        action == 'archive' ? tr('归档') : tr('删除成员'),
+      );
+      if (!ok) return;
+    }
+    int done = 0;
+    int failed = 0;
+    final List<String> codePacks = <String>[];
+    for (final Agent a in targets) {
+      try {
+        final ApiClient api = ref.read(apiClientProvider);
+        switch (action) {
+          case 'archive':
+            await api.archiveAgentMember(a.agentId);
+            _archivedIds.add(a.agentId);
+          case 'delete':
+            await api.deleteAgentMember(a.agentId);
+            _deletedIds.add(a.agentId);
+            _pinnedIds.remove(a.agentId);
+            _archivedIds.remove(a.agentId);
+          case 'read':
+            await api.markRead(a.agentId);
+          case 'pin':
+            _pinnedIds.add(a.agentId);
+          case 'nudge':
+            await api.nudgeAgent(a.agentId,
+                text: tr('催办: 请回报当前进度与卡点'),
+                idempotencyKey: 'nudge-${newDispatchKey()}');
+          case 'code':
+            final Map<String, dynamic> res = await api.createConnectCode(
+                agentId: a.agentId, name: a.displayName, vendor: a.product);
+            codePacks.add('${a.displayName}: ${res['code']}');
+        }
+        done++;
+      } catch (_) {
+        failed++;
+      }
+    }
+    if (codePacks.isNotEmpty) {
+      await Clipboard.setData(ClipboardData(text: codePacks.join('\n')));
+    }
+    setState(() {
+      _batchSelected.clear();
+      if (_openAgentId != null && _deletedIds.contains(_openAgentId)) {
+        _openAgentId = null;
+      }
+    });
+    await _persistLocalMemberSets();
+    _snack(failed == 0
+        ? trf('批量完成 {0} 名成员{1}',
+            <Object?>[done, codePacks.isEmpty ? '' : tr(', 连接码已复制')])
+        : trf('批量完成 {0} 名, 失败 {1} 名', <Object?>[done, failed]));
+    await _refresh();
+    await _refreshUnread();
   }
 
   Future<void> _showMemberMenu(Agent agent, Offset position) async {
@@ -1352,14 +1755,46 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
         PopupMenuItem<String>(value: 'edit', child: Text(tr('编辑成员'))),
         PopupMenuItem<String>(value: 'main', child: Text(tr('设为主聊'))),
         PopupMenuItem<String>(value: 'wake', child: Text(tr('唤醒方式'))),
+        PopupMenuItem<String>(
+            value: 'pin',
+            child: Text(
+                _pinnedIds.contains(agent.agentId) ? tr('取消置顶') : tr('置顶成员'))),
+        if (!_isConnected(agent))
+          PopupMenuItem<String>(
+              value: 'reconnect', child: Text(tr('去连接 / 重连'))),
+        PopupMenuItem<String>(value: 'code', child: Text(tr('重发连接码'))),
+        PopupMenuItem<String>(value: 'nudge', child: Text(tr('催办'))),
         // #jwwcpv: 已连接成员可断开 (二次确认在 _disconnectMember)。
         if (agent.status.toLowerCase() == 'active')
-          PopupMenuItem<String>(
-              value: 'disconnect', child: Text(tr('断开连接'))),
+          PopupMenuItem<String>(value: 'disconnect', child: Text(tr('断开连接'))),
         PopupMenuItem<String>(value: 'unread', child: Text(tr('标为未读'))),
+        PopupMenuItem<String>(value: 'batch', child: Text(tr('批量选择'))),
+        PopupMenuItem<String>(
+            value: 'archive',
+            child: Text(_archivedIds.contains(agent.agentId)
+                ? tr('取消归档')
+                : tr('归档成员'))),
+        PopupMenuItem<String>(value: 'delete', child: Text(tr('删除成员'))),
       ],
     );
     if (choice == 'disconnect' && mounted) await _disconnectMember(agent);
+    if (choice == 'pin' && mounted) await _togglePinMember(agent);
+    if (choice == 'reconnect' && mounted) {
+      await _reconnectNonActive(agent);
+    }
+    if (choice == 'code' && mounted) await _resendConnectCode(agent);
+    if (choice == 'nudge' && mounted) await _nudgeMember(agent);
+    if (choice == 'archive' && mounted) {
+      await _archiveMember(agent,
+          archive: !_archivedIds.contains(agent.agentId));
+    }
+    if (choice == 'delete' && mounted) await _deleteMember(agent);
+    if (choice == 'batch' && mounted) {
+      setState(() {
+        _batchMode = true;
+        _batchSelected.add(agent.agentId);
+      });
+    }
     if (choice == 'main') await _setMainSlot(agent.agentId);
     if (choice == 'wake' && mounted) await _openWakeChannel(agent);
     if (choice == 'status' && mounted) _showMemberStatus(agent);
@@ -1370,7 +1805,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
     }
   }
 
-
   /// 队员状态卡 (合并版): 名单管理并入工作台后, 点队员右键看
   /// 状态。运行位置与本体模型由队员心跳自报, 未报显示未上报,
   /// Hubay 不猜也不推理。
@@ -1380,9 +1814,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
     );
     final String currentTask = doing.isEmpty
         ? tr('无')
-        : (doing.first.title.isEmpty
-            ? doing.first.taskId
-            : doing.first.title);
+        : (doing.first.title.isEmpty ? doing.first.taskId : doing.first.title);
     final DateTime? heartbeat = agent.heartbeatAt ?? agent.lastSeenAt;
     Widget row(String label, String value) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),
@@ -1406,16 +1838,12 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
             row(tr('运行位置'), agent.runtimeLabel),
             row(tr('本体模型'), agent.modelLabel),
             row(tr('当前任务'), currentTask),
-            row(tr('最近心跳'),
-                heartbeat?.toLocal().toString() ?? tr('未上报')),
-            row(tr('可派活给其他成员'),
-                agent.canDispatch ? tr('是') : tr('否')),
-            if ((_dispatchQuota[agent.agentId] ??
-                    const <QuotaSnapshotView>[])
+            row(tr('最近心跳'), heartbeat?.toLocal().toString() ?? tr('未上报')),
+            row(tr('可派活给其他成员'), agent.canDispatch ? tr('是') : tr('否')),
+            if ((_dispatchQuota[agent.agentId] ?? const <QuotaSnapshotView>[])
                 .isNotEmpty) ...<Widget>[
               const SizedBox(height: 8),
-              QuotaSnapshotList(
-                  views: _dispatchQuota[agent.agentId]!),
+              QuotaSnapshotList(views: _dispatchQuota[agent.agentId]!),
             ],
           ],
         ),
@@ -1451,8 +1879,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
         title: Text(trf('断开 {0}?', <Object?>[agent.displayName])),
-        content: Text(
-            tr('断开后它会立即离线, 现在的连接密钥失效, 不能再接活或回报。') +
+        content: Text(tr('断开后它会立即离线, 现在的连接密钥失效, 不能再接活或回报。') +
             tr('之后重新发一个连接码, 还能连回这个成员。')),
         actions: <Widget>[
           TextButton(
@@ -1525,8 +1952,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                   style: Theme.of(context).textTheme.labelMedium,
                 ),
               ),
-              Icon(expanded ? Icons.expand_less : Icons.expand_more,
-                  size: 18),
+              Icon(expanded ? Icons.expand_less : Icons.expand_more, size: 18),
             ],
           ),
         ),
@@ -1543,29 +1969,42 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
 
   /// 「可连接的 agent」入口: 点开看该家接入指引, 指引里可直接添加成员。
   Future<void> _openConnectableGuide(ConnectableAgentDef def) async {
-    final bool? add = await showDialog<bool>(
+    final String? add = await showDialog<String>(
       context: context,
       builder: (_) => _ConnectableAgentGuideDialog(def: def),
     );
-    // 本体未支持不进添加成员: 指引弹窗已无按钮, 这里再硬守卫一道。
-    if (add == true && mounted && def.canGenerateConnectCode) {
+    if (!mounted || add == null) return;
+    if (add == 'add' && def.canGenerateConnectCode) {
       await _openRegister(entry: def);
+    } else if (add == 'generic') {
+      // 本体未支持: 仍可发连接码添加为普通成员 (不预填产品、
+      // 不冒充本体, 界面明示非本体)。
+      await _openRegister(entry: def, genericMember: true);
     }
   }
 
-  Future<void> _openRegister({ConnectableAgentDef? entry}) async {
-    if (entry != null && !entry.canGenerateConnectCode) return;
+  Future<void> _openRegister(
+      {ConnectableAgentDef? entry,
+      bool genericMember = false,
+      String initialName = ''}) async {
+    if (entry != null && !entry.canGenerateConnectCode && !genericMember) {
+      return;
+    }
     final String? newId = await showDialog<String>(
       context: context,
       builder: (_) => _RegisterAgentDialog(
-        initialName: entry?.name ?? '',
-        vendor: entry?.id,
-        nativeProduct:
-            (entry != null && entry.nativeOnly) ? entry.name : null,
+        initialName: entry?.name ?? initialName,
+        vendor: genericMember ? null : entry?.id,
+        allowGenericConnectCode: genericMember,
+        nativeProduct: (!genericMember && entry != null && entry.nativeOnly)
+            ? entry.name
+            : null,
         // 目录入口把产品名预填进连接码 vendor: redeem 落库 product
         // 以主人预填为准, agent 自报写错也不丢 logo/产品。本体
         // 未支持的入口不预填 (那类入口不该生成连接码冒充本体)。
-        productPrefill: (entry != null && entry.bodyStatus != 'unsupported')
+        productPrefill: (!genericMember &&
+                entry != null &&
+                entry.bodyStatus != 'unsupported')
             ? entry.name
             : null,
       ),
@@ -1682,7 +2121,9 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                             ? Center(
                                 child: Text(
                                   tr('点左侧成员打开会话'),
-                                  style: Theme.of(context).textTheme.labelMedium,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelMedium,
                                 ),
                               )
                             : _ConversationPane(
@@ -1736,6 +2177,8 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                                 : () => _renameProject(_selectedProject!),
                             vendorFor: _vendorFor,
                             approvals: _approvals,
+                            onOpenAgentChat: (Agent a) =>
+                                _openAgent(a.agentId),
                             onClose: () =>
                                 setState(() => _boardVisibleOverride = false),
                           ),
@@ -1755,6 +2198,15 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
   Widget _buildProjectBar(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ProjectItem? active = _selectedProject;
+    // 群聊/项目共用左侧搜索词: 项目条按名字过滤 (选中项不藏)。
+    final String pq = _query.trim().toLowerCase();
+    final List<ProjectItem> visibleProjects = pq.isEmpty
+        ? _projects
+        : _projects
+            .where((ProjectItem p) =>
+                p.name.toLowerCase().contains(pq) ||
+                p.projectId == _selectedProjectId)
+            .toList();
     return SizedBox(
       // 项目栏压矮 34 -> 30, 与顶栏 32 同步收紧顶部。
       height: 30,
@@ -1784,11 +2236,13 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
             child: ReorderableListView.builder(
               scrollDirection: Axis.horizontal,
               buildDefaultDragHandles: false,
-              itemCount: _projects.length,
-              onReorder: (int oldIndex, int newIndex) =>
-                  unawaited(_onReorderProjects(oldIndex, newIndex)),
+              itemCount: visibleProjects.length,
+              onReorder: (int oldIndex, int newIndex) {
+                if (pq.isNotEmpty) return; // 搜索子集不拖排
+                unawaited(_onReorderProjects(oldIndex, newIndex));
+              },
               itemBuilder: (BuildContext context, int index) {
-                final ProjectItem p = _projects[index];
+                final ProjectItem p = visibleProjects[index];
                 return Padding(
                   key: Key('project-pill-${p.projectId}'),
                   padding: const EdgeInsets.only(right: AppSpacing.xs),
@@ -1800,6 +2254,10 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                         index: index + 1,
                         label: '${p.name} · ${p.memberAgentIds.length}',
                         selected: active?.projectId == p.projectId,
+                        onSecondaryTapDown: (TapDownDetails d) =>
+                            _showProjectMenu(p, d.globalPosition),
+                        onLongPress: () => _showProjectMenu(
+                            p, MediaQuery.of(context).size.center(Offset.zero)),
                         onTap: () {
                           String? autoOpened;
                           setState(() {
@@ -1842,6 +2300,17 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
               ),
               icon: const Icon(Icons.group_outlined, size: 15),
               label: Text(tr('管理成员'), style: theme.textTheme.labelSmall),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            OutlinedButton.icon(
+              key: const Key('project-delete-bar-button'),
+              onPressed: () => _deleteProject(active),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+              ),
+              icon: const Icon(Icons.delete_outline, size: 15),
+              label: Text(tr('删除'), style: theme.textTheme.labelSmall),
             ),
           ],
           const SizedBox(width: AppSpacing.xs),
@@ -1901,13 +2370,14 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
             selected: slot != null &&
                 _openChatId == null &&
                 _openAgentId == slot.agentId,
-            onTap: slot == null ? null : () => _openAgent(slot.agentId),
+            onTap: slot == null
+                ? () => _openRegister(initialName: _mainSlotId)
+                : () => _openAgent(slot.agentId),
             onEdit: slot == null ? null : () => _openEditMember(slot),
             // #bs6lfl: 主聊卡片右键与下方 agent 卡片一致, 同走成员菜单。
             onSecondaryTapDown: slot == null
                 ? null
-                : (TapDownDetails d) =>
-                    _showMemberMenu(slot, d.globalPosition),
+                : (TapDownDetails d) => _showMemberMenu(slot, d.globalPosition),
           ),
         ),
         // 计数行合并 (muse 2026-12-26): 计数 + 排序小下拉 +
@@ -1929,6 +2399,82 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                   ),
                 ),
               ),
+              IconButton(
+                key: const Key('agents-manual-refresh'),
+                tooltip: tr('手动刷新'),
+                iconSize: 18,
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                onPressed: () async {
+                  ref.read(apiClientProvider).invalidateGetCache();
+                  await _refresh();
+                  _snack(tr('已刷新'));
+                },
+                icon: const Icon(Icons.refresh),
+              ),
+              PopupMenuButton<String>(
+                key: const Key('agents-status-filter'),
+                tooltip: tr('状态筛选'),
+                padding: EdgeInsets.zero,
+                icon: Icon(
+                  _statusFilter == null
+                      ? Icons.filter_list
+                      : Icons.filter_list_alt,
+                  size: 18,
+                  color: _statusFilter == null ? null : AppColors.accent,
+                ),
+                onSelected: (String v) {
+                  setState(() {
+                    if (v == 'all') {
+                      _statusFilter = null;
+                    } else if (v == 'archived') {
+                      _showArchived = !_showArchived;
+                    } else if (v == 'clear') {
+                      _statusFilter = null;
+                      _onlyUnread = false;
+                      _query = '';
+                      _searchController.clear();
+                    } else {
+                      _statusFilter = AgentState.values
+                          .firstWhere((AgentState s) => s.name == v);
+                    }
+                  });
+                },
+                itemBuilder: (_) => <PopupMenuEntry<String>>[
+                  CheckedPopupMenuItem<String>(
+                      value: 'all',
+                      checked: _statusFilter == null,
+                      child: Text(tr('全部状态'))),
+                  for (final AgentState s in AgentState.values)
+                    CheckedPopupMenuItem<String>(
+                        value: s.name,
+                        checked: _statusFilter == s,
+                        child: Text(agentStateLabel(s))),
+                  const PopupMenuDivider(),
+                  CheckedPopupMenuItem<String>(
+                      value: 'archived',
+                      checked: _showArchived,
+                      child: Text(
+                          trf('显示归档 ({0})', <Object?>[_archivedIds.length]))),
+                  PopupMenuItem<String>(
+                      value: 'clear', child: Text(tr('清除筛选'))),
+                ],
+              ),
+              IconButton(
+                key: const Key('agents-batch-toggle'),
+                tooltip: _batchMode ? tr('退出批量选择') : tr('批量选择'),
+                iconSize: 18,
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                color: _batchMode ? AppColors.accent : null,
+                onPressed: () => setState(() {
+                  _batchMode = !_batchMode;
+                  if (!_batchMode) _batchSelected.clear();
+                }),
+                icon: const Icon(Icons.checklist),
+              ),
               AgentSortSelector(
                 mode: _sortMode,
                 onChanged: _setSortMode,
@@ -1939,13 +2485,11 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                 iconSize: 18,
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
-                constraints:
-                    const BoxConstraints(minWidth: 28, minHeight: 28),
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                 color: boardOpen ? AppColors.accent : null,
                 onPressed: onToggleBoard,
-                icon: Icon(boardOpen
-                    ? Icons.dashboard
-                    : Icons.dashboard_outlined),
+                icon: Icon(
+                    boardOpen ? Icons.dashboard : Icons.dashboard_outlined),
               ),
             ],
           ),
@@ -2005,10 +2549,26 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                 child: BorderBeam(
                   child: TextField(
                     key: const Key('agent-search-field'),
+                    controller: _searchController,
                     decoration: InputDecoration(
                       isDense: true,
-                      hintText: tr('搜索名字或角色'),
-                      prefixIcon: Icon(Icons.search, size: 18),
+                      hintText: tr('搜索成员 / 群聊 / 项目'),
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      suffixIcon: _query.isEmpty
+                          ? null
+                          : IconButton(
+                              key: const Key('agent-search-clear'),
+                              tooltip: tr('清除搜索'),
+                              iconSize: 16,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                  minWidth: 28, minHeight: 28),
+                              onPressed: () => setState(() {
+                                _query = '';
+                                _searchController.clear();
+                              }),
+                              icon: const Icon(Icons.clear),
+                            ),
                     ),
                     onChanged: (String v) => setState(() => _query = v),
                   ),
@@ -2057,11 +2617,52 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
             ],
           ),
         ),
+        if (_batchMode)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md, 0, AppSpacing.md, AppSpacing.xs),
+            child: Wrap(
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                Text(trf('已选 {0}', <Object?>[_batchSelected.length]),
+                    style: theme.textTheme.labelMedium),
+                TextButton(
+                  onPressed: () => setState(() =>
+                      _batchSelected.addAll(list.map((Agent a) => a.agentId))),
+                  child: Text(tr('全选当前')),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _batchSelected.clear()),
+                  child: Text(tr('清空')),
+                ),
+                for (final (String, String) act in <(String, String)>[
+                  ('read', tr('标已读')),
+                  ('pin', tr('置顶')),
+                  ('nudge', tr('催办')),
+                  ('code', tr('重发连接码')),
+                  ('archive', tr('归档')),
+                  ('delete', tr('删除')),
+                ])
+                  OutlinedButton(
+                    key: Key('agents-batch-${act.$1}'),
+                    onPressed: _batchSelected.isEmpty
+                        ? null
+                        : () => _batchAction(act.$1),
+                    style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact),
+                    child: Text(act.$2),
+                  ),
+              ],
+            ),
+          ),
         Expanded(
           child: _loading && _agents.isEmpty
               ? const Center(child: CircularProgressIndicator())
               : ListView(
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
                   children: <Widget>[
                     // 群聊分区在"成员"上方 (§5), 置顶在前 (Hub 已排序)。
                     if (chats.isNotEmpty) ...<Widget>[
@@ -2107,16 +2708,38 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                     else if (list.isEmpty)
                       Padding(
                         padding: const EdgeInsets.all(AppSpacing.lg),
-                        child: Text(
-                          _query.isEmpty ? tr('暂无其他成员') : tr('没有匹配的成员'),
+                        child: Column(
+                          children: <Widget>[
+                            Text(
+                              _query.isEmpty && _statusFilter == null
+                                  ? tr('暂无其他成员')
+                                  : tr('没有匹配的成员'),
                           textAlign: TextAlign.center,
                           style: theme.textTheme.labelMedium,
+                        ),
+                            if (_query.isNotEmpty ||
+                                _statusFilter != null ||
+                                _onlyUnread)
+                              TextButton(
+                                key: const Key('agents-clear-filters'),
+                                onPressed: () => setState(() {
+                                  _query = '';
+                                  _searchController.clear();
+                                  _statusFilter = null;
+                                  _onlyUnread = false;
+                                }),
+                                child: Text(tr('清除筛选')),
+                              ),
+                          ],
                         ),
                       ),
                     // 拖动排序 (#yta086): 只有手动模式可拖; 搜索过滤
                     // 时是子集不给拖 (落位语义不清), 状态/连接时间
                     // 模式禁拖; 手柄独立于行内编辑按钮, 不误触。
-                    if (canReorderAgents(
+                    if (!_batchMode &&
+                        _pinnedIds.isEmpty &&
+                        _statusFilter == null &&
+                        canReorderAgents(
                         mode: _sortMode,
                         query: _query,
                         onlyUnread: _onlyUnread,
@@ -2131,12 +2754,10 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                           child,
                           index,
                           animation,
-                          reduceMotion:
-                              GlassScope.of(context).reduceMotion,
+                          reduceMotion: GlassScope.of(context).reduceMotion,
                         ),
                         itemCount: list.length,
-                        onReorder: (int oldIndex, int newIndex) =>
-                            unawaited(
+                        onReorder: (int oldIndex, int newIndex) => unawaited(
                                 _onReorderMembers(list, oldIndex, newIndex)),
                         itemBuilder: (BuildContext context, int index) {
                           final Agent a = list[index];
@@ -2166,6 +2787,19 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                             dragIndex: index,
                             onTap: () => _openAgent(a.agentId),
                             onEdit: () => _openEditMember(a),
+                                pinned: _pinnedIds.contains(a.agentId),
+                                archived: _archivedIds.contains(a.agentId),
+                                batchMode: _batchMode,
+                                batchChecked:
+                                    _batchSelected.contains(a.agentId),
+                                onBatchToggle: () => setState(() {
+                                  if (!_batchSelected.remove(a.agentId)) {
+                                    _batchSelected.add(a.agentId);
+                                  }
+                                }),
+                                onConnect: _isConnected(a)
+                                    ? null
+                                    : () => _reconnectNonActive(a),
                             onSecondaryTapDown: (TapDownDetails d) =>
                                 _showMemberMenu(a, d.globalPosition),
                               ),
@@ -2188,6 +2822,18 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                           compact: compact,
                           onTap: () => _openAgent(a.agentId),
                           onEdit: () => _openEditMember(a),
+                          pinned: _pinnedIds.contains(a.agentId),
+                          archived: _archivedIds.contains(a.agentId),
+                          batchMode: _batchMode,
+                          batchChecked: _batchSelected.contains(a.agentId),
+                          onBatchToggle: () => setState(() {
+                            if (!_batchSelected.remove(a.agentId)) {
+                              _batchSelected.add(a.agentId);
+                            }
+                          }),
+                          onConnect: _isConnected(a)
+                              ? null
+                              : () => _reconnectNonActive(a),
                           onSecondaryTapDown: (TapDownDetails d) =>
                               _showMemberMenu(a, d.globalPosition),
                         ),
@@ -2199,7 +2845,10 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                     if (_fleet.heartbeats.isNotEmpty) ...<Widget>[
                       _SectionLabel(tr('心跳表')),
                       for (final FleetHeartbeat h in _fleet.heartbeats)
-                        _HeartbeatRow(heartbeat: h),
+                        _HeartbeatRow(
+                          heartbeat: h,
+                          onTap: () => _nudgeHeartbeat(h),
+                        ),
                     ],
                     // 空状态里已有添加成员按钮, 底部入口只在有成员时显示。
                     if (_members.isNotEmpty || chats.isNotEmpty)
@@ -2228,9 +2877,12 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
 
 /// P0 心跳表一行: 角色、五态、当前尝试、租约; 超过 30 分钟没心跳标红。
 class _HeartbeatRow extends StatelessWidget {
-  const _HeartbeatRow({required this.heartbeat});
+  const _HeartbeatRow({required this.heartbeat, this.onTap});
 
   final FleetHeartbeat heartbeat;
+
+  /// 点心跳行催办该角色。
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -2244,7 +2896,10 @@ class _HeartbeatRow extends StatelessWidget {
       if (h.overdue) tr('心跳超时'),
       if (h.progress.isNotEmpty) h.progress,
     ].join(' · ');
-    return Padding(
+    return InkWell(
+      key: Key('heartbeat-row-${h.role}'),
+      onTap: onTap,
+      child: Padding(
       padding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
       child: Row(
@@ -2265,7 +2920,14 @@ class _HeartbeatRow extends StatelessWidget {
               ),
             ),
           ),
+            if (onTap != null)
+              Tooltip(
+                message: tr('催办'),
+                child:
+                    const Icon(Icons.notifications_active_outlined, size: 15),
+              ),
         ],
+      ),
       ),
     );
   }
@@ -2396,8 +3058,8 @@ class _MainSlot extends StatelessWidget {
                       children: <Widget>[
                         Expanded(
                           child: TextEffect(name,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                  fontWeight: FontWeight.w700)),
+                                style: theme.textTheme.bodyMedium
+                                    ?.copyWith(fontWeight: FontWeight.w700)),
                         ),
                         Tooltip(
                           message: tr('主聊置顶'),
@@ -2454,6 +3116,12 @@ class _MemberRow extends StatelessWidget {
     required this.onSecondaryTapDown,
     this.onEdit,
     this.dragIndex,
+    this.pinned = false,
+    this.archived = false,
+    this.batchMode = false,
+    this.batchChecked = false,
+    this.onBatchToggle,
+    this.onConnect,
   });
 
   final Agent agent;
@@ -2473,6 +3141,14 @@ class _MemberRow extends StatelessWidget {
   final bool compact;
   final VoidCallback onTap;
   final GestureTapDownCallback onSecondaryTapDown;
+  final bool pinned;
+  final bool archived;
+  final bool batchMode;
+  final bool batchChecked;
+  final VoidCallback? onBatchToggle;
+
+  /// 未连接/非 active 时行内「去连接」入口。
+  final VoidCallback? onConnect;
 
   @override
   Widget build(BuildContext context) {
@@ -2481,10 +3157,12 @@ class _MemberRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.xs),
       child: PressScale(
-        onTap: onTap,
+        onTap: batchMode ? onBatchToggle : onTap,
         onSecondaryTapDown: onSecondaryTapDown,
         child: Container(
-          padding: EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: compact ? AppSpacing.xs : AppSpacing.sm),
+          padding: EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: compact ? AppSpacing.xs : AppSpacing.sm),
           decoration: BoxDecoration(
             color: selected
                 ? AppColors.accentMuted
@@ -2501,6 +3179,13 @@ class _MemberRow extends StatelessWidget {
           ),
           child: Row(
             children: <Widget>[
+              if (batchMode)
+                Checkbox(
+                  key: Key('member-batch-check-${agent.agentId}'),
+                  value: batchChecked,
+                  visualDensity: VisualDensity.compact,
+                  onChanged: (_) => onBatchToggle?.call(),
+                ),
               VendorAvatar(vendor: vendor, name: name, size: compact ? 30 : 34),
               const SizedBox(width: AppSpacing.sm),
               Expanded(
@@ -2523,11 +3208,32 @@ class _MemberRow extends StatelessWidget {
                             ),
                           ),
                         ),
+                        if (pinned)
+                          const Tooltip(
+                            message: 'pinned',
+                            child: Icon(Icons.push_pin,
+                                size: 13, color: AppColors.accent),
+                          ),
+                        if (archived)
+                          Text(tr('已归档'), style: theme.textTheme.labelSmall),
+                        if (onConnect != null)
+                          TextButton(
+                            key: Key('member-connect-${agent.agentId}'),
+                            onPressed: onConnect,
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 6),
+                              minimumSize: const Size(0, 24),
+                            ),
+                            child: Text(tr('去连接')),
+                          ),
                         if (unread > 0) ...<Widget>[
                           const SizedBox(width: AppSpacing.xs),
                           Tooltip(
                             message: highPriority > 0
-                                ? trf('{0} 条未读, 其中 {1} 条待确认', <Object?>[unread, highPriority])
+                                ? trf('{0} 条未读, 其中 {1} 条待确认',
+                                    <Object?>[unread, highPriority])
                                 : trf('{0} 条未读', <Object?>[unread]),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
@@ -2583,7 +3289,8 @@ class _MemberRow extends StatelessWidget {
                     ),
                     const SizedBox(height: AppSpacing.xs),
                     Tooltip(
-                      message: trf('当前负载 {0} / {1}', <Object?>[load, kAgentLoadLimit]),
+                      message: trf(
+                          '当前负载 {0} / {1}', <Object?>[load, kAgentLoadLimit]),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(2),
                         child: LinearProgressIndicator(
@@ -2695,6 +3402,11 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
   String? _uploadStatus;
   // 派发记录默认折叠 (#n02bww): 不占会话区, 点标题展开。
   bool _dispatchExpanded = false;
+  // 单聊消息搜索 + 本地撤回隐藏集 (Hub 无消息删除端点时)。
+  bool _msgSearchOpen = false;
+  String _msgQuery = '';
+  final TextEditingController _msgSearchController = TextEditingController();
+  final Set<String> _recalledIds = <String>{};
 
   String get _agentId => widget.agent.agentId;
 
@@ -2758,8 +3470,130 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
   @override
   void dispose() {
     _input.dispose();
+    _msgSearchController.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _openTaskDetail(String taskId) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TaskDetailPage(taskId: taskId),
+      ),
+    );
+  }
+
+  String _messageText(TaskMessage m) => (m.payload['text'] ?? '').toString();
+
+  Future<void> _messageMenu(TaskMessage m, Offset position) async {
+    final bool mine = m.senderAgentId == 'console';
+    final RenderBox overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final String? choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        position & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(value: 'copy', child: Text(tr('复制'))),
+        PopupMenuItem<String>(value: 'quote', child: Text(tr('引用'))),
+        if (mine) PopupMenuItem<String>(value: 'edit', child: Text(tr('编辑'))),
+        if (mine) PopupMenuItem<String>(value: 'recall', child: Text(tr('撤回'))),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    final String text = _messageText(m);
+    if (choice == 'copy') {
+      await Clipboard.setData(ClipboardData(text: text));
+      _snack(tr('已复制'));
+    } else if (choice == 'quote') {
+      final String quoted =
+          text.split('\n').map((String l) => '> $l').join('\n');
+      setState(() {
+        _input.text =
+            _input.text.isEmpty ? '$quoted\n' : '${_input.text}\n$quoted\n';
+        _input.selection = TextSelection.collapsed(offset: _input.text.length);
+      });
+    } else if (choice == 'edit') {
+      await _editMessage(m);
+    } else if (choice == 'recall') {
+      await _recallMessage(m);
+    }
+  }
+
+  Future<void> _editMessage(TaskMessage m) async {
+    final TextEditingController ctrl =
+        TextEditingController(text: _messageText(m));
+    final String? next = await showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(tr('编辑消息')),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          minLines: 1,
+          maxLines: 5,
+          decoration: InputDecoration(hintText: tr('Hub 无消息编辑接口时, 将发送一条更正消息')),
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(), child: Text(tr('取消'))),
+          FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+              child: Text(tr('保存'))),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (next == null || next.isEmpty || !mounted) return;
+    final TaskItem? task = _current;
+    if (task == null) return;
+    try {
+      final bool real = await ref.read(apiClientProvider).editTaskMessage(
+            task.taskId,
+            m.messageId,
+            agentId: _agentId,
+            newText: next,
+          );
+      _snack(real ? tr('已编辑') : tr('已发送更正消息 (原消息保留)'));
+      await _loadMessages();
+    } on ApiException catch (e) {
+      _snack(trf('编辑失败: {0}', <Object?>[e.message]));
+    }
+  }
+
+  Future<void> _recallMessage(TaskMessage m) async {
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(tr('撤回这条消息?')),
+        content: Text(tr('Hub 无消息删除接口时, 将发送撤回通知并在本机隐藏原消息。')),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(tr('取消'))),
+          FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(tr('撤回'))),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final TaskItem? task = _current;
+    if (task == null) return;
+    try {
+      final bool real = await ref.read(apiClientProvider).recallTaskMessage(
+            task.taskId,
+            m.messageId,
+            agentId: _agentId,
+          );
+      setState(() => _recalledIds.add(m.messageId));
+      _snack(real ? tr('已撤回') : tr('已发送撤回通知, 原消息已隐藏'));
+      await _loadMessages();
+    } on ApiException catch (e) {
+      _snack(trf('撤回失败: {0}', <Object?>[e.message]));
+    }
   }
 
   bool _isNearBottom() {
@@ -2786,8 +3620,7 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
     return _loadCoalescer.run((int generation) {
       final bool pendingForceScroll = _pendingForceScroll;
       _pendingForceScroll = false;
-      return _loadMessagesOnce(generation,
-          forceScroll: pendingForceScroll);
+      return _loadMessagesOnce(generation, forceScroll: pendingForceScroll);
     });
   }
 
@@ -2824,8 +3657,7 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
       setState(() {
         _messages = msgs;
         _error = null;
-        final List<LocalSend> kept =
-            reconcileLocalSends(_localSends, msgs);
+        final List<LocalSend> kept = reconcileLocalSends(_localSends, msgs);
         _localSends
           ..clear()
           ..addAll(kept);
@@ -2840,8 +3672,8 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
         _pendingForceScroll = _pendingForceScroll || forceScroll;
         return;
       }
-      setState(() =>
-          _error = e is ApiException ? e.message : tr('加载消息失败, 请重试'));
+      setState(
+          () => _error = e is ApiException ? e.message : tr('加载消息失败, 请重试'));
     }
   }
 
@@ -2901,8 +3733,7 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
     final ApiClient api = ref.read(apiClientProvider);
     try {
       if (local.dispatchNewTask) {
-        final String title =
-            String.fromCharCodes(local.text.runes.take(20));
+        final String title = String.fromCharCodes(local.text.runes.take(20));
         final Map<String, dynamic> request = <String, dynamic>{
           'agent_id': _agentId,
           'title': title,
@@ -3003,7 +3834,8 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
     final PlatformFile file = picked.files.single;
     final String fileName = file.name;
     if (file.size > kUploadMaxBytes) {
-      _snack(trf('发文件失败: 文件超过 {0} 上限 ', <Object?>[formatUploadSize(kUploadMaxBytes)]) +
+      _snack(trf('发文件失败: 文件超过 {0} 上限 ',
+              <Object?>[formatUploadSize(kUploadMaxBytes)]) +
           '(${formatUploadSize(file.size)})');
       return;
     }
@@ -3013,7 +3845,8 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
       return;
     }
     if (bytes.length > kUploadMaxBytes) {
-      _snack(trf('发文件失败: 文件超过 {0} 上限 ', <Object?>[formatUploadSize(kUploadMaxBytes)]) +
+      _snack(trf('发文件失败: 文件超过 {0} 上限 ',
+              <Object?>[formatUploadSize(kUploadMaxBytes)]) +
           '(${formatUploadSize(bytes.length)})');
       return;
     }
@@ -3081,7 +3914,8 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
         final int end = min(start + kUploadChunkBytes, bytes.length);
         final Uint8List chunk = Uint8List.sublistView(bytes, start, end);
         if (mounted) {
-          setState(() => _uploadStatus = trf('上传 {0} {1}/{2}', <Object?>[fileName, index + 1, total]));
+          setState(() => _uploadStatus =
+              trf('上传 {0} {1}/{2}', <Object?>[fileName, index + 1, total]));
         }
         stage = trf('上传第 {0}/{1} 块', <Object?>[index + 1, total]);
         await api.uploadTaskArtifactChunk(taskId, artifactId, <String, dynamic>{
@@ -3112,7 +3946,8 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
         'recipient_agent_id': _agentId,
         'event_type': 'task.body',
         'payload': <String, dynamic>{
-          'text': trf('已发送文件 {0} ({1}, ', <Object?>[fileName, formatUploadSize(bytes.length)]) +
+          'text': trf('已发送文件 {0} ({1}, ',
+                  <Object?>[fileName, formatUploadSize(bytes.length)]) +
               'artifact_id $artifactId)',
         },
       });
@@ -3189,23 +4024,75 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
                 ),
               ),
               _StateBadge(state: widget.state),
+              IconButton(
+                key: const Key('conversation-message-search-toggle'),
+                tooltip: tr('搜索消息'),
+                iconSize: 19,
+                visualDensity: VisualDensity.compact,
+                color: _msgSearchOpen ? AppColors.accent : null,
+                onPressed: () => setState(() {
+                  _msgSearchOpen = !_msgSearchOpen;
+                  if (!_msgSearchOpen) {
+                    _msgQuery = '';
+                    _msgSearchController.clear();
+                  }
+                }),
+                icon: const Icon(Icons.search),
+              ),
             ],
           ),
         ),
+        if (_msgSearchOpen)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md, 0, AppSpacing.md, AppSpacing.sm),
+            child: TextField(
+              key: const Key('conversation-message-search-field'),
+              controller: _msgSearchController,
+              autofocus: true,
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: tr('搜索本会话消息'),
+                prefixIcon: const Icon(Icons.search, size: 18),
+                suffixIcon: _msgQuery.isEmpty
+                    ? null
+                    : IconButton(
+                        key: const Key('conversation-message-search-clear'),
+                        tooltip: tr('清除搜索'),
+                        iconSize: 16,
+                        padding: EdgeInsets.zero,
+                        constraints:
+                            const BoxConstraints(minWidth: 28, minHeight: 28),
+                        onPressed: () => setState(() {
+                          _msgQuery = '';
+                          _msgSearchController.clear();
+                        }),
+                        icon: const Icon(Icons.clear),
+                      ),
+              ),
+              onChanged: (String v) => setState(() => _msgQuery = v),
+            ),
+          ),
         const Divider(),
         if (task != null)
           Padding(
             padding: const EdgeInsets.symmetric(
                 horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+            child: InkWell(
+              key: const Key('conversation-current-task'),
+              onTap: () => _openTaskDetail(task.taskId),
             child: Tooltip(
-              message: '${task.title} #${task.taskId}',
+                message:
+                    trf('打开任务 {0} #{1}', <Object?>[task.title, task.taskId]),
               child: Text(
-                trf('当前任务: {0} · {1}', <Object?>[task.title, taskStatusLabel(task.status)]),
+                  trf('当前任务: {0} · {1}',
+                      <Object?>[task.title, taskStatusLabel(task.status)]),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelMedium,
               ),
             ),
+          ),
           ),
         Expanded(
           child: task == null && _localSends.isEmpty
@@ -3219,12 +4106,27 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
                       controller: _scroll,
                       padding: const EdgeInsets.all(AppSpacing.md),
                       children: <Widget>[
-                        for (final TaskMessage m in _messages)
+                        for (final TaskMessage m in _messages.where(
+                            (TaskMessage m) =>
+                                !_recalledIds.contains(m.messageId) &&
+                                (_msgQuery.trim().isEmpty ||
+                                    _messageText(m).toLowerCase().contains(
+                                        _msgQuery.trim().toLowerCase()))))
                           _MessageBubble(
                             teammateVendor: widget.vendor,
                             teammateName: name,
                             message: m,
                             fromUser: m.senderAgentId == 'console',
+                            onMenu: (Offset pos) => _messageMenu(m, pos),
+                          ),
+                        if (_msgQuery.trim().isNotEmpty &&
+                            !_messages.any((TaskMessage m) => _messageText(m)
+                                .toLowerCase()
+                                .contains(_msgQuery.trim().toLowerCase())))
+                          Padding(
+                            padding: const EdgeInsets.all(AppSpacing.md),
+                            child: Text(tr('没有匹配的消息'),
+                                style: theme.textTheme.labelMedium),
                           ),
                         for (final LocalSend local in _localSends)
                           _LocalSendBubble(
@@ -3249,17 +4151,14 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
           const Divider(),
           InkWell(
             key: const Key('dispatch-records-toggle'),
-            onTap: () =>
-                setState(() => _dispatchExpanded = !_dispatchExpanded),
+            onTap: () => setState(() => _dispatchExpanded = !_dispatchExpanded),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(AppSpacing.md,
-                  AppSpacing.sm, AppSpacing.md, AppSpacing.sm),
+              padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md, AppSpacing.sm, AppSpacing.md, AppSpacing.sm),
               child: Row(
                 children: <Widget>[
                   Icon(
-                    _dispatchExpanded
-                        ? Icons.expand_less
-                        : Icons.expand_more,
+                    _dispatchExpanded ? Icons.expand_less : Icons.expand_more,
                     size: 18,
                   ),
                   const SizedBox(width: AppSpacing.xs),
@@ -3278,14 +4177,24 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
                     horizontal: AppSpacing.md, vertical: AppSpacing.xs),
                 children: <Widget>[
                   for (final TaskItem t in dispatched)
-                    Tooltip(
-                      message: trf('派发 {0} · {1} #{2}', <Object?>[t.agentId, t.title, t.taskId]),
+                    InkWell(
+                      key: Key('dispatch-record-${t.taskId}'),
+                      onTap: () => _openTaskDetail(t.taskId),
+                      child: Tooltip(
+                        message: trf('打开任务: 派发 {0} · {1} #{2}',
+                            <Object?>[t.agentId, t.title, t.taskId]),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              vertical: AppSpacing.xs),
                       child: Text(
-                        trf('派发 {0} · {1} #{2} · ', <Object?>[t.agentId, t.title, t.taskId]) +
+                            trf('派发 {0} · {1} #{2} · ',
+                                    <Object?>[t.agentId, t.title, t.taskId]) +
                         '${taskStatusLabel(t.status)}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodyMedium,
+                      ),
+                    ),
                       ),
                     ),
                 ],
@@ -3352,7 +4261,8 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
 /// 实测毫秒 (点击->本地显示 / 点击->Hub 确认)。回声对账后撤下,
 /// 换成服务端气泡, 不双显。
 class _LocalSendBubble extends StatelessWidget {
-  const _LocalSendBubble({super.key, required this.local, required this.onRetry});
+  const _LocalSendBubble(
+      {super.key, required this.local, required this.onRetry});
 
   final LocalSend local;
   final VoidCallback onRetry;
@@ -3364,11 +4274,14 @@ class _LocalSendBubble extends StatelessWidget {
     final String status = switch (local.state) {
       LocalSendState.sending => tr('发送中…'),
       LocalSendState.sent => tr('已发送'),
-      LocalSendState.failed => trf('发送失败: {0}', <Object?>[local.error ?? tr('请重试')]),
+      LocalSendState.failed =>
+        trf('发送失败: {0}', <Object?>[local.error ?? tr('请重试')]),
     };
     final String latency = <String>[
-      if (local.localRenderMs != null) trf('本地显示 {0}ms', <Object?>[local.localRenderMs]),
-      if (local.hubConfirmMs != null) trf('Hub确认 {0}ms', <Object?>[local.hubConfirmMs]),
+      if (local.localRenderMs != null)
+        trf('本地显示 {0}ms', <Object?>[local.localRenderMs]),
+      if (local.hubConfirmMs != null)
+        trf('Hub确认 {0}ms', <Object?>[local.hubConfirmMs]),
     ].join(' · ');
     return Align(
       alignment: Alignment.centerRight,
@@ -3445,7 +4358,8 @@ class _PendingReplyHint extends StatelessWidget {
     return Align(
       alignment: Alignment.centerLeft,
       child: Container(
-        margin: const EdgeInsets.only(top: AppSpacing.xs, bottom: AppSpacing.sm),
+        margin:
+            const EdgeInsets.only(top: AppSpacing.xs, bottom: AppSpacing.sm),
         padding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.md,
           vertical: AppSpacing.sm,
@@ -3467,7 +4381,9 @@ class _PendingReplyHint extends StatelessWidget {
             ),
             const SizedBox(width: AppSpacing.xs),
             Text(
-              working ? trf('{0} 正在处理中…', <Object?>[name]) : trf('已发送，等待 {0} 接收…', <Object?>[name]),
+              working
+                  ? trf('{0} 正在处理中…', <Object?>[name])
+                  : trf('已发送，等待 {0} 接收…', <Object?>[name]),
               style: theme.textTheme.labelMedium?.copyWith(color: color),
             ),
           ],
@@ -3484,12 +4400,16 @@ class _MessageBubble extends StatelessWidget {
       {required this.message,
       required this.fromUser,
       this.teammateVendor,
-      this.teammateName = ''});
+      this.teammateName = '',
+      this.onMenu});
 
   final TaskMessage message;
   final bool fromUser;
   final String? teammateVendor;
   final String teammateName;
+
+  /// 右键/长按消息菜单: 复制/引用/编辑/撤回。
+  final void Function(Offset position)? onMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -3503,17 +4423,26 @@ class _MessageBubble extends StatelessWidget {
       alignment: fromUser ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: AppLayout.bubbleMaxWidth),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onSecondaryTapDown: onMenu == null
+              ? null
+              : (TapDownDetails d) => onMenu!(d.globalPosition),
+          onLongPressStart: onMenu == null
+              ? null
+              : (LongPressStartDetails d) => onMenu!(d.globalPosition),
         child: ChatBubbleRow(
           isOwn: fromUser,
           teammateVendor: teammateVendor,
-          teammateName: teammateName.isEmpty
-              ? message.senderAgentId
-              : teammateName,
+            teammateName:
+                teammateName.isEmpty ? message.senderAgentId : teammateName,
           child: Container(
           margin: const EdgeInsets.only(bottom: AppSpacing.sm),
           padding: const EdgeInsets.all(AppSpacing.md),
           decoration: BoxDecoration(
-            color: fromUser ? AppColors.accentMuted : AppColors.glassFill(context),
+                color: fromUser
+                    ? AppColors.accentMuted
+                    : AppColors.glassFill(context),
             borderRadius: BorderRadius.circular(AppRadius.md),
             border: Border.all(color: AppColors.glassBorder(context)),
           ),
@@ -3534,7 +4463,8 @@ class _MessageBubble extends StatelessWidget {
               if (text != null) SelectableText(text.toString()),
               // 推理过程 / 结果等: 按 Hub 返回的 payload 结构原样列出, 不猜键名。
               for (final MapEntry<String, dynamic> e in extra.entries)
-                Text('${e.key}: ${e.value is String ? e.value : jsonEncode(e.value)}',
+                    Text(
+                        '${e.key}: ${e.value is String ? e.value : jsonEncode(e.value)}',
                     style: theme.textTheme.labelMedium),
               if (!fromUser && message.metaLine != null)
                 Text(message.metaLine!, style: theme.textTheme.labelMedium),
@@ -3542,6 +4472,7 @@ class _MessageBubble extends StatelessWidget {
           ),
           ),
         ),
+      ),
       ),
     );
   }
@@ -3565,8 +4496,8 @@ class _EditMemberDialogState extends ConsumerState<_EditMemberDialog> {
       TextEditingController(text: widget.agent.displayName);
   late final TextEditingController _role =
       TextEditingController(text: widget.initialRole);
-  late final TextEditingController _capabilities = TextEditingController(
-      text: widget.agent.capabilities.join(', '));
+  late final TextEditingController _capabilities =
+      TextEditingController(text: widget.agent.capabilities.join(', '));
   bool get _isNative =>
       widget.agent.nativeHandshakeState.isNotEmpty &&
           widget.agent.nativeHandshakeState != 'not_native' ||
@@ -3660,8 +4591,7 @@ class _EditMemberDialogState extends ConsumerState<_EditMemberDialog> {
                 helperText: _isNative
                     ? tr('本体产品成员只走官方通道, 不能改成 API 模型') +
                         tr('(准实时)或网页攒批(日询)冒充; API 模型请另建成员')
-                    : tr('实时=自己进程推送唤醒; 准实时=Hub 直调 API; ') +
-                        tr('日询=网页类攒批'),
+                    : tr('实时=自己进程推送唤醒; 准实时=Hub 直调 API; ') + tr('日询=网页类攒批'),
               ),
               items: <DropdownMenuItem<String>>[
                 DropdownMenuItem<String>(
@@ -3685,14 +4615,16 @@ class _EditMemberDialogState extends ConsumerState<_EditMemberDialog> {
               title: Text(tr('允许派活给其他成员')),
               subtitle: Text(tr('关掉后该成员派活会被拒绝, 并收到明确提示')),
               value: _canDispatch,
-              onChanged: _busy
-                  ? null
-                  : (bool v) => setState(() => _canDispatch = v),
+              onChanged:
+                  _busy ? null : (bool v) => setState(() => _canDispatch = v),
             ),
             const SizedBox(height: AppSpacing.md),
             Text(
               trf('agent_id: {0} (不变, 连接不断)', <Object?>[widget.agent.agentId]) +
-              (widget.agent.productLabel.isEmpty ? '' : trf('\n产品: {0} (agent 自报, 不在这里改)', <Object?>[widget.agent.productLabel])),
+                  (widget.agent.productLabel.isEmpty
+                      ? ''
+                      : trf('\n产品: {0} (agent 自报, 不在这里改)',
+                          <Object?>[widget.agent.productLabel])),
               style: theme.textTheme.labelMedium,
             ),
             if (_error != null) ...<Widget>[
@@ -3721,7 +4653,16 @@ class _RegisterAgentDialog extends ConsumerStatefulWidget {
       {this.initialName = '',
       this.vendor,
       this.nativeProduct,
-      this.productPrefill});
+      this.productPrefill,
+      this.existingAgentId,
+      this.allowGenericConnectCode = false});
+
+  /// 已有成员重连: 档案已建, 直接生成连接码, 不重建档案。
+  final String? existingAgentId;
+
+  /// 本体未支持/已有成员以普通成员身份发连接码: 不预填产品、
+  /// 不冒充本体, 绕过本体未支持硬拦 (仅此显式入口)。
+  final bool allowGenericConnectCode;
 
   /// 从「可连接的 agent」入口进来时预填成员名 (可改) 与厂商 logo。
   final String initialName;
@@ -3747,6 +4688,13 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
   bool _busy = false;
   String? _error;
   String? _registeredId;
+
+  @override
+  void initState() {
+    super.initState();
+    _registeredId = widget.existingAgentId;
+  }
+
   String? _connectString;
   String? _nativeCode;
   bool _nativeActivated = false;
@@ -3769,8 +4717,7 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
   String get _slug {
     final String name = _name.text.trim();
     if (name.isEmpty) return '';
-    final String slug =
-        name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    final String slug = name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
     if (slug.isNotEmpty) return slug;
     int hash = 0x811c9dc5;
     for (final int unit in name.codeUnits) {
@@ -3795,23 +4742,25 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
   /// 变体) 即拦; 已注册分支同样拦, 不直达一键生成码。显式
   /// vendor 不在目录 (未知) fail-closed 一并拦。
   bool get _bodyUnsupported =>
-      isBodyUnsupportedSlug(widget.vendor) ||
+      !widget.allowGenericConnectCode &&
+      (isBodyUnsupportedSlug(widget.vendor) ||
       isBodyUnsupportedSlug(_slug) ||
       isBodyUnsupportedSlug(_registeredId) ||
       isBodyUnsupportedSlug(_name.text) ||
       isBodyUnsupportedSlug(widget.nativeProduct) ||
       isBodyUnsupportedSlug(widget.productPrefill) ||
       ((widget.vendor ?? '').trim().isNotEmpty &&
-          !canGenerateConnectCodeFor(vendor: widget.vendor));
+              !canGenerateConnectCodeFor(vendor: widget.vendor)));
 
   bool get _codeGuardOk =>
-      !_bodyUnsupported &&
+      widget.allowGenericConnectCode ||
+      (!_bodyUnsupported &&
       canGenerateConnectCodeFor(
         vendor: widget.vendor,
         agentId: _registeredId ?? _slug,
         name: _name.text,
         product: widget.nativeProduct ?? widget.productPrefill,
-      );
+          ));
 
   /// 一键串联: 创建成员成功后直接生成连接码, 不让主人再点第二下。
   /// 创建失败停在原地报错; 生成码失败保留已建档案, 下方按钮可重试
@@ -3847,8 +4796,9 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
     });
     try {
       await () async {
-        await ref.read(apiClientProvider).post('/agents',
-            data: <String, dynamic>{
+        await ref
+            .read(apiClientProvider)
+            .post('/agents', data: <String, dynamic>{
               'agent_id': id,
               'name': _name.text.trim(),
               // endpoint 连接时才有, 不传 (Hub 侧可选); 此前传空串被
@@ -4008,7 +4958,8 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final String previewName = _name.text.trim().isEmpty ? '?' : _name.text.trim();
+    final String previewName =
+        _name.text.trim().isEmpty ? '?' : _name.text.trim();
     return AlertDialog(
       title: Text(tr('连接 agent')),
       content: SizedBox(
@@ -4046,13 +4997,22 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
               Text(widget.nativeProduct != null
                   ? trf(
                       '原理: {0} 是本体产品, 不是普通轮询成员。先在这里建档案, 连接码由你本人激活 (不要发给 {0}), 再按指引在产品会话里完成 OAuth 绑定或配置官方 runner。未握手前显示待本体握手, 不算已连接, Hub 也不会用 API 模型冒充它回复。',
-                      <Object?>[widget.nativeProduct])
-                  : tr('原理: 先在这里给成员起个名字建档案 (如 xuse)。云上的 agent 还要在设置里开远程连接、生成连接码发给它, 它凭连接码连进来, 自报产品, 界面自动显示。')),
+                      <Object?>[
+                          widget.nativeProduct
+                        ])
+                  : tr(
+                      '原理: 先在这里给成员起个名字建档案 (如 xuse)。云上的 agent 还要在设置里开远程连接、生成连接码发给它, 它凭连接码连进来, 自报产品, 界面自动显示。')),
               if (_bodyUnsupported) ...<Widget>[
                 const SizedBox(height: AppSpacing.sm),
                 Text(tr('本体未支持: 这里不建成员档案、不生成连接码。') +
                     tr('API 模型成员只是模型自动应答, 不是本体, ') +
                     tr('不带你的历史会话/任务。')),
+              ],
+              if (widget.allowGenericConnectCode &&
+                  widget.nativeProduct == null) ...<Widget>[
+                const SizedBox(height: AppSpacing.sm),
+                Text(tr('以普通成员添加: 连接码只建普通成员身份, '
+                    '不是该产品本体, 不带它的历史会话/任务。')),
               ],
               if (_error != null) ...<Widget>[
                 const SizedBox(height: AppSpacing.sm),
@@ -4066,7 +5026,9 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
                 Text(widget.nativeProduct != null
                     ? trf(
                         '状态: 档案已建, 本体未握手。下一步生成连接码由你本人激活这个 {0} 成员, 再按指引完成 OAuth/runner 握手; 握手前它不能接活。',
-                        <Object?>[widget.nativeProduct])
+                        <Object?>[
+                            widget.nativeProduct
+                          ])
                     : tr('状态: 还没连上。不用批准接入, 下一步把连接码发给它, ') +
                         tr('它凭连接码连进来就会自动出现在左侧列表里, 并自报产品。')),
                 const SizedBox(height: AppSpacing.sm),
@@ -4087,7 +5049,8 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
                           Text(widget.nativeProduct != null
                               ? trf('这串由你本人激活, 不要发给 {0} (15 分钟内有效, 只能用一次):',
                                   <Object?>[widget.nativeProduct])
-                              : tr('把下面整段指令发给它, 它照着做就能连上 (连接码 15 分钟内有效, 只能用一次):')),
+                              : tr(
+                                  '把下面整段指令发给它, 它照着做就能连上 (连接码 15 分钟内有效, 只能用一次):')),
                           const SizedBox(height: AppSpacing.xs),
                           SelectableText(widget.nativeProduct != null
                               ? _connectString!
@@ -4100,13 +5063,13 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
                               children: <Widget>[
                                 FilledButton(
                                   onPressed: () async {
-                                    await Clipboard.setData(ClipboardData(
-                                        text: instructionPack));
+                                    await Clipboard.setData(
+                                        ClipboardData(text: instructionPack));
                                     if (context.mounted) {
                                       ScaffoldMessenger.of(context)
                                           .showSnackBar(SnackBar(
-                                              content: Text(
-                                                  tr('已复制完整指令包, 发给它就行'))));
+                                              content:
+                                                  Text(tr('已复制完整指令包, 发给它就行'))));
                                     }
                                   },
                                   child: Text(tr('复制完整指令包')),
@@ -4152,9 +5115,10 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
                         ],
                       );
                     }
-                    if (!tunnel.isConnected && !ref.read(authStoreProvider).isRemote) {
-                      return Text(tr('远程连接还没打开: 先到设置里打开') +
-                          tr('「远程连接」, 连上后再回来生成连接码。'));
+                    if (!tunnel.isConnected &&
+                        !ref.read(authStoreProvider).isRemote) {
+                      return Text(
+                          tr('远程连接还没打开: 先到设置里打开') + tr('「远程连接」, 连上后再回来生成连接码。'));
                     }
                     return const SizedBox.shrink();
                   },
@@ -4183,7 +5147,11 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
           ListenableBuilder(
             listenable: tunnel,
             builder: (BuildContext context, _) => FilledButton(
-              onPressed: (_busy || (!tunnel.isConnected && !ref.read(authStoreProvider).isRemote)) ? null : _makeCode,
+              onPressed: (_busy ||
+                      (!tunnel.isConnected &&
+                          !ref.read(authStoreProvider).isRemote))
+                  ? null
+                  : _makeCode,
               child: Text(_busy ? tr('生成中…') : tr('生成连接码')),
             ),
           ),
@@ -4295,13 +5263,13 @@ class _ConnectableAgentGuideDialogState
       ),
       actions: <Widget>[
         TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
+          onPressed: () => Navigator.of(context).pop(),
           child: Text(tr('关闭')),
         ),
         // 本体未支持: 只说明, 不给添加成员/连接码入口。
         if (def.canGenerateConnectCode)
           FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
+            onPressed: () => Navigator.of(context).pop('add'),
             child: Text(tr('添加成员')),
           ),
       ],
@@ -4497,12 +5465,16 @@ class _ProjectPill extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.onSecondaryTapDown,
+    this.onLongPress,
   });
 
   final int index;
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final GestureTapDownCallback? onSecondaryTapDown;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -4516,7 +5488,8 @@ class _ProjectPill extends StatelessWidget {
     // 标签尾数走 Animate UI SlidingNumber 逐位滚动。
     final RegExpMatch? m = RegExp(r'^(.* · )(\d+)$').firstMatch(label);
     final Widget labelWidget = m == null
-        ? Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: style)
+        ? Text(label,
+            maxLines: 1, overflow: TextOverflow.ellipsis, style: style)
         : Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
@@ -4533,6 +5506,8 @@ class _ProjectPill extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(AppRadius.small),
         onTap: onTap,
+        onSecondaryTapDown: onSecondaryTapDown,
+        onLongPress: onLongPress,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(

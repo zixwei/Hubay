@@ -26,6 +26,10 @@ class AppTopBar extends StatelessWidget {
     this.sseColor,
     this.leading,
     this.actions,
+    this.onLogoTap,
+    this.onSseTap,
+    this.onOrgTap,
+    this.showWindowToggles = false,
   });
 
   /// 当前页标题 (如 '任务'); 为空时只显示品牌。
@@ -47,6 +51,31 @@ class AppTopBar extends StatelessWidget {
   /// 右侧附加操作 (如主壳的全局搜索按钮), 放在 SSE 胶囊之前。
   final Widget? actions;
 
+  /// 点 logo/Hubay 回工作台 (主壳传; 登录等页不传则不可点)。
+  final VoidCallback? onLogoTap;
+
+  /// 点 SSE 胶囊立即重连 (主壳传 _connectStream)。
+  final VoidCallback? onSseTap;
+
+  /// 点组织名改名 (主壳传改名弹窗; 组织名为空时显占位也可点)。
+  final VoidCallback? onOrgTap;
+
+  /// 窗口置顶/全屏开关 (主壳开; 登录/启动页不开, 免挤顶栏)。
+  final bool showWindowToggles;
+
+  /// 双击顶栏空白区最大化/还原 (与窗口按钮同一 windowManager 路)。
+  static Future<void> toggleMaximize() async {
+    try {
+      if (await windowManager.isMaximized()) {
+        await windowManager.unmaximize();
+      } else {
+        await windowManager.maximize();
+      }
+    } catch (_) {
+      // 非桌面/测试环境无窗口通道: 静默, 不崩界面。
+    }
+  }
+
   /// 顶栏高与窗口按钮同高, 保证右端同线。
   static const double height = WindowControls.height;
 
@@ -61,16 +90,24 @@ class AppTopBar extends StatelessWidget {
       child: Row(
         children: <Widget>[
           if (leading != null) leading!,
-          Expanded(
-            child: DragToMoveArea(
-              child: Padding(
+          Padding(
                 padding: EdgeInsets.only(
                   left: leading == null ? AppSpacing.lg : AppSpacing.xs,
                 ),
                 child: Row(
+              mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     // 新 LOGO 落统一顶栏: 22px 在 32px 顶栏内居中,
                     // 顶栏高 = WindowControls.height, 与窗口按钮同线。
+                InkWell(
+                  key: const Key('top-bar-logo'),
+                  borderRadius: BorderRadius.circular(7),
+                  onTap: onLogoTap,
+                  child: Tooltip(
+                    message: onLogoTap == null ? 'Hubay' : tr('回工作台'),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
                     ClipRRect(
                       borderRadius: BorderRadius.circular(7),
                       child: Image.asset(
@@ -81,7 +118,11 @@ class AppTopBar extends StatelessWidget {
                     ),
                     const SizedBox(width: AppSpacing.sm),
                     Text('Hubay', style: theme.textTheme.labelMedium),
-                    if (org.isNotEmpty) ...<Widget>[
+                      ],
+                    ),
+                  ),
+                ),
+                if (org.isNotEmpty || onOrgTap != null) ...<Widget>[
                       const SizedBox(width: AppSpacing.md),
                       Container(
                         width: 1,
@@ -89,9 +130,15 @@ class AppTopBar extends StatelessWidget {
                         color: theme.dividerColor,
                       ),
                       const SizedBox(width: AppSpacing.md),
-                      Flexible(
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 160),
+                    child: InkWell(
+                      key: const Key('org-name-tap'),
+                      onTap: onOrgTap,
+                      child: Tooltip(
+                        message: onOrgTap == null ? org : tr('点击改组织名'),
                         child: Text(
-                          org,
+                          org.isEmpty ? tr('组织名') : org,
                           key: const Key('org-name'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -104,6 +151,8 @@ class AppTopBar extends StatelessWidget {
                           ),
                         ),
                       ),
+                    ),
+                  ),
                     ],
                     if (title != null && title.isNotEmpty) ...<Widget>[
                       const SizedBox(width: AppSpacing.md),
@@ -113,7 +162,8 @@ class AppTopBar extends StatelessWidget {
                         color: theme.dividerColor,
                       ),
                       const SizedBox(width: AppSpacing.md),
-                      Flexible(
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 140),
                         child: Text(
                           title,
                           maxLines: 1,
@@ -127,11 +177,24 @@ class AppTopBar extends StatelessWidget {
                   ],
                 ),
               ),
+          // 中段空白: 拖动移窗 + 双击最大化/还原。
+          Expanded(
+            child: GestureDetector(
+              key: const Key('top-bar-drag-area'),
+              behavior: HitTestBehavior.opaque,
+              onDoubleTap: toggleMaximize,
+              child: const DragToMoveArea(
+                child: SizedBox(height: height),
+              ),
             ),
           ),
           if (actions != null) actions!,
+          if (showWindowToggles) const _WindowToggleButtons(),
           if (sseLabel != null)
-            SseStatusPill(label: sseLabel!, color: sseColor ?? AppColors.accent),
+            SseStatusPill(
+                label: sseLabel!,
+                color: sseColor ?? AppColors.accent,
+                onTap: onSseTap),
           // 给右上角窗口按钮覆盖层留位: SSE 胶囊常显且不被三按钮遮挡,
           // 左侧与中部 DragToMoveArea 拖拽区不受影响。
           const SizedBox(width: WindowControls.totalWidth + AppSpacing.sm),
@@ -143,16 +206,24 @@ class AppTopBar extends StatelessWidget {
 
 /// SSE 状态胶囊: 状态点 + 'SSE <状态>', 主壳与任务详情共用同一外观。
 class SseStatusPill extends StatelessWidget {
-  const SseStatusPill({super.key, required this.label, required this.color});
+  const SseStatusPill(
+      {super.key, required this.label, required this.color, this.onTap});
 
   final String label;
   final Color color;
+
+  /// 点击立即重连 SSE (主壳传); 不传只展示状态。
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final bool dark = Theme.of(context).brightness == Brightness.dark;
     return Tooltip(
-      message: tr('真实连接状态'),
+      message: onTap == null ? tr('真实连接状态') : tr('点击立即重连'),
+      child: InkWell(
+        key: const Key('sse-status-tap'),
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
       child: Container(
         key: const Key('sse-status-pill'),
         padding: const EdgeInsets.symmetric(
@@ -182,6 +253,83 @@ class SseStatusPill extends StatelessWidget {
           ],
         ),
       ),
+      ),
+    );
+  }
+}
+
+/// 窗口置顶/全屏开关: 状态以 windowManager 为准, 点击翻转;
+/// 非桌面/测试环境拿不到状态时按钮照显, 点击静默失败不崩。
+class _WindowToggleButtons extends StatefulWidget {
+  const _WindowToggleButtons();
+
+  @override
+  State<_WindowToggleButtons> createState() => _WindowToggleButtonsState();
+}
+
+class _WindowToggleButtonsState extends State<_WindowToggleButtons> {
+  bool _alwaysOnTop = false;
+  bool _fullScreen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _sync();
+  }
+
+  Future<void> _sync() async {
+    try {
+      final bool top = await windowManager.isAlwaysOnTop();
+      final bool full = await windowManager.isFullScreen();
+      if (mounted) {
+        setState(() {
+          _alwaysOnTop = top;
+          _fullScreen = full;
+        });
+      }
+    } catch (_) {
+      // 测试环境无窗口通道: 保持默认关。
+    }
+  }
+
+  Future<void> _toggleTop() async {
+    try {
+      await windowManager.setAlwaysOnTop(!await windowManager.isAlwaysOnTop());
+    } catch (_) {}
+    await _sync();
+  }
+
+  Future<void> _toggleFull() async {
+    try {
+      await windowManager.setFullScreen(!await windowManager.isFullScreen());
+    } catch (_) {}
+    await _sync();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        IconButton(
+          key: const Key('window-always-on-top-button'),
+          tooltip: _alwaysOnTop ? tr('取消窗口置顶') : tr('窗口置顶'),
+          iconSize: 18,
+          visualDensity: VisualDensity.compact,
+          color: _alwaysOnTop ? AppColors.accent : null,
+          onPressed: _toggleTop,
+          icon: Icon(_alwaysOnTop ? Icons.push_pin : Icons.push_pin_outlined),
+        ),
+        IconButton(
+          key: const Key('window-fullscreen-button'),
+          tooltip: _fullScreen ? tr('退出全屏') : tr('全屏'),
+          iconSize: 18,
+          visualDensity: VisualDensity.compact,
+          color: _fullScreen ? AppColors.accent : null,
+          onPressed: _toggleFull,
+          icon: Icon(_fullScreen ? Icons.fullscreen_exit : Icons.fullscreen),
+        ),
+      ],
     );
   }
 }

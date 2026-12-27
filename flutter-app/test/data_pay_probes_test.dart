@@ -25,6 +25,12 @@ class _Reader {
         _waiter?.complete();
         _waiter = null;
       },
+      // 客户端拒绝后断开的 reset 不泄漏到 zone 误伤已结束测试。
+      onError: (Object _) {
+        _done = true;
+        _waiter?.complete();
+        _waiter = null;
+      },
     );
   }
 

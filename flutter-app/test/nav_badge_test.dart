@@ -117,10 +117,11 @@ void main() {
     test('nav switch refreshes badges (local markRead/archive/delete)',
         () {
       final String main = File('lib/main.dart').readAsStringSync();
-      expect(main, contains('onDestinationSelected: _selectNav'));
+      // 自定义导航自绘入口: 点击走 _selectNav(pageIndex)。
+      expect(main, contains('_selectNav(entry.pageIndex)'));
       final int start = main.indexOf('void _selectNav');
       expect(start, greaterThanOrEqualTo(0));
-      final String body = main.substring(start, start + 300);
+      final String body = main.substring(start, start + 900);
       expect(body, contains('_refreshBadges()'));
       expect(body, contains('_refreshApprovals()'));
     });
