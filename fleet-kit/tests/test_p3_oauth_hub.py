@@ -351,8 +351,14 @@ def test_endpoints_headers_and_agent_refused(hub, monkeypatch):
 def test_workflow_no_notion_secret_injection():
     workflow = (ROOT / ".github/workflows/flutter-app.yml").read_text(
         encoding="utf-8")
-    assert "NOTION_OAUTH_CLIENT_SECRET" not in workflow
-    assert "secrets.NOTION_OAUTH_CLIENT_SECRET" not in workflow
+    # B-C1: the Notion secret may be referenced ONLY as a known
+    # value for scan assertions; it is never written into
+    # oauth_config.json (notion section client_secret is "").
+    assert 'notion = [ordered]@{ client_id = $env:NOTION_OAUTH_CLIENT_ID; client_secret = "" }' in workflow
+    for line in workflow.splitlines():
+        if "NOTION_OAUTH_CLIENT_SECRET" in line:
+            assert ("secrets.NOTION_OAUTH_CLIENT_SECRET" in line
+                    or "$env:NOTION_OAUTH_CLIENT_SECRET" in line), line
 
 
 # --- secret scanner --------------------------------------------------------
