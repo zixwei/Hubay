@@ -2095,6 +2095,27 @@ def oauth_secret_switch(provider: str, body: OAuthSecretSwitchIn,
     return JSONResponse(result, headers=_OAUTH_NO_STORE)
 
 
+class OAuthSecretRollbackIn(BaseModel):
+    secret: object = None
+
+
+@app.post("/oauth/{provider}/secret-rollback")
+def oauth_secret_rollback(provider: str,
+                          body: OAuthSecretRollbackIn,
+                          auth=Depends(require_tenant_auth)):
+    # B-C7 r2: explicit rollback route; inside the 72h window
+    # only, audited, refused outside (reissue instead).
+    try:
+        result = oauth_service.rollback_secret(
+            provider,
+            body.secret if isinstance(body.secret, str) else "",
+            audit_hook=_oauth_audit_hook(
+                "oauth.secret_rollback", audit.principal(auth)))
+    except oauth_service.OAuthError as exc:
+        raise _oauth_http(exc)
+    return JSONResponse(result, headers=_OAUTH_NO_STORE)
+
+
 @app.post("/oauth/{provider}/refresh")
 def oauth_refresh(provider: str, body: OAuthPasteIn,
                   auth=Depends(require_tenant_auth)):
