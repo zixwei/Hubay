@@ -260,3 +260,25 @@ docs/connectors-youtube.md 或并入 connectors-mail 同级,
   连接器段, notion-oauth, connectors-batch1-comms 例外注,
   oauth-hub-plan 扩四家, cloud-slim-p3 枚举, 新增
   connectors-youtube. 漏一处不验收.
+
+## 7. Clause -> test table (B-TEST, PR465)
+
+| Clause | Mechanism | Named test (red when broken) |
+|---|---|---|
+| C1 secret Hub-only | env-only secret, CI config+artifact known-value scan, gmail/youtube sections, google login exception pinned | test_workflow_no_notion_secret_injection; CI scan steps in flutter-app.yml |
+| C2 state/PKCE/redirect | S256 Google, Notion no PKCE, verbatim redirect, one-time state | test_google_workspace_pkce_s256_offline_readonly; test_p3_oauth_hub state/redirect tests |
+| C3 refresh rotation/replay/revoke | journal+CAS, replay whole-chain revoke + alert audit, disconnect status, fallback never revoked | test_refresh_replay_whole_chain_revocation; test_b_c3_replay_audit_failure_not_swallowed; test_b_c3_disconnect_status_and_fallback_no_revoke; test_b_c3_disconnect_provider_5xx_reported |
+| C4 logical providers | google_workspace/gmail/youtube/notion separate binding/scope/disconnect | test_gmail_independent_binding_same_sub; test_youtube_channel_identity |
+| C5 fallback labelling | paste 24h manual_token, advanced_credential, neither counts connected; unconfigured greyed wording; fill-key collapsed | test_paste_and_advanced_not_connected; test_unconfigured_status_wording; flutter ConnectorConnectDialog oauthConfigured |
+| C6 scope ceiling | pinned scope sets, env cannot widen, granted ceiling at bind+refresh | test_b_c4c6_env_scope_cannot_widen; test_b_c4c6_granted_superset_refused; test_b_c4c6_refresh_scope_superset_refused; test_granted_scope_missing_no_binding |
+| C7 audit + secret switch | audit hooks incl. replay/switch; 72h dual-read hash-only, rollback refused outside window | test_b_c7_secret_switch_window; test_b_c3_replay_audit_failure_not_swallowed |
+| C8 docs 7 places | same-PR doc updates | doc diff in PR465 (7 files) |
+| WIRE | advanced-credential + secret-switch routes, refresh_due scheduler loop | test_b_wire_routes_and_scheduler_registered; test_refresh_due_scan |
+
+Run evidence: `pytest tests/test_oauth_a_class.py
+tests/test_p3_oauth_hub.py -q` -> 128 passed (2026-12-27 ET,
+local venv; CI exact-head must also be green before merge).
+Real-account flow remains UNKNOWN; no "connected" claim.
+Client-side legacy refresh/secret removal: dialog grey/collapse/
+labels landed; full client switch to Hub flow is follow-up,
+legacy local bundles are not uploaded (section 1).
