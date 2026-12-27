@@ -1,4 +1,9 @@
-# DeepSeek 接入判定与 dsh 本体引导
+# DeepSeek Harness 接入判定与 dsh 本体引导
+
+产品名与标: 本入口是 **DeepSeek Harness (黑鲸标)**, 不是 DeepSeek
+chat/API (蓝鲸标), 两标不混用。目录名、vendor 键
+(`deepseek-harness`) 与资产名全标 Harness; 裸 `deepseek` 不映射
+黑鲸, 免得 chat/API 成员顶错标。
 
 核实日期: 2026-12-27 ET。判定口径: 最高指令 (2026-12-16) ——
 适配 agent 本体 (带用户历史会话/任务, 身份/会话恢复/任务同步/
@@ -17,13 +22,18 @@
   (README: open-source agent harness, developer preview,
   compatibility-breaking changes; `npx @deepseek-ai/dsh web`)
 - MCP client 插件: 同仓库 `packages/mcp/mcp-client/README.md`
-- logo: https://github.com/deepseek-ai/DeepSeek-LLM/blob/main/images/logo.svg
-  鲸鱼图标部分渲染为 `flutter-app/assets/vendor/logo-deepseek.png`
+- logo (黑鲸): https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/web/public/icon-512.png
+  官方应用图标原文件 (黑鲸, 核实于 master `a27af8b2`; 同形黑鲸
+  `apps/web/public/favicon.svg` fill `#000`) 直接用作
+  `flutter-app/assets/vendor/logo-deepseek-harness.png`。
+  DeepSeek 蓝鲸标 (DeepSeek-LLM `images/logo.svg`) 是 chat/API 的标,
+  本入口不用。品牌口径见同仓 `BRAND_GUIDELINES.md`: 描述性使用
+  "DeepSeek Harness" 说明关系, 不暗示官方背书/合作/授权。
 
 ## dsh 本体连接引导 (未握手)
 
-1. Agents 页点 DeepSeek 入口, 「添加成员」生成连接码。
-2. 把连接码交给本机 dsh 会话本体 redeem, 自报 DeepSeek 产品,
+1. Agents 页点 DeepSeek Harness 入口, 「添加成员」生成连接码。
+2. 把连接码交给本机 dsh 会话本体 redeem, 自报 DeepSeek Harness 产品,
    连上即 Active, 盯收件箱回复 (heartbeat/inbox/reply 同模板)。
 3. dsh 配置加 MCP 入口 (streamable-http 指向 Hub `/mcp`),
    形态示意 (以 dsh 当版插件 README 为准, preview 期配置会变):

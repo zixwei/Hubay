@@ -8,7 +8,7 @@ void main() {
   test('可连接 agent 目录: 按厂商列出, 指引与形态齐全', () {
     expect(
       connectableAgentCatalog.map((ConnectableAgentDef d) => d.id),
-      <String>['gemini', 'antigravity', 'manus', 'cue', 'grok', 'grok-bot', 'cursor', 'perplexity', 'deepseek', 'claude', 'chatgpt', 'codex', 'muse'],
+      <String>['gemini', 'antigravity', 'manus', 'cue', 'grok', 'grok-bot', 'cursor', 'perplexity', 'deepseek-harness', 'claude', 'chatgpt', 'codex', 'muse'],
     );
     for (final ConnectableAgentDef def in connectableAgentCatalog) {
       expect(def.name, isNotEmpty, reason: def.id);
@@ -98,24 +98,36 @@ void main() {
         <String>{'gemini', 'perplexity'});
     expect(VENDOR_LOGOS['perplexity'],
         'assets/vendor/logo-perplexity.png');
-    // DeepSeek: chat/API 非本体, dsh 本体引导未握手, 不称已适配。
-    expect(connectableAgentById('deepseek')!.vendorLabel, 'DeepSeek');
-    expect(connectableAgentById('deepseek')!.bodyStatus,
+    // DeepSeek Harness (黑鲸) 与 DeepSeek chat/API (蓝鲸) 两标不混用:
+    // 入口名/vendor 键/资产全标 Harness, 裸 DeepSeek 不映射黑鲸。
+    expect(connectableAgentById('deepseek-harness')!.name,
+        'DeepSeek Harness');
+    expect(connectableAgentById('deepseek-harness')!.vendorLabel,
+        'DeepSeek Harness');
+    expect(connectableAgentById('deepseek'), isNull);
+    expect(connectableAgentById('deepseek-harness')!.bodyStatus,
         'body-guide-unverified');
-    expect(connectableAgentById('deepseek')!.nativeOnly, isFalse);
-    expect(connectableAgentById('deepseek')!.form, contains('未握手'));
-    expect(connectableAgentById('deepseek')!.guide,
+    expect(connectableAgentById('deepseek-harness')!.nativeOnly, isFalse);
+    expect(connectableAgentById('deepseek-harness')!.form, contains('未握手'));
+    expect(connectableAgentById('deepseek-harness')!.guide, contains('黑鲸标'));
+    expect(connectableAgentById('deepseek-harness')!.guide, contains('蓝鲸标'));
+    expect(connectableAgentById('deepseek-harness')!.guide,
         contains('chat.deepseek.com'));
-    expect(connectableAgentById('deepseek')!.guide,
+    expect(connectableAgentById('deepseek-harness')!.guide,
         contains('@deepseek-ai/dsh-mcp-client'));
-    expect(connectableAgentById('deepseek')!.guide, contains('UNKNOWN'));
-    expect(connectableAgentById('deepseek')!.guide,
+    expect(connectableAgentById('deepseek-harness')!.guide,
+        contains('UNKNOWN'));
+    expect(connectableAgentById('deepseek-harness')!.guide,
         contains('不称已适配本体'));
-    expect(connectableAgentById('deepseek')!.docPath,
+    expect(connectableAgentById('deepseek-harness')!.docPath,
         'docs/deepseek-connect.md');
-    expect(VENDOR_LOGOS['deepseek'], 'assets/vendor/logo-deepseek.png');
-    expect(vendorKey('DeepSeek Harness'), 'deepseek');
-    expect(vendorKey('dsh'), 'deepseek');
+    expect(VENDOR_LOGOS['deepseek-harness'],
+        'assets/vendor/logo-deepseek-harness.png');
+    expect(VENDOR_LOGOS.containsKey('deepseek'), isFalse);
+    expect(vendorKey('DeepSeek Harness'), 'deepseek-harness');
+    expect(vendorKey('dsh'), 'deepseek-harness');
+    expect(vendorKey('DeepSeek'), isNull);
+    expect(vendorKey('deepseek'), isNull);
     expect(connectableAgentById('claude')!.vendorLabel, 'Anthropic');
     expect(connectableAgentById('claude')!.guide, contains('Claude Code'));
     expect(connectableAgentById('claude')!.guide, contains('.mcp.json'));
