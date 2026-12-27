@@ -143,19 +143,8 @@ CREATE TABLE IF NOT EXISTS connectors (
     updated_at TEXT,
     last_checked_at TEXT,
     last_check_status TEXT NOT NULL DEFAULT '',
-    last_check_error TEXT NOT NULL DEFAULT '',
-    vault_ref TEXT NOT NULL DEFAULT ''
+    last_check_error TEXT NOT NULL DEFAULT ''
 );
-CREATE TABLE IF NOT EXISTS connector_history (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tenant_id TEXT NOT NULL,
-    connector_id TEXT NOT NULL,
-    action TEXT NOT NULL,
-    detail_json TEXT NOT NULL DEFAULT '{}',
-    created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_connector_history_lookup
-    ON connector_history (tenant_id, connector_id, id);
 CREATE TABLE IF NOT EXISTS approvals (
     approval_id TEXT PRIMARY KEY,
     tenant_id TEXT NOT NULL,
@@ -815,15 +804,11 @@ CREATE TABLE IF NOT EXISTS secrets (
     reminded_1d INTEGER NOT NULL DEFAULT 0,
     -- Audit S3: owner metadata / lifecycle. note+tags are plain
     -- owner labels (tags a JSON list); enabled=0 refuses agent
-    -- reads like expiry; deleted_at is the trash (soft delete)
-    -- stamp; version is the current value version (history rows
-    -- in secret_versions); last_accessed_* is the last successful
+    -- reads like expiry; last_accessed_* is the last successful
     -- agent take, by agent_id.
     note TEXT NOT NULL DEFAULT '',
     tags TEXT NOT NULL DEFAULT '[]',
     enabled INTEGER NOT NULL DEFAULT 1,
-    deleted_at TEXT,
-    version INTEGER NOT NULL DEFAULT 1,
     last_accessed_at TEXT,
     last_accessed_by TEXT,
     PRIMARY KEY (tenant_id, name)
@@ -837,19 +822,6 @@ CREATE TABLE IF NOT EXISTS secret_grants (
     -- grant no longer lets that member take the secret.
     expires_at TEXT,
     PRIMARY KEY (tenant_id, name, agent_id)
-);
--- Archived previous values (ciphertext only, same AAD), one row
--- per superseded version, for history + rollback.
-CREATE TABLE IF NOT EXISTS secret_versions (
-    tenant_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    version INTEGER NOT NULL,
-    nonce TEXT NOT NULL,
-    ciphertext TEXT NOT NULL,
-    key_id TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    archived_at TEXT NOT NULL,
-    PRIMARY KEY (tenant_id, name, version)
 );
 CREATE INDEX IF NOT EXISTS idx_secret_grants_agent
     ON secret_grants (tenant_id, agent_id);
@@ -1340,7 +1312,7 @@ def init_db() -> None:
              "ALTER TABLE secrets ADD COLUMN reminded_1d "
              "INTEGER NOT NULL DEFAULT 0"),
             # Audit S3 secret lifecycle columns on stock DBs;
-            # existing rows read as enabled, not trashed, v1.
+            # existing rows read as enabled.
             ("note",
              "ALTER TABLE secrets ADD COLUMN note "
              "TEXT NOT NULL DEFAULT ''"),
@@ -1349,11 +1321,6 @@ def init_db() -> None:
              "TEXT NOT NULL DEFAULT '[]'"),
             ("enabled",
              "ALTER TABLE secrets ADD COLUMN enabled "
-             "INTEGER NOT NULL DEFAULT 1"),
-            ("deleted_at",
-             "ALTER TABLE secrets ADD COLUMN deleted_at TEXT"),
-            ("version",
-             "ALTER TABLE secrets ADD COLUMN version "
              "INTEGER NOT NULL DEFAULT 1"),
             ("last_accessed_at",
              "ALTER TABLE secrets ADD COLUMN last_accessed_at TEXT"),
@@ -1370,8 +1337,7 @@ def init_db() -> None:
         if _grant_cols and "expires_at" not in _grant_cols:
             conn.execute(
                 "ALTER TABLE secret_grants ADD COLUMN expires_at TEXT")
-        # Audit S3 connectors: edit/health/reauth columns on stock DBs.
-        # vault_ref is a secret-vault reference NAME only, never a value.
+        # Audit S3 connectors: edit/health columns on stock DBs.
         connector_cols = {
             r[1]
             for r in conn.execute("PRAGMA table_info(connectors)").fetchall()
@@ -1386,9 +1352,6 @@ def init_db() -> None:
              "TEXT NOT NULL DEFAULT ''"),
             ("last_check_error",
              "ALTER TABLE connectors ADD COLUMN last_check_error "
-             "TEXT NOT NULL DEFAULT ''"),
-            ("vault_ref",
-             "ALTER TABLE connectors ADD COLUMN vault_ref "
              "TEXT NOT NULL DEFAULT ''"),
         ):
             if connector_cols and _col not in connector_cols:
@@ -1654,7 +1617,6 @@ def init_db() -> None:
             ("decision_reason", "TEXT NOT NULL DEFAULT ''"),
             ("assigned_to", "TEXT NOT NULL DEFAULT ''"),
             ("expires_at", "TEXT"),
-            ("quorum_required", "INTEGER NOT NULL DEFAULT 1"),
             ("last_reminded_at", "TEXT"),
             ("reminder_count", "INTEGER NOT NULL DEFAULT 0"),
             ("updated_at", "TEXT"),
@@ -1694,37 +1656,6 @@ def init_db() -> None:
                 ON approval_comments (approval_id, created_at);
             CREATE INDEX IF NOT EXISTS idx_tenant_pk_approval_comments
                 ON approval_comments (tenant_id, comment_id);
-            CREATE TABLE IF NOT EXISTS approval_votes (
-                approval_id TEXT NOT NULL,
-                tenant_id TEXT NOT NULL,
-                voter TEXT NOT NULL,
-                decision TEXT NOT NULL,
-                reason TEXT NOT NULL DEFAULT '',
-                via_delegate TEXT NOT NULL DEFAULT '',
-                created_at TEXT NOT NULL,
-                PRIMARY KEY (approval_id, voter)
-            );
-            CREATE INDEX IF NOT EXISTS idx_tenant_pk_approval_votes
-                ON approval_votes (tenant_id, approval_id, voter);
-            CREATE TABLE IF NOT EXISTS approval_delegates (
-                tenant_id TEXT NOT NULL,
-                delegator TEXT NOT NULL,
-                delegate_agent_id TEXT NOT NULL,
-                expires_at TEXT,
-                created_at TEXT NOT NULL,
-                PRIMARY KEY (tenant_id, delegator, delegate_agent_id)
-            );
-            CREATE TABLE IF NOT EXISTS emergency_stop_state (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                tenant_id TEXT NOT NULL DEFAULT '',
-                active INTEGER NOT NULL DEFAULT 0,
-                set_by TEXT NOT NULL DEFAULT '',
-                reason TEXT NOT NULL DEFAULT '',
-                set_at TEXT,
-                expires_at TEXT
-            );
-            CREATE INDEX IF NOT EXISTS idx_tenant_pk_emergency_stop_state
-                ON emergency_stop_state (tenant_id, id);
             """
         )
         # Agent group access: group_messages records which member sent a
@@ -2897,21 +2828,11 @@ def _insert_tenant_level_hub_event(conn, *, tenant_id, task_id, event_type, payl
     )
 
 
-def _record_connector_history(conn, tenant_id, connector_id, action,
-                              detail, created_at):
-    conn.execute(
-        "INSERT INTO connector_history (tenant_id, connector_id, action,"
-        " detail_json, created_at) VALUES (?,?,?,?,?)",
-        (tenant_id, connector_id, action,
-         json.dumps(detail or {}, sort_keys=True), created_at),
-    )
-
-
-def insert_connector(connector_id, tenant_id, vendor, api_type, protocol_version, sdk_version, connector_version, auth_method, endpoint, test_evidence, known_limits, status, created_at, vault_ref=""):
+def insert_connector(connector_id, tenant_id, vendor, api_type, protocol_version, sdk_version, connector_version, auth_method, endpoint, test_evidence, known_limits, status, created_at):
     with connect() as conn:
         conn.execute(
-            "INSERT INTO connectors (connector_id, tenant_id, vendor, api_type, protocol_version, sdk_version, connector_version, auth_method, endpoint, test_evidence, known_limits, status, created_at, updated_at, vault_ref) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (connector_id, tenant_id, vendor, api_type, protocol_version, sdk_version, connector_version, auth_method, endpoint, test_evidence, known_limits, status, created_at, created_at, vault_ref or ""),
+            "INSERT INTO connectors (connector_id, tenant_id, vendor, api_type, protocol_version, sdk_version, connector_version, auth_method, endpoint, test_evidence, known_limits, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (connector_id, tenant_id, vendor, api_type, protocol_version, sdk_version, connector_version, auth_method, endpoint, test_evidence, known_limits, status, created_at, created_at),
         )
         # PR #51 P2-1: connector.registered in the same transaction.
         _insert_tenant_level_hub_event(
@@ -2919,9 +2840,6 @@ def insert_connector(connector_id, tenant_id, vendor, api_type, protocol_version
             event_type="connector.registered",
             payload={"connector_id": connector_id, "status": status},
         )
-        _record_connector_history(
-            conn, tenant_id, connector_id, "registered",
-            {"status": status}, created_at)
         conn.commit()
 
 
@@ -2966,10 +2884,6 @@ def set_connector_status(connector_id, status, tenant_id=None):
                 event_type="connector.status.changed",
                 payload={"connector_id": connector_id, "from": before["status"], "to": status},
             )
-            from app.messaging import now_iso as _now_iso
-            _record_connector_history(
-                conn, before["tenant_id"], connector_id, "status_changed",
-                {"from": before["status"], "to": status}, _now_iso())
         conn.commit()
         return cur.rowcount > 0
 
@@ -2979,7 +2893,7 @@ def set_connector_status(connector_id, status, tenant_id=None):
 CONNECTOR_EDITABLE_COLUMNS = (
     "vendor", "api_type", "protocol_version", "sdk_version",
     "connector_version", "auth_method", "endpoint", "test_evidence",
-    "known_limits", "vault_ref", "status",
+    "known_limits",
 )
 
 
@@ -3013,9 +2927,8 @@ def search_connectors(tenant_id, q="", status="", vendor="", api_type="",
     return [dict(r) for r in rows], total
 
 
-def update_connector(connector_id, tenant_id, fields, updated_at,
-                     action="updated", detail=None):
-    """Whitelisted partial update + hub event + history, one txn.
+def update_connector(connector_id, tenant_id, fields, updated_at):
+    """Whitelisted partial update + hub event, one txn.
     Returns the updated row, or None when not in this tenant."""
     clean = {k: v for k, v in (fields or {}).items()
              if k in CONNECTOR_EDITABLE_COLUMNS}
@@ -3033,13 +2946,9 @@ def update_connector(connector_id, tenant_id, fields, updated_at,
             return None
         _insert_tenant_level_hub_event(
             conn, tenant_id=tenant_id, task_id=connector_id,
-            event_type=f"connector.{action}",
+            event_type="connector.updated",
             payload={"connector_id": connector_id,
                      "fields": sorted(clean)})
-        _record_connector_history(
-            conn, tenant_id, connector_id, action,
-            detail if detail is not None
-            else {"fields": sorted(clean)}, updated_at)
         row = conn.execute(
             "SELECT * FROM connectors WHERE connector_id = ?"
             " AND tenant_id = ?", (connector_id, tenant_id)).fetchone()
@@ -3047,9 +2956,9 @@ def update_connector(connector_id, tenant_id, fields, updated_at,
     return dict(row) if row else None
 
 
-def delete_connector(connector_id, tenant_id, deleted_at):
-    """Delete one tenant-owned connector; history rows survive so the
-    deletion itself stays auditable. Returns the deleted row or None."""
+def delete_connector(connector_id, tenant_id):
+    """Delete one tenant-owned connector (the connector.deleted hub
+    event keeps it auditable). Returns the deleted row or None."""
     with connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
@@ -3065,8 +2974,6 @@ def delete_connector(connector_id, tenant_id, deleted_at):
             conn, tenant_id=tenant_id, task_id=connector_id,
             event_type="connector.deleted",
             payload={"connector_id": connector_id})
-        _record_connector_history(
-            conn, tenant_id, connector_id, "deleted", {}, deleted_at)
         conn.commit()
     return dict(row)
 
@@ -3089,37 +2996,11 @@ def record_connector_check(connector_id, tenant_id, check_status, error,
             conn, tenant_id=tenant_id, task_id=connector_id,
             event_type="connector.tested",
             payload={"connector_id": connector_id, "ok": check_status == "ok"})
-        _record_connector_history(
-            conn, tenant_id, connector_id, "tested",
-            {"ok": check_status == "ok", "error": error or ""}, checked_at)
         row = conn.execute(
             "SELECT * FROM connectors WHERE connector_id = ?"
             " AND tenant_id = ?", (connector_id, tenant_id)).fetchone()
         conn.commit()
     return dict(row) if row else None
-
-
-def list_connector_history(tenant_id, connector_id, limit=50, offset=0):
-    """Newest-first history page for one connector -> (rows, total)."""
-    with connect() as conn:
-        total = conn.execute(
-            "SELECT COUNT(*) AS n FROM connector_history"
-            " WHERE tenant_id = ? AND connector_id = ?",
-            (tenant_id, connector_id)).fetchone()["n"]
-        rows = conn.execute(
-            "SELECT * FROM connector_history"
-            " WHERE tenant_id = ? AND connector_id = ?"
-            " ORDER BY id DESC LIMIT ? OFFSET ?",
-            (tenant_id, connector_id, limit, offset)).fetchall()
-    out = []
-    for r in rows:
-        item = dict(r)
-        try:
-            item["detail"] = json.loads(item.pop("detail_json") or "{}")
-        except (TypeError, ValueError):
-            item["detail"] = {}
-        out.append(item)
-    return out, total
 
 
 def insert_approval(approval_id, tenant_id, operation, target, requested_by, reason, status, created_at,
@@ -3273,7 +3154,7 @@ def transition_approval_status(approval_id, tenant_id, from_statuses,
     """CAS status move; extra is a {column: value} dict from a fixed
     caller-side whitelist (never request keys). Returns row or None."""
     allowed = {"decision_reason", "decided_by", "decided_at",
-               "assigned_to", "expires_at", "quorum_required",
+               "assigned_to", "expires_at",
                "last_reminded_at", "reminder_count"}
     sets = ["status=?", "updated_at=?"]
     params = [to_status, updated_at]
@@ -3296,8 +3177,8 @@ def transition_approval_status(approval_id, tenant_id, from_statuses,
 
 
 def update_approval_fields(approval_id, tenant_id, updated_at, extra):
-    """Non-status field update (reassign/quorum/remind) on a live row."""
-    allowed = {"assigned_to", "expires_at", "quorum_required",
+    """Non-status field update (reassign/remind) on a live row."""
+    allowed = {"assigned_to", "expires_at",
                "last_reminded_at", "reminder_count", "reviewer_agent_id"}
     sets, params = ["updated_at=?"], [updated_at]
     for col, val in (extra or {}).items():
@@ -3381,66 +3262,6 @@ def list_approval_comments(approval_id, tenant_id):
         return [dict(r) for r in rows]
 
 
-def upsert_approval_vote(approval_id, tenant_id, voter, decision, reason,
-                         via_delegate, created_at):
-    with connect() as conn:
-        conn.execute(
-            "INSERT INTO approval_votes (approval_id, tenant_id, voter, "
-            "decision, reason, via_delegate, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(approval_id, voter) DO UPDATE SET "
-            "decision=excluded.decision, reason=excluded.reason, "
-            "via_delegate=excluded.via_delegate, "
-            "created_at=excluded.created_at",
-            (approval_id, tenant_id, voter, decision, reason,
-             via_delegate, created_at))
-        conn.commit()
-    return list_approval_votes(approval_id, tenant_id)
-
-
-def list_approval_votes(approval_id, tenant_id):
-    with connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM approval_votes WHERE approval_id=? "
-            "AND tenant_id=? ORDER BY created_at, voter",
-            (approval_id, tenant_id)).fetchall()
-        return [dict(r) for r in rows]
-
-
-def upsert_approval_delegate(tenant_id, delegator, delegate_agent_id,
-                             expires_at, created_at):
-    with connect() as conn:
-        conn.execute(
-            "INSERT INTO approval_delegates (tenant_id, delegator, "
-            "delegate_agent_id, expires_at, created_at) "
-            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(tenant_id, delegator, "
-            "delegate_agent_id) DO UPDATE SET "
-            "expires_at=excluded.expires_at",
-            (tenant_id, delegator, delegate_agent_id, expires_at,
-             created_at))
-        conn.commit()
-    return list_approval_delegates(tenant_id)
-
-
-def delete_approval_delegate(tenant_id, delegator, delegate_agent_id):
-    with connect() as conn:
-        cur = conn.execute(
-            "DELETE FROM approval_delegates WHERE tenant_id=? AND "
-            "delegator=? AND delegate_agent_id=?",
-            (tenant_id, delegator, delegate_agent_id))
-        conn.commit()
-        return cur.rowcount > 0
-
-
-def list_approval_delegates(tenant_id):
-    with connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM approval_delegates WHERE tenant_id=? "
-            "ORDER BY delegator, delegate_agent_id",
-            (tenant_id,)).fetchall()
-        return [dict(r) for r in rows]
-
-
 def get_approval_grant_by_id(grant_id, tenant_id):
     with connect() as conn:
         row = conn.execute(
@@ -3483,29 +3304,6 @@ def consume_standing_grant_use(grant_id, tenant_id, now_iso_str):
         return cur.rowcount > 0
 
 
-def get_emergency_stop_state():
-    try:
-        with connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM emergency_stop_state WHERE id=1").fetchone()
-            return dict(row) if row is not None else None
-    except Exception:
-        return None
-
-
-def set_emergency_stop_state(active, set_by, reason, set_at, expires_at):
-    with connect() as conn:
-        conn.execute(
-            "INSERT INTO emergency_stop_state (id, active, set_by, "
-            "reason, set_at, expires_at) VALUES (1, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(id) DO UPDATE SET active=excluded.active, "
-            "set_by=excluded.set_by, reason=excluded.reason, "
-            "set_at=excluded.set_at, expires_at=excluded.expires_at",
-            (1 if active else 0, set_by, reason, set_at, expires_at))
-        conn.commit()
-    return get_emergency_stop_state()
-
-
 def list_agent_key_scopes(tenant_id, agent_id):
     """Non-revoked issued-key scope sets for one agent (raw JSON text
     or None for legacy keys)."""
@@ -3527,7 +3325,6 @@ def update_agent_key_scopes(tenant_id, agent_id, scopes_json):
             (scopes_json, tenant_id, agent_id))
         conn.commit()
         return cur.rowcount
-
 
 
 def _bulk_decide_pending_approvals(operations, status, decided_by,
@@ -3803,7 +3600,6 @@ def set_agent_last_seen(agent_id, last_seen_at, tenant_id=None):
             )
         conn.commit()
         return cur.rowcount > 0
-
 
 
 _LEDGER_STATUS_EVENT = {
@@ -4774,7 +4570,6 @@ def _group_message_row(row):
     return clean_surrogates_deep(d)
 
 
-
 # List-view write hooks: group_chats registers its cache invalidator
 # here so EVERY storage write that can change the group list view
 # (chat row, members, group messages, task mappings, reply messages)
@@ -5424,7 +5219,6 @@ def find_open_group_chat_task(chat_id, agent_id):
             (chat_id, agent_id, agent_id),
         ).fetchone()
     return dict(row) if row else None
-
 
 
 # ---------- task ledger + delivery ACK (realtime step 1) ----------
@@ -7942,7 +7736,7 @@ def delete_shared_file(file_id, tenant_id):
 _SECRET_META_COLS = (
     "tenant_id, name, key_id, created_at, updated_at, validity_days,"
     " expires_at, reminded_7d, reminded_3d, reminded_1d,"
-    " note, tags, enabled, deleted_at, version,"
+    " note, tags, enabled,"
     " last_accessed_at, last_accessed_by")
 
 # Sentinel for upsert_secret: the caller did not mention expiry, so
@@ -7951,8 +7745,7 @@ SECRET_EXPIRY_KEEP = object()
 
 
 def upsert_secret(tenant_id, name, nonce, ciphertext, key_id, now_iso,
-                  agent_ids=None, expiry=SECRET_EXPIRY_KEEP,
-                  archive_previous=False):
+                  agent_ids=None, expiry=SECRET_EXPIRY_KEEP):
     """Insert or replace one secret's ciphertext. Returns True when the
     row is new (created_at set), False on replace (created_at kept).
 
@@ -7972,35 +7765,18 @@ def upsert_secret(tenant_id, name, nonce, ciphertext, key_id, now_iso,
         exists = conn.execute(
             "SELECT * FROM secrets WHERE tenant_id=? AND name=?",
             (tenant_id, name)).fetchone()
-        if exists and archive_previous and exists["deleted_at"]:
-            # A trashed name stays occupied until restore/purge;
-            # writing over it would silently revive the secret.
-            conn.rollback()
-            raise ValueError("secret_in_trash")
         if exists:
-            if archive_previous:
-                # Superseded value -> history, same transaction:
-                # version N archived, current becomes N+1.
-                conn.execute(
-                    "INSERT OR REPLACE INTO secret_versions"
-                    " (tenant_id, name, version, nonce, ciphertext,"
-                    " key_id, created_at, archived_at)"
-                    " VALUES (?,?,?,?,?,?,?,?)",
-                    (tenant_id, name, exists["version"] or 1,
-                     exists["nonce"], exists["ciphertext"],
-                     exists["key_id"], exists["updated_at"], now_iso))
-            _bump = ", version=version+1" if archive_previous else ""
             if expiry is SECRET_EXPIRY_KEEP:
                 conn.execute(
                     "UPDATE secrets SET nonce=?, ciphertext=?, key_id=?,"
-                    f" updated_at=?{_bump} WHERE tenant_id=? AND name=?",
+                    " updated_at=? WHERE tenant_id=? AND name=?",
                     (nonce, ciphertext, key_id, now_iso, tenant_id, name))
             else:
                 validity_days, expires_at = expiry
                 conn.execute(
                     "UPDATE secrets SET nonce=?, ciphertext=?, key_id=?,"
                     " updated_at=?, validity_days=?, expires_at=?,"
-                    f" reminded_7d=0, reminded_3d=0, reminded_1d=0{_bump}"
+                    " reminded_7d=0, reminded_3d=0, reminded_1d=0"
                     " WHERE tenant_id=? AND name=?",
                     (nonce, ciphertext, key_id, now_iso,
                      validity_days, expires_at, tenant_id, name))
@@ -8046,20 +7822,18 @@ def get_secret(tenant_id, name, with_ciphertext=True):
     return dict(row) if row else None
 
 
-def list_secrets(tenant_id, with_ciphertext=False, include_deleted=False):
+def list_secrets(tenant_id, with_ciphertext=False):
     cols = "*" if with_ciphertext else _SECRET_META_COLS
-    trash = "" if include_deleted else " AND deleted_at IS NULL"
     with connect() as conn:
         rows = conn.execute(
-            f"SELECT {cols} FROM secrets WHERE tenant_id=?{trash}"
+            f"SELECT {cols} FROM secrets WHERE tenant_id=?"
             " ORDER BY name",
             (tenant_id,)).fetchall()
     return [dict(r) for r in rows]
 
 
 def delete_secret(tenant_id, name):
-    """Hard-delete the secret, its grants and its version history
-    in one transaction (purge / connector credential delete)."""
+    """Hard-delete the secret and its grants in one transaction."""
     with connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         cur = conn.execute(
@@ -8067,9 +7841,6 @@ def delete_secret(tenant_id, name):
             (tenant_id, name))
         conn.execute(
             "DELETE FROM secret_grants WHERE tenant_id=? AND name=?",
-            (tenant_id, name))
-        conn.execute(
-            "DELETE FROM secret_versions WHERE tenant_id=? AND name=?",
             (tenant_id, name))
         conn.commit()
         return cur.rowcount > 0
@@ -8243,8 +8014,7 @@ def set_secret_grants(tenant_id, name, agent_ids, now_iso):
     with connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         exists = conn.execute(
-            "SELECT 1 FROM secrets WHERE tenant_id=? AND name=?"
-            " AND deleted_at IS NULL",
+            "SELECT 1 FROM secrets WHERE tenant_id=? AND name=?",
             (tenant_id, name)).fetchone()
         if not exists:
             conn.rollback()
@@ -8294,22 +8064,20 @@ def list_all_secret_grants(tenant_id):
     return out
 
 
-
-
 def list_granted_secrets(tenant_id, agent_id):
     with connect() as conn:
         rows = conn.execute(
             "SELECT s.tenant_id, s.name, s.key_id, s.created_at,"
             " s.updated_at, s.validity_days, s.expires_at,"
             " s.reminded_7d, s.reminded_3d, s.reminded_1d,"
-            " s.enabled, s.deleted_at, s.version,"
+            " s.enabled,"
             " g.expires_at AS grant_expires_at,"
             " g.granted_at AS grant_granted_at"
             " FROM secrets s"
             " JOIN secret_grants g"
             "   ON g.tenant_id=s.tenant_id AND g.name=s.name"
             " WHERE s.tenant_id=? AND g.agent_id=?"
-            " AND s.deleted_at IS NULL ORDER BY s.name",
+            " ORDER BY s.name",
             (tenant_id, agent_id)).fetchall()
     return [dict(r) for r in rows]
 
@@ -8372,8 +8140,7 @@ def update_secret_expiry(tenant_id, name, validity_days, expires_at,
         cur = conn.execute(
             "UPDATE secrets SET validity_days=?, expires_at=?,"
             " reminded_7d=0, reminded_3d=0, reminded_1d=0,"
-            " updated_at=? WHERE tenant_id=? AND name=?"
-            " AND deleted_at IS NULL",
+            " updated_at=? WHERE tenant_id=? AND name=?",
             (validity_days, expires_at, now_iso, tenant_id, name))
         conn.commit()
         return cur.rowcount > 0
@@ -8409,14 +8176,10 @@ def claim_secret_expiry_reminders(tenant_id, due):
 
 
 # --- Audit S3 secret lifecycle: metadata / enabled / temp grants /
-# versions / trash / last access. Ciphertext only, as above; every
-# mutator refuses trashed rows (deleted_at set) unless it is the
-# trash operation itself, so a trashed secret is invisible to all
-# normal management paths.
+# last access. Ciphertext only, as above.
 
 def update_secret_metadata(tenant_id, name, note, tags_json, now_iso):
-    """note/tags_json None = leave that field. False when absent
-    or trashed."""
+    """note/tags_json None = leave that field. False when absent."""
     sets, params = [], []
     if note is not None:
         sets.append("note=?")
@@ -8429,7 +8192,7 @@ def update_secret_metadata(tenant_id, name, note, tags_json, now_iso):
     with connect() as conn:
         cur = conn.execute(
             f"UPDATE secrets SET {', '.join(sets)}, updated_at=?"
-            " WHERE tenant_id=? AND name=? AND deleted_at IS NULL",
+            " WHERE tenant_id=? AND name=?",
             (*params, now_iso, tenant_id, name))
         conn.commit()
         return cur.rowcount > 0
@@ -8439,7 +8202,7 @@ def set_secret_enabled(tenant_id, name, enabled, now_iso):
     with connect() as conn:
         cur = conn.execute(
             "UPDATE secrets SET enabled=?, updated_at=?"
-            " WHERE tenant_id=? AND name=? AND deleted_at IS NULL",
+            " WHERE tenant_id=? AND name=?",
             (1 if enabled else 0, now_iso, tenant_id, name))
         conn.commit()
         return cur.rowcount > 0
@@ -8474,12 +8237,11 @@ def set_secret_grant_expiry(tenant_id, name, agent_id, expires_at,
                             now_iso):
     """Add one member's grant, or retime an existing one
     (expires_at None = permanent). granted_at is set on first
-    grant and kept on retime. False when secret absent/trashed."""
+    grant and kept on retime. False when secret absent."""
     with connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         exists = conn.execute(
-            "SELECT 1 FROM secrets WHERE tenant_id=? AND name=?"
-            " AND deleted_at IS NULL",
+            "SELECT 1 FROM secrets WHERE tenant_id=? AND name=?",
             (tenant_id, name)).fetchone()
         if not exists:
             conn.rollback()
@@ -8496,12 +8258,11 @@ def set_secret_grant_expiry(tenant_id, name, agent_id, expires_at,
 
 
 def remove_secret_grant(tenant_id, name, agent_id):
-    """Revoke one member. False when no such grant (or trashed)."""
+    """Revoke one member. False when no such grant."""
     with connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         exists = conn.execute(
-            "SELECT 1 FROM secrets WHERE tenant_id=? AND name=?"
-            " AND deleted_at IS NULL",
+            "SELECT 1 FROM secrets WHERE tenant_id=? AND name=?",
             (tenant_id, name)).fetchone()
         if not exists:
             conn.rollback()
@@ -8522,145 +8283,6 @@ def touch_secret_access(tenant_id, name, agent_id, now_iso):
             " last_accessed_by=? WHERE tenant_id=? AND name=?",
             (now_iso, agent_id, tenant_id, name))
         conn.commit()
-
-
-def list_secret_versions(tenant_id, name, with_ciphertext=False):
-    cols = ("*" if with_ciphertext else
-            "tenant_id, name, version, key_id, created_at, archived_at")
-    with connect() as conn:
-        rows = conn.execute(
-            f"SELECT {cols} FROM secret_versions"
-            " WHERE tenant_id=? AND name=? ORDER BY version DESC",
-            (tenant_id, name)).fetchall()
-    return [dict(r) for r in rows]
-
-
-def get_secret_version(tenant_id, name, version):
-    with connect() as conn:
-        row = conn.execute(
-            "SELECT * FROM secret_versions"
-            " WHERE tenant_id=? AND name=? AND version=?",
-            (tenant_id, name, version)).fetchone()
-    return dict(row) if row else None
-
-
-def list_all_secret_versions(tenant_id):
-    """Every archived version row (ciphertext), for master-key
-    rotation: history must stay decryptable after rotation too."""
-    with connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM secret_versions WHERE tenant_id=?"
-            " ORDER BY name, version",
-            (tenant_id,)).fetchall()
-    return [dict(r) for r in rows]
-
-
-def update_secret_version_ciphertext(tenant_id, name, version, nonce,
-                                     ciphertext, key_id,
-                                     expected_ciphertext=None):
-    with connect() as conn:
-        cur = conn.execute(
-            "UPDATE secret_versions SET nonce=?, ciphertext=?,"
-            " key_id=? WHERE tenant_id=? AND name=? AND version=?"
-            " AND ciphertext=?",
-            (nonce, ciphertext, key_id, tenant_id, name, version,
-             expected_ciphertext))
-        conn.commit()
-        return cur.rowcount > 0
-
-
-def rollback_secret_version(tenant_id, name, nonce, ciphertext, key_id,
-                            now_iso):
-    """Swap the current value for a re-encrypted historical one:
-    the outgoing current value is archived under its version and
-    the restored value becomes version+1, one transaction.
-    Returns the new version, or None when absent/trashed."""
-    with connect() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            "SELECT * FROM secrets WHERE tenant_id=? AND name=?"
-            " AND deleted_at IS NULL",
-            (tenant_id, name)).fetchone()
-        if row is None:
-            conn.rollback()
-            return None
-        conn.execute(
-            "INSERT OR REPLACE INTO secret_versions"
-            " (tenant_id, name, version, nonce, ciphertext, key_id,"
-            " created_at, archived_at) VALUES (?,?,?,?,?,?,?,?)",
-            (tenant_id, name, row["version"] or 1, row["nonce"],
-             row["ciphertext"], row["key_id"], row["updated_at"],
-             now_iso))
-        conn.execute(
-            "UPDATE secrets SET nonce=?, ciphertext=?, key_id=?,"
-            " updated_at=?, version=version+1"
-            " WHERE tenant_id=? AND name=?",
-            (nonce, ciphertext, key_id, now_iso, tenant_id, name))
-        conn.commit()
-        return (row["version"] or 1) + 1
-
-
-def soft_delete_secret(tenant_id, name, now_iso):
-    """Move to trash: row, grants and history stay for restore.
-    False when absent or already trashed."""
-    with connect() as conn:
-        cur = conn.execute(
-            "UPDATE secrets SET deleted_at=?, updated_at=?"
-            " WHERE tenant_id=? AND name=? AND deleted_at IS NULL",
-            (now_iso, now_iso, tenant_id, name))
-        conn.commit()
-        return cur.rowcount > 0
-
-
-def list_trashed_secrets(tenant_id):
-    with connect() as conn:
-        rows = conn.execute(
-            f"SELECT {_SECRET_META_COLS} FROM secrets"
-            " WHERE tenant_id=? AND deleted_at IS NOT NULL"
-            " ORDER BY deleted_at DESC, name",
-            (tenant_id,)).fetchall()
-    return [dict(r) for r in rows]
-
-
-def restore_secret(tenant_id, name, now_iso):
-    """Trash -> active, grants/history/enabled as they were.
-    False when absent or not trashed."""
-    with connect() as conn:
-        cur = conn.execute(
-            "UPDATE secrets SET deleted_at=NULL, updated_at=?"
-            " WHERE tenant_id=? AND name=? AND deleted_at IS NOT NULL",
-            (now_iso, tenant_id, name))
-        conn.commit()
-        return cur.rowcount > 0
-
-
-def purge_secret(tenant_id, name):
-    """Permanent delete, trash only: 'purged', 'not_in_trash'
-    (still active -- purge must not bypass the trash), or
-    'not_found'."""
-    with connect() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            "SELECT deleted_at FROM secrets"
-            " WHERE tenant_id=? AND name=?",
-            (tenant_id, name)).fetchone()
-        if row is None:
-            conn.rollback()
-            return "not_found"
-        if not row["deleted_at"]:
-            conn.rollback()
-            return "not_in_trash"
-        conn.execute(
-            "DELETE FROM secrets WHERE tenant_id=? AND name=?",
-            (tenant_id, name))
-        conn.execute(
-            "DELETE FROM secret_grants WHERE tenant_id=? AND name=?",
-            (tenant_id, name))
-        conn.execute(
-            "DELETE FROM secret_versions WHERE tenant_id=? AND name=?",
-            (tenant_id, name))
-        conn.commit()
-        return "purged"
 
 
 def search_task_messages(tenant_id, pattern, participant_agent_id=None,
