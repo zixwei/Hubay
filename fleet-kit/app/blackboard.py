@@ -397,6 +397,102 @@ def set_pinned_with_auth(
     return updated
 
 
+def _writable_post(tenant_id: str, post_id: str, actor: str) -> dict:
+    """Existing post the actor may edit/delete: tenant-scoped 404
+    (cross-tenant id indistinguishable), owner-or-author 403 (same
+    rule as pin), archived project read-only 409."""
+    existing = db.get_blackboard_post(tenant_id, post_id)
+    if existing is None:
+        raise HTTPException(status_code=404,
+                            detail="blackboard post not found")
+    if actor != "owner" and existing.get("author") != actor:
+        raise HTTPException(
+            status_code=403,
+            detail="only the owner or post author may edit or delete "
+                   "this post",
+        )
+    project_id = existing.get("project_id")
+    if project_id:
+        proj = db.get_project(tenant_id, project_id)
+        if proj is not None and proj.get("archived"):
+            raise HTTPException(
+                status_code=409,
+                detail="project is archived and read-only")
+    return existing
+
+
+def update_post_with_auth(
+    tenant_id: str,
+    post_id: str,
+    *,
+    actor: str,
+    title: str | None = None,
+    content: str | None = None,
+    kind: str | None = None,
+) -> dict:
+    _writable_post(tenant_id, post_id, actor)
+    fields: dict = {}
+    if title is not None:
+        clean_title = clean_surrogates(title).strip()
+        if len(clean_title) > MAX_TITLE_LEN:
+            raise HTTPException(
+                status_code=400,
+                detail=f"title exceeds maximum length of "
+                       f"{MAX_TITLE_LEN} characters")
+        fields["title"] = clean_title
+    if content is not None:
+        clean_content = clean_surrogates(content).strip()
+        if not clean_content:
+            raise HTTPException(status_code=400,
+                                detail="content is required")
+        if len(clean_content) > MAX_CONTENT_LEN:
+            raise HTTPException(
+                status_code=400,
+                detail=f"content exceeds maximum length of "
+                       f"{MAX_CONTENT_LEN} characters")
+        fields["content"] = clean_content
+    if kind is not None:
+        clean_kind = clean_surrogates(kind).strip()
+        if clean_kind not in VALID_KINDS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"kind must be one of {', '.join(VALID_KINDS)}")
+        if clean_kind == "rule" and actor != "owner":
+            raise HTTPException(
+                status_code=403,
+                detail="only the owner may post kind='rule' "
+                       "blackboard entries")
+        fields["kind"] = clean_kind
+    if not fields:
+        raise HTTPException(
+            status_code=400,
+            detail="nothing to update: pass title, content or kind")
+    updated = db.update_blackboard_post(tenant_id, post_id, fields)
+    if updated is None:
+        raise HTTPException(status_code=404,
+                            detail="blackboard post not found")
+    audit.record(
+        tenant_id, "blackboard.update", post_id,
+        {"post_id": post_id, "changed_fields": sorted(fields),
+         "actor": actor, "principal": _principal_for(actor)})
+    return updated
+
+
+def delete_post_with_auth(tenant_id: str, post_id: str, *,
+                          actor: str) -> dict:
+    _writable_post(tenant_id, post_id, actor)
+    deleted = db.delete_blackboard_post(tenant_id, post_id)
+    if deleted is None:
+        raise HTTPException(status_code=404,
+                            detail="blackboard post not found")
+    audit.record(
+        tenant_id, "blackboard.delete", post_id,
+        {"post_id": post_id, "kind": deleted.get("kind"),
+         "author": deleted.get("author"), "actor": actor,
+         "principal": _principal_for(actor)})
+    return {"deleted": True, "post_id": post_id}
+
+
 def _split_board_zones(posts: list[dict]) -> tuple[list[dict], list[dict]]:
     """Split blackboard posts into two zones:
     1) consensus_progress: rules, shared facts, consensus, project progress & handoff notes
@@ -522,6 +618,12 @@ class BlackboardPinIn(BaseModel):
     pinned: bool = True
 
 
+class BlackboardPatchIn(BaseModel):
+    title: str | None = None
+    content: str | None = None
+    kind: str | None = None
+
+
 @router.post("/blackboard")
 def create_blackboard_post(
     body: BlackboardPostIn,
@@ -596,6 +698,27 @@ def pin_blackboard_post(
     return set_pinned_with_auth(
         auth["tenant_id"], post_id, body.pinned, actor=actor
     )
+
+
+@router.patch("/blackboard/{post_id}")
+def update_blackboard_post(
+    post_id: str,
+    body: BlackboardPatchIn,
+    auth=Depends(_require_api_or_bearer),
+):
+    actor = auth.get("agent_id") or "owner"
+    return update_post_with_auth(
+        auth["tenant_id"], post_id, actor=actor,
+        title=body.title, content=body.content, kind=body.kind)
+
+
+@router.delete("/blackboard/{post_id}")
+def delete_blackboard_post(
+    post_id: str,
+    auth=Depends(_require_api_or_bearer),
+):
+    actor = auth.get("agent_id") or "owner"
+    return delete_post_with_auth(auth["tenant_id"], post_id, actor=actor)
 
 
 @router.get("/classroom/brief")

@@ -96,6 +96,9 @@ const Map<String, dynamic> kDefaultPrefs = <String, dynamic>{
   'sound': false,
   'autoUpdate': true,
   'remoteTunnel': false,
+  // 导航自定义: 顺序/隐藏的入口 id 逗号串 (空=默认全显)。
+  'navOrder': '',
+  'navHidden': '',
 };
 
 /// 类型安全读字符串偏好: 非字符串 (坏存储/旧版本写错类型) 一律
@@ -1344,17 +1347,37 @@ class MainShell extends ConsumerStatefulWidget {
 class _MainShellState extends ConsumerState<MainShell> {
   static const int _approvalsNavIndex = 2;
   static List<_NavEntry> get _entries => <_NavEntry>[
-    _NavEntry(label: tr('工作台'), icon: Icons.forum_outlined),
-    _NavEntry(label: tr('任务'), icon: Icons.checklist_outlined),
-    _NavEntry(label: tr('权限'), icon: Icons.front_hand_outlined),
+    _NavEntry(
+        id: 'agents',
+        pageIndex: 0,
+        label: tr('工作台'),
+        icon: Icons.forum_outlined),
+    _NavEntry(
+        id: 'tasks',
+        pageIndex: 1,
+        label: tr('任务'),
+        icon: Icons.checklist_outlined),
+    _NavEntry(
+        id: 'approvals',
+        pageIndex: 2,
+        label: tr('权限'),
+        icon: Icons.front_hand_outlined),
     // 账本入口已删 (预算/流水/审计/推送健康/成本汇总不再可见);
     // 后端数据与账本页代码保留, 只是导航不可达。
-    _NavEntry(label: tr('存储'), icon: Icons.folder_copy_outlined),
+    _NavEntry(
+        id: 'assets',
+        pageIndex: 3,
+        label: tr('存储'),
+        icon: Icons.folder_copy_outlined),
     // 合并版导航 (2026-12-18 用户定): 主页只剩 5 个入口。队员
     // 名单管理并入工作台, 连接器改名工具 (工具不会回复, 只能被
     // 队员调用), 不设模型入口 (Hubay 不支持任何模型, 模型是
     // 队员属性), 搜索走顶栏, 记忆在资源页签里。
-    _NavEntry(label: tr('连接器'), icon: Icons.electrical_services_outlined),
+    _NavEntry(
+        id: 'connectors',
+        pageIndex: 4,
+        label: tr('连接器'),
+        icon: Icons.electrical_services_outlined),
   ];
 
   late int _selectedIndex;
@@ -1514,9 +1537,232 @@ class _MainShellState extends ConsumerState<MainShell> {
     });
   }
 
+  List<String> get _navOrderIds {
+    final List<String> saved = prefString(appPrefs.value, 'navOrder')
+        .split(',')
+        .where((String s) => s.isNotEmpty)
+        .toList();
+    final List<String> all = _entries.map((_NavEntry e) => e.id).toList();
+    return <String>[
+      ...saved.where(all.contains),
+      ...all.where((String id) => !saved.contains(id)),
+    ];
+  }
+
+  Set<String> get _navHiddenIds => prefString(appPrefs.value, 'navHidden')
+      .split(',')
+      .where((String s) => s.isNotEmpty)
+      .toSet();
+
+  /// 可见导航 (自定义顺序 - 隐藏); 全藏时回退全显, 不留空栏。
+  List<_NavEntry> get _visibleEntries {
+    final Set<String> hidden = _navHiddenIds;
+    final Map<String, _NavEntry> byId = <String, _NavEntry>{
+      for (final _NavEntry e in _entries) e.id: e,
+    };
+    final List<_NavEntry> visible = <_NavEntry>[
+      for (final String id in _navOrderIds)
+        if (!hidden.contains(id) && byId[id] != null) byId[id]!,
+    ];
+    return visible.isEmpty ? _entries : visible;
+  }
+
+  Future<void> _saveNavPrefs(
+      {List<String>? order, Set<String>? hidden}) async {
+    try {
+      if (order != null) await updatePref('navOrder', order.join(','));
+      if (hidden != null) {
+        await updatePref('navHidden', hidden.join(','));
+      }
+    } catch (_) {
+      showGlobalError(tr('保存导航设置失败'));
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _moveNav(String id, int delta) async {
+    final List<String> order = _navOrderIds;
+    final int i = order.indexOf(id);
+    final int j = i + delta;
+    if (i < 0 || j < 0 || j >= order.length) return;
+    order.insert(j, order.removeAt(i));
+    await _saveNavPrefs(order: order);
+  }
+
+  Future<void> _toggleNavHidden(_NavEntry entry) async {
+    final Set<String> hidden = _navHiddenIds;
+    if (hidden.contains(entry.id)) {
+      hidden.remove(entry.id);
+    } else {
+      if (_visibleEntries.length <= 1) {
+        showGlobalError(tr('至少保留一个导航入口'));
+        return;
+      }
+      hidden.add(entry.id);
+      if (_selectedIndex == entry.pageIndex) {
+        final _NavEntry next = _visibleEntries
+            .firstWhere((_NavEntry e) => e.id != entry.id);
+        _selectNav(next.pageIndex);
+      }
+    }
+    await _saveNavPrefs(hidden: hidden);
+  }
+
+  /// 导航右键菜单: 上移/下移/隐藏/自定义显隐/恢复默认。
+  Future<void> _showNavMenu(_NavEntry entry, Offset position) async {
+    final RenderBox overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final String? choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        position & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(value: 'up', child: Text(tr('上移'))),
+        PopupMenuItem<String>(value: 'down', child: Text(tr('下移'))),
+        PopupMenuItem<String>(
+            value: 'hide', child: Text(tr('隐藏此入口'))),
+        PopupMenuItem<String>(
+            value: 'custom', child: Text(tr('自定义导航…'))),
+        PopupMenuItem<String>(
+            value: 'reset', child: Text(tr('恢复默认导航'))),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'up') await _moveNav(entry.id, -1);
+    if (choice == 'down') await _moveNav(entry.id, 1);
+    if (choice == 'hide') await _toggleNavHidden(entry);
+    if (choice == 'custom') await _customizeNav();
+    if (choice == 'reset') {
+      await _saveNavPrefs(order: <String>[], hidden: <String>{});
+    }
+  }
+
+  Future<void> _customizeNav() async {
+    Set<String> hidden = _navHiddenIds;
+    final Set<String>? result = await showDialog<Set<String>>(
+      context: context,
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext ctx, StateSetter setLocal) => AlertDialog(
+          title: Text(tr('自定义导航')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              for (final String id in _navOrderIds)
+                CheckboxListTile(
+                  dense: true,
+                  title: Text(_entries
+                      .firstWhere((_NavEntry e) => e.id == id)
+                      .label),
+                  value: !hidden.contains(id),
+                  onChanged: (bool? v) => setLocal(() {
+                    if (v == true) {
+                      hidden.remove(id);
+                    } else if (hidden.length < _entries.length - 1) {
+                      hidden.add(id);
+                    }
+                  }),
+                ),
+              Text(tr('拖动左侧入口可排序, 右键入口也可上移/下移/隐藏。'),
+                  style: Theme.of(ctx).textTheme.labelMedium),
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: Text(tr('取消'))),
+            FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(hidden),
+                child: Text(tr('保存'))),
+          ],
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    await _saveNavPrefs(hidden: result);
+    if (!_visibleEntries
+        .any((_NavEntry e) => e.pageIndex == _selectedIndex)) {
+      _selectNav(_visibleEntries.first.pageIndex);
+    }
+  }
+
+  void _goWorkbench() {
+    if (_navHiddenIds.contains('agents')) {
+      unawaited(_saveNavPrefs(
+          hidden: _navHiddenIds..remove('agents')));
+    }
+    _selectNav(0);
+  }
+
+  void _reconnectSse() {
+    _connectStream();
+    _refreshBadges();
+    _refreshApprovals();
+    showGlobalError(tr('正在重连实时连接…'));
+  }
+
+  Future<void> _renameOrg() async {
+    final TextEditingController ctrl = TextEditingController(
+        text: prefString(appPrefs.value, 'displayName'));
+    final String? next = await showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(tr('组织名')),
+        content: TextField(
+          key: const Key('org-rename-field'),
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(hintText: tr('给你的 agent 组织起个名字')),
+          onSubmitted: (String v) => Navigator.of(ctx).pop(v.trim()),
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(tr('取消'))),
+          FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+              child: Text(tr('保存'))),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (next == null || !mounted) return;
+    try {
+      await updatePref('displayName', next);
+      if (mounted) setState(() {});
+    } catch (_) {
+      showGlobalError(tr('保存组织名失败'));
+    }
+  }
+
+  void _selectVisibleNav(int visibleIndex) {
+    final List<_NavEntry> visible = _visibleEntries;
+    if (visibleIndex < 0 || visibleIndex >= visible.length) return;
+    _selectNav(visible[visibleIndex].pageIndex);
+  }
+
+  void _cycleNav(int delta) {
+    final List<_NavEntry> visible = _visibleEntries;
+    int i = visible
+        .indexWhere((_NavEntry e) => e.pageIndex == _selectedIndex);
+    if (i < 0) i = 0;
+    _selectNav(
+        visible[(i + delta) % visible.length].pageIndex);
+  }
+
   /// 导航切换刷新角标: 本地 markRead/markUnread/归档/删除不发
   /// SSE 事件, 切页时对齐计数作兜底, 不挂旧数。
   void _selectNav(int index) {
+    // 目标被自定义隐藏时先恢复显示 (通知/顶栏入口跳页不落空)。
+    final String? targetId = _entries
+        .where((_NavEntry e) => e.pageIndex == index)
+        .map((_NavEntry e) => e.id)
+        .firstOrNull;
+    if (targetId != null && _navHiddenIds.contains(targetId)) {
+      unawaited(
+          _saveNavPrefs(hidden: _navHiddenIds..remove(targetId)));
+    }
     // 切回保活页代际+1 静默重拉 (B-FRESH); 角标兜底 15s 节流。
     setState(() {
       if (index != _selectedIndex) _visitGenerations[index]++;
@@ -1782,7 +2028,34 @@ class _MainShellState extends ConsumerState<MainShell> {
 () => AdminHubPage(visitGeneration: _visitGenerations[4]),
       ],
     );
-    return Scaffold(
+    // 快捷键切页: Ctrl+1..5 按可见导航序, Ctrl+Tab/Shift+Tab
+    // 循环, F11 全屏。文本框里 Ctrl+数字不冲突打字。
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.digit1, control: true):
+            () => _selectVisibleNav(0),
+        const SingleActivator(LogicalKeyboardKey.digit2, control: true):
+            () => _selectVisibleNav(1),
+        const SingleActivator(LogicalKeyboardKey.digit3, control: true):
+            () => _selectVisibleNav(2),
+        const SingleActivator(LogicalKeyboardKey.digit4, control: true):
+            () => _selectVisibleNav(3),
+        const SingleActivator(LogicalKeyboardKey.digit5, control: true):
+            () => _selectVisibleNav(4),
+        const SingleActivator(LogicalKeyboardKey.tab, control: true):
+            () => _cycleNav(1),
+        const SingleActivator(LogicalKeyboardKey.tab,
+            control: true, shift: true): () => _cycleNav(-1),
+        const SingleActivator(LogicalKeyboardKey.f11): () async {
+          try {
+            await windowManager
+                .setFullScreen(!await windowManager.isFullScreen());
+          } catch (_) {}
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
       backgroundColor: Colors.transparent,
       body: Stack(
         children: <Widget>[
@@ -1807,6 +2080,10 @@ class _MainShellState extends ConsumerState<MainShell> {
                         prefString(appPrefs.value, 'displayName'),
                     sseLabel: label,
                     sseColor: color,
+                    onLogoTap: _goWorkbench,
+                    onSseTap: _reconnectSse,
+                    onOrgTap: _renameOrg,
+                    showWindowToggles: true,
                     // 全局搜索入口放顶栏: 左侧栏在最小窗口高 (630) 下
                     // 塞不下第 8 个目的地 (实测溢出约 62px), 顶栏按钮
                     // 任何页面都能点, 才是全局入口。
@@ -1881,71 +2158,175 @@ class _MainShellState extends ConsumerState<MainShell> {
               Expanded(
                 child: Row(
                   children: <Widget>[
-                    NavigationRail(
-                      // 放宽到 Hub 状态文字能完整显示, 不截断成省略号。
-                      minWidth: 92,
-                      backgroundColor: Colors.transparent,
-                      selectedIndex: _selectedIndex,
-                      onDestinationSelected: _selectNav,
-                      labelType: NavigationRailLabelType.all,
-                      destinations: <NavigationRailDestination>[
-                        for (int i = 0; i < _entries.length; i++)
-                          NavigationRailDestination(
-                            // 未读/待办/待批准: 图标右上角小标计数
-                            // (2026-12-19 用户定), 0 隐藏, 99+ 封顶,
-                            // 深色灰标 / 浅色红标 (见 NavCountBadge)。
-                            icon: NavCountBadge(
-                              count: _badgeCountFor(i),
-                              child: _navIcon(_entries[i]),
-                            ),
-                            label: Text(_entries[i].label,
-                                maxLines: 1, overflow: TextOverflow.ellipsis),
-                          ),
-                      ],
-                      trailing: Expanded(
-                        child: Align(
-                          alignment: Alignment.bottomCenter,
-                          child: Padding(
-                            padding: const EdgeInsets.only(bottom: AppSpacing.lg),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                ListenableBuilder(
-                                  listenable: loginController,
-                                  builder: (BuildContext context, Widget? child) {
-                                    final LoginIdentity? identity =
-                                        loginController.identity;
-                                    return Tooltip(
-                                      message: identity == null
-                                          ? tr('未登录 (本地模式)')
-                                          : (identity.maskedEmail.isEmpty
-                                              ? tr('已用 Google 登录')
-                                              : identity.maskedEmail),
-                                      child: InkWell(
-                                        customBorder: const CircleBorder(),
-                                        onTap: _openSettings,
-                                        child: AccountAvatar(
-                                          initial: identity?.avatarInitial,
-                                          imageUrl: identity?.avatarUrl,
-                                          imageBytes: identity?.avatarBytes,
-                                          radius: 14,
-                                        ),
+                    // 自定义导航栏: 拖动排序 + 右键上移/下移/隐藏/
+                    // 自定义显隐, 顺序与隐藏存 prefs; Ctrl+1..5 切页。
+                    SizedBox(
+                      width: 92,
+                      child: Column(
+                        children: <Widget>[
+                          ReorderableListView.builder(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            buildDefaultDragHandles: false,
+                            itemCount: _visibleEntries.length,
+                            onReorder: (int oldIndex, int newIndex) {
+                              final List<_NavEntry> visible =
+                                  _visibleEntries;
+                              int target = newIndex;
+                              if (target > oldIndex) target -= 1;
+                              if (target == oldIndex) return;
+                              final List<String> visibleIds = visible
+                                  .map((_NavEntry e) => e.id)
+                                  .toList();
+                              final String moved =
+                                  visibleIds.removeAt(oldIndex);
+                              visibleIds.insert(
+                                  target.clamp(0, visibleIds.length),
+                                  moved);
+                              // 并回完整顺序: 隐藏项位置不动。
+                              final Set<String> vis =
+                                  visibleIds.toSet();
+                              int next = 0;
+                              final List<String> full = <String>[
+                                for (final String id in _navOrderIds)
+                                  if (vis.contains(id))
+                                    visibleIds[next++]
+                                  else
+                                    id,
+                              ];
+                              unawaited(_saveNavPrefs(order: full));
+                            },
+                            itemBuilder:
+                                (BuildContext context, int i) {
+                              final _NavEntry entry =
+                                  _visibleEntries[i];
+                              final bool selected =
+                                  entry.pageIndex == _selectedIndex;
+                              return ReorderableDragStartListener(
+                                key: Key('nav-entry-${entry.id}'),
+                                index: i,
+                                child: Tooltip(
+                                  message:
+                                      '${entry.label} (Ctrl+${i + 1})',
+                                  child: InkWell(
+                                    borderRadius:
+                                        BorderRadius.circular(12),
+                                    onTap: () =>
+                                        _selectNav(entry.pageIndex),
+                                    onSecondaryTapDown:
+                                        (TapDownDetails d) =>
+                                            _showNavMenu(
+                                                entry, d.globalPosition),
+                                    onLongPress: () => _showNavMenu(
+                                        entry,
+                                        MediaQuery.of(context)
+                                            .size
+                                            .center(Offset.zero)),
+                                    child: Container(
+                                      margin: const EdgeInsets
+                                          .symmetric(
+                                          horizontal: 8, vertical: 2),
+                                      padding: const EdgeInsets
+                                          .symmetric(vertical: 8),
+                                      decoration: BoxDecoration(
+                                        color: selected
+                                            ? AppColors.accentMuted
+                                            : Colors.transparent,
+                                        borderRadius:
+                                            BorderRadius.circular(12),
                                       ),
-                                    );
-                                  },
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: <Widget>[
+                                          NavCountBadge(
+                                            count: _badgeCountFor(
+                                                entry.pageIndex),
+                                            child: Icon(entry.icon,
+                                                color: selected
+                                                    ? AppColors.accent
+                                                    : null),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(entry.label,
+                                              maxLines: 1,
+                                              overflow:
+                                                  TextOverflow.ellipsis,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .labelMedium
+                                                  ?.copyWith(
+                                                    color: selected
+                                                        ? AppColors
+                                                            .accent
+                                                        : null,
+                                                    fontWeight: selected
+                                                        ? FontWeight.w700
+                                                        : null,
+                                                  )),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                                const SizedBox(height: AppSpacing.sm),
-                                _HubStatusLine(status: _status),
-                                const SizedBox(height: AppSpacing.sm),
-                                IconButton(
-                                  tooltip: tr('设置'),
-                                  onPressed: _openSettings,
-                                  icon: const Icon(Icons.settings_outlined),
+                              );
+                            },
+                          ),
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.bottomCenter,
+                              child: Padding(
+                                padding: const EdgeInsets.only(
+                                    bottom: AppSpacing.lg),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    ListenableBuilder(
+                                      listenable: loginController,
+                                      builder: (BuildContext context,
+                                          Widget? child) {
+                                        final LoginIdentity? identity =
+                                            loginController.identity;
+                                        return Tooltip(
+                                          message: identity == null
+                                              ? tr('未登录 (本地模式)')
+                                              : (identity
+                                                      .maskedEmail.isEmpty
+                                                  ? tr('已用 Google 登录')
+                                                  : identity.maskedEmail),
+                                          child: InkWell(
+                                            customBorder:
+                                                const CircleBorder(),
+                                            onTap: _openSettings,
+                                            child: AccountAvatar(
+                                              initial:
+                                                  identity?.avatarInitial,
+                                              imageUrl:
+                                                  identity?.avatarUrl,
+                                              imageBytes:
+                                                  identity?.avatarBytes,
+                                              radius: 14,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                    const SizedBox(
+                                        height: AppSpacing.sm),
+                                    _HubStatusLine(status: _status),
+                                    const SizedBox(
+                                        height: AppSpacing.sm),
+                                    IconButton(
+                                      tooltip: tr('设置'),
+                                      onPressed: _openSettings,
+                                      icon: const Icon(
+                                          Icons.settings_outlined),
+                                    ),
+                                  ],
                                 ),
-                              ],
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ),
                     ),
                     Expanded(child: page),
@@ -1955,6 +2336,8 @@ class _MainShellState extends ConsumerState<MainShell> {
             ],
           ),
         ],
+      ),
+        ),
       ),
     );
   }
@@ -3767,13 +4150,20 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
 }
 
 class _NavEntry {
-  const _NavEntry({required this.label, required this.icon});
+  const _NavEntry(
+      {required this.id,
+      required this.pageIndex,
+      required this.label,
+      required this.icon});
 
+  /// 稳定 id (导航顺序/显隐持久化用), 不随语言/排序变。
+  final String id;
+
+  /// LazyKeepAliveStack 页序 (固定), 与导航显示序无关。
+  final int pageIndex;
   final String label;
   final IconData icon;
 }
-
-Widget _navIcon(_NavEntry entry) => Icon(entry.icon);
 
 class _ZhHansMaterialLocalizationsDelegate
     extends LocalizationsDelegate<MaterialLocalizations> {

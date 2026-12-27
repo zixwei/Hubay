@@ -286,6 +286,23 @@ def download_path(tenant_id, file_id):
     return row, path
 
 
+def rename_file(tenant_id, file_id, raw_name):
+    """Rename display metadata only (bytes/storage_name untouched).
+    Same name rules as upload: sanitized, extension allowlist; a web
+    material keeps its .url suffix. 404 cross-tenant/unknown."""
+    row = get_file(tenant_id, file_id)
+    name = sanitize_filename(raw_name)
+    if row.get("source_url"):
+        if not name.lower().endswith(".url"):
+            name = f"{name}.url"
+    else:
+        check_extension(name)
+    updated = storage.rename_shared_file(file_id, tenant_id, name)
+    if updated is None:
+        raise FileLibraryError(404, "文件不存在或不属于当前租户")
+    return public(updated)
+
+
 def delete_file(tenant_id, file_id):
     """Remove metadata + bytes. Returns the deleted public metadata."""
     row = storage.delete_shared_file(file_id, tenant_id)

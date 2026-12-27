@@ -31,11 +31,46 @@ const String kOctopusSyncProtocol = '2';
 /// /bootstrap 首屏快照: 任一分区可为 null (服务端降级或形状
 /// 不对), 调用方对 null 分区回退单端点。
 class BootstrapSnapshot {
-  const BootstrapSnapshot({this.agents, this.tasks, this.groupChats, this.needsYou});
+  const BootstrapSnapshot(
+      {this.agents, this.tasks, this.groupChats, this.needsYou});
   final List<Agent>? agents;
   final List<TaskItem>? tasks;
   final List<GroupChat>? groupChats;
   final Map<String, dynamic>? needsYou;
+}
+
+/// 群消息标记 (GET /group-chats/{id}/messages/states): 编辑时间、
+/// 撤回/删除模式、Pin 列表, 按条目 id 索引。模型放这里是因为
+/// models.dart 不在本切片可改范围。
+class GroupMessageStates {
+  const GroupMessageStates({
+    this.edited = const <String, String>{},
+    this.deleted = const <String, String>{},
+    this.pinned = const <String>[],
+  });
+
+  final Map<String, String> edited;
+
+  /// message_id -> recall | delete。
+  final Map<String, String> deleted;
+  final List<String> pinned;
+
+  factory GroupMessageStates.fromJson(Map<String, dynamic> json) {
+    Map<String, String> strMap(Object? v) => v is Map
+        ? <String, String>{
+            for (final MapEntry<dynamic, dynamic> e in v.entries)
+              e.key.toString(): e.value.toString(),
+          }
+        : <String, String>{};
+    final Object? pinnedRaw = json['pinned'];
+    return GroupMessageStates(
+      edited: strMap(json['edited']),
+      deleted: strMap(json['deleted']),
+      pinned: pinnedRaw is List
+          ? pinnedRaw.map((Object? e) => e.toString()).toList()
+          : const <String>[],
+    );
+  }
 }
 
 /// Agents 首屏三区结果 (bootstrap 探针 + approvals 并发, 分区回退后)。
@@ -161,7 +196,8 @@ class ApiClient {
   dynamic _deepCopy(dynamic data) {
     try {
       return jsonDecode(jsonEncode(data));
-    } catch (_swE, _swSt) { logSwallowed('api_client.dart', _swE, _swSt);
+    } catch (_swE, _swSt) {
+      logSwallowed('api_client.dart', _swE, _swSt);
       return null;
     }
   }
@@ -184,8 +220,7 @@ class ApiClient {
       // this call read or fill another profile's cache.
       return (await load(_snapshotOptions(hubUrl, tenantKey), null)).data;
     }
-    final String scope =
-        sha256.convert(utf8.encode(tenantKey)).toString();
+    final String scope = sha256.convert(utf8.encode(tenantKey)).toString();
     final List<String> qkeys = (queryParameters?.keys.toList() ?? <String>[])
       ..sort();
     final String key;
@@ -199,7 +234,8 @@ class ApiClient {
           for (final String k in qkeys) k: queryParameters![k],
         },
       });
-    } catch (_swE, _swSt) { logSwallowed('api_client.dart', _swE, _swSt);
+    } catch (_swE, _swSt) {
+      logSwallowed('api_client.dart', _swE, _swSt);
       // Unencodable query value bypasses cache, snapshot still applies.
       return (await load(_snapshotOptions(hubUrl, tenantKey), null)).data;
     }
@@ -338,8 +374,8 @@ class ApiClient {
     String path, {
     Map<String, dynamic>? queryParameters,
   }) async {
-    return asJsonList(await _getListRaw(path,
-        queryParameters: queryParameters));
+    return asJsonList(
+        await _getListRaw(path, queryParameters: queryParameters));
   }
 
   /// getList 的原始响应 (不做 asJsonList 兜底): 账本/审计须区分
@@ -495,7 +531,8 @@ class ApiClient {
         final dynamic raw = data[name];
         if (raw is! List) return null;
         return raw.map((dynamic e) => parse(_asListItem(e))).toList();
-      } catch (_swE, _swSt) { logSwallowed('api_client.dart', _swE, _swSt);
+      } catch (_swE, _swSt) {
+        logSwallowed('api_client.dart', _swE, _swSt);
         return null;
       }
     }
@@ -637,15 +674,15 @@ class ApiClient {
   /// 旧版 Hub 没有这个接口时返回空, 不挡密钥页加载。
   Future<List<SecretExpiryReminder>> fetchSecretExpiryReminders() async {
     try {
-      final Map<String, dynamic> data =
-          await get('/secrets/expiry/reminders');
+      final Map<String, dynamic> data = await get('/secrets/expiry/reminders');
       final Object? raw = data['reminders'];
       if (raw is! List) return const <SecretExpiryReminder>[];
       return raw
           .whereType<Map<String, dynamic>>()
           .map(SecretExpiryReminder.fromJson)
           .toList();
-    } catch (_swE, _swSt) { logSwallowed('api_client.dart', _swE, _swSt);
+    } catch (_swE, _swSt) {
+      logSwallowed('api_client.dart', _swE, _swSt);
       return const <SecretExpiryReminder>[];
     }
   }
@@ -767,6 +804,126 @@ class ApiClient {
     );
     return Agent.fromJson(data);
   }
+
+  /// POST /agents/{id}/connect/revoke: 吊销全部已发连接 key
+  /// (重发连接码前先吊旧码/key, 旧码立即失效)。
+  Future<int> revokeConnectKeys(String agentId) async {
+    final Map<String, dynamic> data = await post(
+      '/agents/${_enc(agentId)}/connect/revoke',
+      data: <String, dynamic>{},
+    );
+    return (data['revoked'] as num?)?.toInt() ?? 0;
+  }
+
+  /// 删除成员: Hub 现无 DELETE /agents/{id} (2026-12-27 查
+  /// fleet-kit main.py, 只有 disconnect/suspend/connect/revoke)。
+  /// 先试真删除 (新 Hub 上线自动用上); 路由不存在回退 disconnect,
+  /// 调用方本地隐藏。true=Hub 真删, false=回退断开。
+  Future<bool> deleteAgentMember(String agentId) async {
+    try {
+      await delete('/agents/${_enc(agentId)}');
+      return true;
+    } on ApiException catch (e) {
+      if (e.statusCode != 404 || e.message != 'Not Found') rethrow;
+      await disconnectAgent(agentId);
+      return false;
+    }
+  }
+
+  /// 归档成员: Hub 无成员归档端点, 服务端=suspend; 本地隐藏/恢复
+  /// 由客户端归档集管, 取消归档不自动 approve。
+  Future<Agent> archiveAgentMember(String agentId) =>
+      suspendAgent(agentId);
+
+  /// 非 active 重连第一步: Pending 先 approve, 被拦改走连接码。
+  Future<Agent> reconnectAgent(String agentId) => approveAgent(agentId);
+
+  /// 催办: 派一条 REQUIRED 催办任务 (幂等键防连点双派)。
+  Future<TaskItem> nudgeAgent(
+    String agentId, {
+    required String text,
+    required String idempotencyKey,
+  }) {
+    return createTask(<String, dynamic>{
+      'agent_id': agentId,
+      'title': text.length <= 20 ? text : text.substring(0, 20),
+      'task_class': 'REQUIRED',
+      'body': text,
+      'client_idempotency_key': idempotencyKey,
+    });
+  }
+
+  /// 编辑自己发的单聊消息: Hub 无消息编辑端点。先试 PATCH;
+  /// 路由不存在回退发 [更正] 消息 (原消息保留)。true=真编辑。
+  Future<bool> editTaskMessage(
+    String taskId,
+    String messageId, {
+    required String agentId,
+    required String newText,
+  }) async {
+    try {
+      try {
+        await post(
+          '/tasks/${_enc(taskId)}/messages/${_enc(messageId)}/edit',
+          data: <String, dynamic>{'text': newText},
+        );
+      } on ApiException catch (e) {
+        if (e.statusCode != 404 && e.statusCode != 405) rethrow;
+        await patch(
+          '/tasks/${_enc(taskId)}/messages/${_enc(messageId)}',
+          data: <String, dynamic>{
+            'payload': <String, dynamic>{'text': newText},
+          },
+        );
+      }
+      return true;
+    } on ApiException catch (e) {
+      if (e.statusCode != 404 && e.statusCode != 405) rethrow;
+      await sendTaskMessage(taskId, <String, dynamic>{
+        'sender_agent_id': 'console',
+        'recipient_agent_id': agentId,
+        'event_type': 'task.body',
+        'payload': <String, dynamic>{
+          'text': '${tr('[更正]')} $newText',
+          'corrects_message_id': messageId,
+        },
+      });
+      return false;
+    }
+  }
+
+  /// 撤回自己发的单聊消息: Hub 无消息删除端点。先试 DELETE;
+  /// 路由不存在回退发 [撤回] 通知, 调用方本地隐藏。true=真删。
+  Future<bool> recallTaskMessage(
+    String taskId,
+    String messageId, {
+    required String agentId,
+  }) async {
+    try {
+      try {
+        await post(
+            '/tasks/${_enc(taskId)}/messages/${_enc(messageId)}/delete',
+            data: <String, dynamic>{});
+      } on ApiException catch (e) {
+        if (e.statusCode != 404 && e.statusCode != 405) rethrow;
+        await delete('/tasks/${_enc(taskId)}/messages/${_enc(messageId)}');
+      }
+      return true;
+    } on ApiException catch (e) {
+      if (e.statusCode != 404 && e.statusCode != 405) rethrow;
+      await sendTaskMessage(taskId, <String, dynamic>{
+        'sender_agent_id': 'console',
+        'recipient_agent_id': agentId,
+        'event_type': 'task.body',
+        'payload': <String, dynamic>{
+          'text': tr('[撤回] 上一条消息已撤回, 请忽略。'),
+          'recalls_message_id': messageId,
+        },
+      });
+      return false;
+    }
+  }
+
   /// GET /agents/{id}/subscription: 无记录时 200 且 subscription 为 null,
   /// 原样返回整个响应体 (含顶层 subscription_status), 不当 404 处理。
   Future<Map<String, dynamic>> getAgentSubscription(String agentId) async {
@@ -815,7 +972,10 @@ class ApiClient {
   ) async {
     return post(
       '/agents/${_enc(agentId)}/identity',
-      data: <String, dynamic>{'vendor': vendor, 'account_ref_hash': accountRefHash},
+      data: <String, dynamic>{
+        'vendor': vendor,
+        'account_ref_hash': accountRefHash
+      },
     );
   }
 
@@ -826,12 +986,14 @@ class ApiClient {
 
   /// POST /agents/{id}/identity/release: 解除该成员的身份绑定。
   Future<Map<String, dynamic>> releaseAgentIdentity(String agentId) async {
-    return post('/agents/${_enc(agentId)}/identity/release', data: <String, dynamic>{});
+    return post('/agents/${_enc(agentId)}/identity/release',
+        data: <String, dynamic>{});
   }
 
   /// GET /agents/{id}/wake: 该成员登记的唤醒邮箱/webhook (密钥不回读)。
   Future<AgentWakeChannel> getAgentWake(String agentId) async {
-    final Map<String, dynamic> data = await get('/agents/${_enc(agentId)}/wake');
+    final Map<String, dynamic> data =
+        await get('/agents/${_enc(agentId)}/wake');
     return AgentWakeChannel.fromJson(data);
   }
 
@@ -862,7 +1024,6 @@ class ApiClient {
     };
     return get('/events', queryParameters: query.isEmpty ? null : query);
   }
-
 
   /// 类型化接口: 任务、消息、产出物。
   Future<List<TaskItem>> listTasks({String? groupId}) async {
@@ -901,8 +1062,7 @@ class ApiClient {
     final List<TaskItem> tasks = await listTasks();
     return tasks
         .where((TaskItem t) => !t.isArchived)
-        .where((TaskItem t) =>
-            t.status == 'submitted' || t.status == 'working')
+        .where((TaskItem t) => t.status == 'submitted' || t.status == 'working')
         .length;
   }
 
@@ -936,8 +1096,7 @@ class ApiClient {
   }
 
   Future<void> batchDeleteTasks(List<String> ids) async {
-    await post('/tasks/batch-delete',
-        data: <String, dynamic>{'task_ids': ids});
+    await post('/tasks/batch-delete', data: <String, dynamic>{'task_ids': ids});
     requestBadgeRefresh();
   }
 
@@ -949,7 +1108,8 @@ class ApiClient {
   }
 
   Future<List<LedgerEntry>> listTaskLedger(String taskId) async {
-    final Map<String, dynamic> data = await get('/tasks/${_enc(taskId)}/ledger');
+    final Map<String, dynamic> data =
+        await get('/tasks/${_enc(taskId)}/ledger');
     final dynamic raw = data['ledger'];
     if (raw is! List) return <LedgerEntry>[];
     return raw
@@ -980,8 +1140,7 @@ class ApiClient {
     // Hub 返回 {stored, message}: 解包 message, 否则 message_id 恒空,
     // 乐观气泡没法靠它对账 (#udc1vb)。
     final dynamic message = data['message'];
-    return TaskMessage.fromJson(
-        message is Map ? asJsonMap(message) : data);
+    return TaskMessage.fromJson(message is Map ? asJsonMap(message) : data);
   }
 
   Future<TaskItem> relayTask(String taskId, Map<String, dynamic> body) async {
@@ -1000,7 +1159,8 @@ class ApiClient {
   }
 
   Future<List<ArtifactMeta>> listTaskArtifacts(String taskId) async {
-    final List<dynamic> data = await getList('/tasks/${_enc(taskId)}/artifacts');
+    final List<dynamic> data =
+        await getList('/tasks/${_enc(taskId)}/artifacts');
     return data
         .map((dynamic item) => ArtifactMeta.fromJson(asJsonMap(item)))
         .toList();
@@ -1038,10 +1198,9 @@ class ApiClient {
 
   /// 共享文件库: GET /files (列表 + 已用额度 + Hub 上限)。
   Future<SharedFilesSnapshot> listSharedFiles({String? projectId}) async {
-    final Map<String, dynamic> data = await get('/files',
-        queryParameters: <String, dynamic>{
-          if (projectId != null && projectId.isNotEmpty)
-            'project_id': projectId,
+    final Map<String, dynamic> data =
+        await get('/files', queryParameters: <String, dynamic>{
+      if (projectId != null && projectId.isNotEmpty) 'project_id': projectId,
         });
     return SharedFilesSnapshot.fromJson(data);
   }
@@ -1095,8 +1254,7 @@ class ApiClient {
       data: <String, dynamic>{
         'url': url,
         'title': title,
-        if (projectId != null && projectId.isNotEmpty)
-          'project_id': projectId,
+        if (projectId != null && projectId.isNotEmpty) 'project_id': projectId,
       },
     );
     return SharedFile.fromJson(data);
@@ -1211,12 +1369,12 @@ class ApiClient {
   /// 撤销最近一次已生效写入 (链顺序); 撤销新建时条目消失,
   /// 返回里带 deleted=true, 所以回原始 Map 不解析成条目。
   Future<Map<String, dynamic>> undoMemory(String memoryId) async {
-    return post('/memories/${_enc(memoryId)}/undo',
-        data: <String, dynamic>{});
+    return post('/memories/${_enc(memoryId)}/undo', data: <String, dynamic>{});
   }
 
   /// 类型化接口: 审批与预算。
-  Future<List<Approval>> listApprovals({String? status, int limit = 200, int offset = 0}) async {
+  Future<List<Approval>> listApprovals(
+      {String? status, int limit = 200, int offset = 0}) async {
     final String q = status == null
         ? '?limit=$limit&offset=$offset'
         : '?status=${Uri.encodeQueryComponent(status)}&limit=$limit&offset=$offset';
@@ -1242,7 +1400,8 @@ class ApiClient {
   }
 
   Future<Approval> getApproval(String approvalId) async {
-    final Map<String, dynamic> data = await get('/approvals/${_enc(approvalId)}');
+    final Map<String, dynamic> data =
+        await get('/approvals/${_enc(approvalId)}');
     return Approval.fromJson(data);
   }
 
@@ -1260,8 +1419,7 @@ class ApiClient {
   /// 端点时抛 404 ApiException, 调用方回退逐条批准。
   Future<Map<String, dynamic>> approveAllRoutineApprovals() async {
     final Map<String, dynamic> data =
-        await post('/approvals/approve-all-routine',
-            data: <String, dynamic>{});
+        await post('/approvals/approve-all-routine', data: <String, dynamic>{});
     requestBadgeRefresh();
     return data;
   }
@@ -1289,8 +1447,9 @@ class ApiClient {
   Future<List<ApprovalGrant>> listApprovalGrants() async {
     try {
       final Map<String, dynamic> data = await get('/approval-grants');
-      final List<dynamic> grants =
-          data['grants'] is List ? data['grants'] as List<dynamic> : <dynamic>[];
+      final List<dynamic> grants = data['grants'] is List
+          ? data['grants'] as List<dynamic>
+          : <dynamic>[];
       return grants
           .map((dynamic item) => ApprovalGrant.fromJson(asJsonMap(item)))
           .toList();
@@ -1347,7 +1506,8 @@ class ApiClient {
       if (dateHeader is String && dateHeader.isNotEmpty) {
         try {
           serverTime = HttpDate.parse(dateHeader).toUtc();
-        } catch (_swE, _swSt) { logSwallowed('api_client.dart', _swE, _swSt);
+        } catch (_swE, _swSt) {
+          logSwallowed('api_client.dart', _swE, _swSt);
           serverTime = null;
         }
       }
@@ -1411,6 +1571,103 @@ class ApiClient {
         data: <String, dynamic>{'accept': accept});
   }
 
+  // --- 舰队板动作 (audit S1b): 只追加, 路径/字段按 fleet-kit
+  // app/main.py 原文。无 DELETE /fleet/tasks/{id} 路由 (已查
+  // main.py: 只有 /tasks/{id} 的 Hub 任务删除), 舰队卡删除无
+  // 后端, 前端以作废 (transition void) 代替并明示, 不编造接口。
+
+  /// 领取待领/接受待接手: POST /fleet/tasks/{id}/claim。
+  /// 后端 _require_fleet_agent: 只认 agent 本人 key, tenant
+  /// (主人) 身份调用会被拒, 前端不得冒充 agent 代领; 本方法
+  /// 供 agent 身份通道使用, 主人界面领取按钮禁用并说明。
+  Future<Map<String, dynamic>> claimFleetTask(String taskId,
+      {int? leaseMinutes, String restatement = ''}) {
+    return post('/fleet/tasks/${_enc(taskId)}/claim', data: <String, dynamic>{
+      if (leaseMinutes != null) 'lease_minutes': leaseMinutes,
+      if (restatement.isNotEmpty) 'restatement': restatement,
+    });
+  }
+
+  /// 改派/交接: POST /fleet/tasks/{id}/handoff {to, note, snapshot}。
+  /// 后端只许 holder/dispatcher 交接, 快照 goal/acceptance/
+  /// next_steps 缺一拒收 (409), 调用方把错误原样呈现。
+  Future<Map<String, dynamic>> handoffFleetTask(String taskId, String to,
+      {String note = '', Map<String, dynamic>? snapshot}) {
+    return post('/fleet/tasks/${_enc(taskId)}/handoff', data: <String, dynamic>{
+      'to': to,
+      if (note.isNotEmpty) 'note': note,
+      if (snapshot != null && snapshot.isNotEmpty) 'snapshot': snapshot,
+    });
+  }
+
+  /// 状态迁移: POST /fleet/tasks/{id}/transition {target, reason}。
+  /// 后端只放行 suspended (挂起) / void (作废=终止/取消) /
+  /// open (挂起恢复, 或待接手拒绝退回待领, 后者只许 dispatcher);
+  /// done/void 为终态不可恢复, 其余迁移走专用接口会被拒。
+  Future<Map<String, dynamic>> transitionFleetTask(String taskId, String target,
+      {String reason = ''}) {
+    return post('/fleet/tasks/${_enc(taskId)}/transition',
+        data: <String, dynamic>{
+          'target': target,
+          if (reason.isNotEmpty) 'reason': reason,
+        });
+  }
+
+  /// 完成: POST /fleet/tasks/{id}/complete {reason} (= review
+  /// accept 同守卫, 只许 dispatcher/reviewer, 执行者不能自验)。
+  Future<Map<String, dynamic>> completeFleetTask(String taskId,
+      {String reason = ''}) {
+    return post('/fleet/tasks/${_enc(taskId)}/complete',
+        data: <String, dynamic>{
+          if (reason.isNotEmpty) 'reason': reason,
+        });
+  }
+
+  /// 编辑指令: POST /fleet/tasks/{id}/amend {change, impact, ...}。
+  /// 只许 dispatcher/reviewer/主人, 执行者与终态卡拒收;
+  /// change 与 impact 必填 (后端 min_length=1)。
+  Future<Map<String, dynamic>> amendFleetTask(String taskId,
+      {required String change,
+      required String impact,
+      String? instructionText,
+      List<String>? deliverables,
+      List<String>? unresolved}) {
+    return post('/fleet/tasks/${_enc(taskId)}/amend', data: <String, dynamic>{
+      'change': change,
+      'impact': impact,
+      if (instructionText != null && instructionText.isNotEmpty)
+        'instruction': <String, dynamic>{
+          'text': instructionText,
+          'kind': 'original',
+          'source': 'user',
+        },
+      if (deliverables != null) 'deliverables': deliverables,
+      if (unresolved != null) 'unresolved': unresolved,
+    });
+  }
+
+  /// 未回作废: POST /fleet/named-acks/{ref}/void
+  /// {named_for, channel, reason}。后端只许 tenant/lead,
+  /// 主人身份可作废; 传 named_for 只作废该人一条, 不传作废整条。
+  Future<Map<String, dynamic>> voidNamedAck(String messageRef,
+      {String? namedFor, String channel = 'hub', String reason = ''}) {
+    return post('/fleet/named-acks/${_enc(messageRef)}/void',
+        data: <String, dynamic>{
+          'channel': channel,
+          if (namedFor != null && namedFor.isNotEmpty) 'named_for': namedFor,
+          if (reason.isNotEmpty) 'reason': reason,
+        });
+  }
+
+  /// 未回确认: POST /fleet/named-acks/{ref}/ack {channel}。
+  /// 后端 _require_fleet_agent 且只认被点名人本人, tenant
+  /// 身份会被拒; 本方法仅供 agent 本人通道, 主人界面不代 ack。
+  Future<Map<String, dynamic>> ackNamedAck(String messageRef,
+      {String channel = 'hub'}) {
+    return post('/fleet/named-acks/${_enc(messageRef)}/ack',
+        data: <String, dynamic>{'channel': channel});
+  }
+
   /// GET /dispatch/quota: #303 官方额度快照 (卡4 显示层唯一数据源)。
   /// #303 合入前的 Hub 无此接口会 404, 调用方失败时保持无显示。
   Future<Map<String, dynamic>> getDispatchQuota() async {
@@ -1422,8 +1679,7 @@ class ApiClient {
 
   Future<Map<String, dynamic>> markRead(String agentId) async {
     final Map<String, dynamic> data =
-        await post('/inbox/read',
-            data: <String, dynamic>{'agent_id': agentId});
+        await post('/inbox/read', data: <String, dynamic>{'agent_id': agentId});
     requestBadgeRefresh();
     return data;
   }
@@ -1498,7 +1754,8 @@ class ApiClient {
     required List<String> agentIds,
     required String clientIdempotencyKey,
   }) async {
-    final Map<String, dynamic> data = await post('/group-chats', data: <String, dynamic>{
+    final Map<String, dynamic> data =
+        await post('/group-chats', data: <String, dynamic>{
       if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
       'agent_ids': agentIds,
       'client_idempotency_key': clientIdempotencyKey,
@@ -1595,7 +1852,8 @@ class ApiClient {
   }
 
   Future<List<GroupFile>> listGroupFiles(String chatId) async {
-    final List<dynamic> data = await getList('/group-chats/${_enc(chatId)}/files');
+    final List<dynamic> data =
+        await getList('/group-chats/${_enc(chatId)}/files');
     return data
         .map((dynamic item) => GroupFile.fromJson(_asListItem(item)))
         .toList();
@@ -1617,6 +1875,81 @@ class ApiClient {
         if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
         'client_idempotency_key': clientIdempotencyKey,
       },
+    );
+  }
+
+  /// 带引用发群消息 (reply_to = 被引用条目 id; 后端 GroupMessageIn.reply_to)。
+  /// 单独成法不改 sendGroupMessage 签名, 免破既有 fake override。
+  Future<GroupMessageSendResult> sendGroupMessageWithReply(
+    String chatId, {
+    required String text,
+    List<String>? mentions,
+    required String clientIdempotencyKey,
+    required String replyTo,
+  }) async {
+    final Map<String, dynamic> data = await post(
+      '/group-chats/${_enc(chatId)}/messages',
+      data: <String, dynamic>{
+        'text': text,
+        if (mentions != null && mentions.isNotEmpty) 'mentions': mentions,
+        'client_idempotency_key': clientIdempotencyKey,
+        'reply_to': replyTo,
+      },
+    );
+    return GroupMessageSendResult.fromJson(data);
+  }
+
+  /// 群消息标记: 已编辑 / 已撤回删除 (mode) / 已 Pin 的条目 id。
+  /// 旧 Hub 无此路由时调用方兜底为空, 不挡时间线。
+  Future<GroupMessageStates> getGroupMessageStates(String chatId) async {
+    final Map<String, dynamic> data = await get(
+      '/group-chats/${_enc(chatId)}/messages/states',
+    );
+    return GroupMessageStates.fromJson(data);
+  }
+
+  /// 编辑自己发的群消息 (后端只许作者; 已投递任务保留旧文案)。
+  Future<Map<String, dynamic>> editGroupMessage(
+    String chatId,
+    String messageId,
+    String text,
+  ) {
+    return post(
+      '/group-chats/${_enc(chatId)}/messages/${_enc(messageId)}/edit',
+      data: <String, dynamic>{'text': text},
+    );
+  }
+
+  /// 撤回 (mode=recall, 留墓碑) / 删除 (mode=delete, 隐藏条目) 自己发的群消息。
+  Future<Map<String, dynamic>> deleteGroupMessage(
+    String chatId,
+    String messageId, {
+    String mode = 'recall',
+  }) {
+    return post(
+      '/group-chats/${_enc(chatId)}/messages/${_enc(messageId)}/delete',
+      data: <String, dynamic>{'mode': mode},
+    );
+  }
+
+  /// 群内 Pin 一条消息/回复 (entryId = group_message_id 或 reply entry_id)。
+  Future<Map<String, dynamic>> pinGroupMessage(
+    String chatId,
+    String messageId,
+  ) {
+    return post(
+      '/group-chats/${_enc(chatId)}/messages/${_enc(messageId)}/pin',
+      data: <String, dynamic>{},
+    );
+  }
+
+  Future<Map<String, dynamic>> unpinGroupMessage(
+    String chatId,
+    String messageId,
+  ) {
+    return post(
+      '/group-chats/${_enc(chatId)}/messages/${_enc(messageId)}/unpin',
+      data: <String, dynamic>{},
     );
   }
 
@@ -1671,9 +2004,8 @@ class ApiClient {
   Future<List<ProjectItem>> listProjects({bool includeArchived = false}) async {
     final Map<String, dynamic> data = await get(
       '/projects',
-      queryParameters: includeArchived
-          ? <String, dynamic>{'include_archived': true}
-          : null,
+      queryParameters:
+          includeArchived ? <String, dynamic>{'include_archived': true} : null,
     );
     final dynamic raw = data['projects'];
     if (raw is! List) return const <ProjectItem>[];
@@ -1851,6 +2183,86 @@ class ApiClient {
     return GlobalSearchResult.fromJson(data);
   }
 
+  // --- 审计 S1b 追加: 看板/材料/任务详情写入口 ---
+  // 后端路由已落地 (fleet-kit: PATCH/DELETE /blackboard/{id},
+  // PATCH /files/{id}, PATCH /tasks/{id},
+  // POST /tasks/{id}/reassign); 老 Hub 回 404/405 时调用方仍须
+  // 明示「Hub 暂不支持」并禁用入口, 不得假报成功。
+
+  /// PATCH /blackboard/{id}: 编辑共识卡 (title/content/kind)。
+  Future<BlackboardPost> updateBlackboardPost(
+    String postId, {
+    String? title,
+    String? content,
+    String? kind,
+  }) async {
+    final Map<String, dynamic> data = await patch(
+      '/blackboard/${_enc(postId)}',
+      data: <String, dynamic>{
+        if (title != null) 'title': title.trim(),
+        if (content != null) 'content': content.trim(),
+        if (kind != null) 'kind': kind,
+      },
+    );
+    return BlackboardPost.fromJson(data);
+  }
+
+  /// DELETE /blackboard/{id}: 删除共识卡。
+  Future<void> deleteBlackboardPost(String postId) async {
+    await delete('/blackboard/${_enc(postId)}');
+  }
+
+  /// GET /files/{id}: 材料元数据 (预览刷新用)。
+  Future<SharedFile> getSharedFile(String fileId) async {
+    final Map<String, dynamic> data = await get('/files/${_enc(fileId)}');
+    return SharedFile.fromJson(data);
+  }
+
+  /// PATCH /files/{id}: 材料改名 {name}。
+  Future<SharedFile> renameSharedFile(String fileId, String name) async {
+    final Map<String, dynamic> data = await patch(
+      '/files/${_enc(fileId)}',
+      data: <String, dynamic>{'name': name.trim()},
+    );
+    return SharedFile.fromJson(data);
+  }
+
+  /// PATCH /tasks/{id}: 编辑任务标题/正文 (留空字段不传=不改)。
+  Future<TaskItem> updateTask(
+    String taskId, {
+    String? title,
+    String? body,
+  }) async {
+    final Map<String, dynamic> data = await patch(
+      '/tasks/${_enc(taskId)}',
+      data: <String, dynamic>{
+        if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+        if (body != null && body.trim().isNotEmpty) 'body': body.trim(),
+      },
+    );
+    requestBadgeRefresh();
+    return TaskItem.fromJson(data);
+  }
+
+  /// POST /tasks/{id}/reassign: 未终态任务改派给另一成员
+  /// (已完成任务的转交走既有 relay, 语义不同不混用)。
+  Future<TaskItem> reassignTask(
+    String taskId, {
+    required String agentId,
+    String? reason,
+  }) async {
+    final Map<String, dynamic> data = await post(
+      '/tasks/${_enc(taskId)}/reassign',
+      data: <String, dynamic>{
+        'agent_id': agentId,
+        if (reason != null && reason.trim().isNotEmpty)
+          'reason': reason.trim(),
+      },
+    );
+    requestBadgeRefresh();
+    return TaskItem.fromJson(data);
+  }
+
   /// [retryable] 只给幂等请求 (GET、建成员等): 连接被掐时按退避
   /// 自动重试, 3 次都失败才把错误抛给界面。非幂等写请求结果未知
   /// 时不自动重试, 避免重复执行; 有状态码的明确拒绝
@@ -1878,8 +2290,7 @@ class ApiClient {
                     error.type == DioExceptionType.receiveTimeout) ||
                 error.type == DioExceptionType.connectionError ||
                 error.type == DioExceptionType.unknown);
-        final bool rateLimited =
-            retryable && error.response?.statusCode == 429;
+        final bool rateLimited = retryable && error.response?.statusCode == 429;
         if ((!retryable || !transient) && !rateLimited ||
             attempt >= _retryDelays.length) {
           throw _mapError(error);
@@ -1891,8 +2302,7 @@ class ApiClient {
               1;
           final int capped = math.min(secs, 30);
           await Future<void>.delayed(Duration(
-              seconds: capped,
-              milliseconds: math.Random().nextInt(500)));
+              seconds: capped, milliseconds: math.Random().nextInt(500)));
         } else {
           await Future<void>.delayed(_retryDelays[attempt]);
         }
@@ -1926,13 +2336,15 @@ class ApiClient {
         if (rawBody is List<int>) {
           try {
             rawBody = jsonDecode(utf8.decode(rawBody));
-          } catch (_swE, _swSt) { logSwallowed('api_client.dart', _swE, _swSt);
+          } catch (_swE, _swSt) {
+            logSwallowed('api_client.dart', _swE, _swSt);
             rawBody = null;
           }
         } else if (rawBody is String && rawBody.trim().startsWith('{')) {
           try {
             rawBody = jsonDecode(rawBody);
-          } catch (_swE, _swSt) { logSwallowed('api_client.dart', _swE, _swSt);
+          } catch (_swE, _swSt) {
+            logSwallowed('api_client.dart', _swE, _swSt);
             // 保留字符串, _readBackendMessage 读不到就走默认文案。
           }
         }
@@ -1963,7 +2375,6 @@ class ApiClient {
     }
   }
 }
-
 
 /// 路径段编码: ID 含 / 等字符时不拼错路径。
 String _enc(String value) => Uri.encodeComponent(value);
@@ -2065,7 +2476,8 @@ List<dynamic> asJsonList(dynamic data) {
 Map<String, dynamic> _asListItem(dynamic item) {
   if (item is Map<String, dynamic>) return item;
   if (item is Map) {
-    return item.map((dynamic k, dynamic v) => MapEntry<String, dynamic>(k.toString(), v));
+    return item.map(
+        (dynamic k, dynamic v) => MapEntry<String, dynamic>(k.toString(), v));
   }
   throw ApiException(
     statusCode: null,

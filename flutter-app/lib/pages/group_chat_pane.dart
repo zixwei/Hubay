@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api_client.dart';
@@ -16,7 +17,12 @@ import '../theme/app_theme.dart';
 import '../widgets/chat_bubble_row.dart';
 import '../core/l10n.dart';
 import 'agents_page.dart'
-    show LocalSendState, newDispatchKey, taskStatusLabel;
+    show
+        LocalSendState,
+        formatUploadSize,
+        newDispatchKey,
+        taskStatusLabel,
+        uploadMimeFor;
 
 /// 群聊 v0.1 (docs/group-chat-spec-v0.1.md §5) 的客户端部件。单独成文件,
 /// agents_page.dart 只接入口、左侧分区与右侧面板, 少改以免冲突。
@@ -44,6 +50,117 @@ const int kGroupTextMaxLength = 4000;
 /// 可以拉进群的成员: 本租户 Active, 且不是 console (不列 Pending/Suspended)。
 bool isGroupEligible(Agent agent) =>
     agent.agentId != kConsoleAgentId && agent.status.toLowerCase() == 'active';
+
+/// 群文件标记: 发文件 = 先上传共享文件库 (POST /files), 再发一条带
+/// file_id 标记的群消息; 气泡与群文件列表都解析这行渲染文件卡。
+/// 标记行被编辑删掉后退回纯文本, 不残留假文件卡。
+class GroupFileRef {
+  const GroupFileRef(
+      {required this.fileId, required this.name, this.sizeLabel = ''});
+
+  final String fileId;
+  final String name;
+  final String sizeLabel;
+}
+
+final RegExp _groupFileRefRe = RegExp(r'【群文件】(.+?) file_id=([A-Za-z0-9._:-]+)');
+
+GroupFileRef? parseGroupFileRef(String text) {
+  final RegExpMatch? m = _groupFileRefRe.firstMatch(text);
+  if (m == null) return null;
+  String name = m.group(1)!.trim();
+  String size = '';
+  final RegExpMatch? sized = RegExp(r'^(.*) \(([^()]*)\)$').firstMatch(name);
+  if (sized != null) {
+    name = sized.group(1)!.trim();
+    size = sized.group(2)!.trim();
+  }
+  return GroupFileRef(fileId: m.group(2)!, name: name, sizeLabel: size);
+}
+
+String buildGroupFileMessage({
+  required String name,
+  required int size,
+  required String fileId,
+  String caption = '',
+}) {
+  final String marker =
+      '【群文件】$name (${formatUploadSize(size)}) file_id=$fileId';
+  final String cap = caption.trim();
+  return cap.isEmpty ? marker : '$marker\n$cap';
+}
+
+/// 文件卡下方的附言: 去掉标记行后的剩余正文。
+String groupFileCaption(String text) {
+  final List<String> lines = text.split('\n');
+  lines.removeWhere((String l) => _groupFileRefRe.hasMatch(l));
+  return lines.join('\n').trim();
+}
+
+/// 建群成员搜索: 按名字 / agent_id / 产品 / 角色过滤 (大小写不敏感)。
+List<Agent> filterGroupCandidates(List<Agent> agents, String query) {
+  final String q = query.trim().toLowerCase();
+  if (q.isEmpty) return agents;
+  return agents.where((Agent a) {
+    return a.displayName.toLowerCase().contains(q) ||
+        a.agentId.toLowerCase().contains(q) ||
+        a.product.toLowerCase().contains(q) ||
+        a.role.toLowerCase().contains(q);
+  }).toList();
+}
+
+/// 群消息搜索: 正文 / 发送者名命中 (大小写不敏感); 空查询全中。
+bool groupEntryMatches(
+    GroupTimelineEntry entry, String query, String Function(String) nameOf) {
+  final String q = query.trim().toLowerCase();
+  if (q.isEmpty) return true;
+  final String sender = entry.isMessage
+      ? (entry.senderDisplayName.isEmpty
+          ? nameOf(entry.senderAgentId)
+          : entry.senderDisplayName)
+      : entry.displayName;
+  return entry.text.toLowerCase().contains(q) ||
+      sender.toLowerCase().contains(q);
+}
+
+/// 转交灰显原因: 非 completed 时给人话, completed 为空串。
+String handoffDisabledReason(String taskStatus) {
+  if (taskStatus == 'completed') return '';
+  return trf('任务未完成 ({0}), 完成后才能转交', <Object?>[taskStatusLabel(taskStatus)]);
+}
+
+/// 文件预览种类: image / text / other (按 content_type, 缺失看扩展名)。
+String groupFilePreviewKind(String name, String contentType) {
+  final String ct = contentType.toLowerCase();
+  if (ct.startsWith('image/')) return 'image';
+  if (ct.startsWith('text/') ||
+      ct == 'application/json' ||
+      ct == 'application/xml') {
+    return 'text';
+  }
+  final String lower = name.toLowerCase();
+  const List<String> imageExt = <String>[
+    '.png',
+    '.jpg',
+    '.jpeg',
+    '.gif',
+    '.webp',
+    '.bmp',
+  ];
+  const List<String> textExt = <String>[
+    '.txt',
+    '.md',
+    '.csv',
+    '.json',
+    '.xml',
+    '.log',
+    '.yaml',
+    '.yml',
+  ];
+  if (imageExt.any(lower.endsWith)) return 'image';
+  if (textExt.any(lower.endsWith)) return 'text';
+  return 'other';
+}
 
 /// 自动 ack 是状态不是正文: 连续 ack 折叠成一组渲染一行状态标记,
 /// 不进气泡、不顶走真实消息。每组要么是单个非 ack 条目, 要么是一串 ack。
@@ -95,11 +212,13 @@ class GroupLocalSend {
     required this.localId,
     required this.text,
     this.mentions = const <String>[],
+    this.replyTo,
   });
 
   final String localId;
   final String text;
   final List<String> mentions;
+  final String? replyTo;
   LocalSendState state = LocalSendState.sending;
   String? serverGroupMessageId;
   String? error;
@@ -230,8 +349,7 @@ class GroupAvatar extends StatelessWidget {
         shape: BoxShape.circle,
         color: AppColors.accentMuted,
       ),
-      child: Icon(Icons.groups,
-          size: size * 0.55, color: AppColors.accent),
+      child: Icon(Icons.groups, size: size * 0.55, color: AppColors.accent),
     );
   }
 }
@@ -251,6 +369,8 @@ class CreateGroupChatDialog extends ConsumerStatefulWidget {
 
 class _CreateGroupChatDialogState extends ConsumerState<CreateGroupChatDialog> {
   final TextEditingController _name = TextEditingController();
+  final TextEditingController _memberSearch = TextEditingController();
+  String _memberQuery = '';
   final List<String> _picked = <String>[];
   late final String _key = newDispatchKey();
   bool _busy = false;
@@ -261,6 +381,7 @@ class _CreateGroupChatDialogState extends ConsumerState<CreateGroupChatDialog> {
   @override
   void dispose() {
     _name.dispose();
+    _memberSearch.dispose();
     super.dispose();
   }
 
@@ -290,7 +411,7 @@ class _CreateGroupChatDialogState extends ConsumerState<CreateGroupChatDialog> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final List<Agent> eligible = _eligible;
+    final List<Agent> eligible = filterGroupCandidates(_eligible, _memberQuery);
     return AlertDialog(
       title: Text(tr('创建群聊')),
       content: SizedBox(
@@ -308,12 +429,37 @@ class _CreateGroupChatDialogState extends ConsumerState<CreateGroupChatDialog> {
               ),
             ),
             const SizedBox(height: AppSpacing.sm),
-            Text(trf('选择成员 (最多 {0} 个, 已选 {1})', <Object?>[kGroupMembersMax, _picked.length]),
+            Text(
+                trf('选择成员 (最多 {0} 个, 已选 {1})',
+                    <Object?>[kGroupMembersMax, _picked.length]),
                 style: theme.textTheme.labelMedium),
+            TextField(
+              key: const Key('group-create-member-search'),
+              controller: _memberSearch,
+              decoration: InputDecoration(
+                isDense: true,
+                prefixIcon: const Icon(Icons.search, size: 18),
+                hintText: tr('搜索成员 (名字 / ID / 产品 / 角色)'),
+                suffixIcon: _memberQuery.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: tr('清除搜索'),
+                        icon: const Icon(Icons.clear, size: 18),
+                        onPressed: () => setState(() {
+                          _memberSearch.clear();
+                          _memberQuery = '';
+                        }),
+                      ),
+              ),
+              onChanged: (String v) => setState(() => _memberQuery = v),
+            ),
             if (eligible.isEmpty)
               Padding(
                 padding: const EdgeInsets.all(AppSpacing.md),
-                child: Text(tr('暂无可拉进群的 Active 成员'),
+                child: Text(
+                    _memberQuery.trim().isEmpty
+                        ? tr('暂无可拉进群的 Active 成员')
+                        : tr('没有匹配的成员'),
                     style: theme.textTheme.labelMedium),
               ),
             ConstrainedBox(
@@ -433,9 +579,7 @@ Future<GroupChat?> renameGroupChatFlow(
   final String? name = await showRenameGroupChatDialog(context, chat);
   if (name == null || !context.mounted) return null;
   try {
-    return await ref
-        .read(apiClientProvider)
-        .renameGroupChat(chat.chatId, name);
+    return await ref.read(apiClientProvider).renameGroupChat(chat.chatId, name);
   } catch (e) {
     if (context.mounted) _snack(context, _errorText(e, tr('改名失败, 请重试')));
     return null;
@@ -509,7 +653,8 @@ class _DeleteGroupChatDialogState extends State<DeleteGroupChatDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(trf('删除「{0}」? 群从列表消失; 任务、消息、产物与审计都保留。', <Object?>[widget.chat.name])),
+          Text(trf(
+              '删除「{0}」? 群从列表消失; 任务、消息、产物与审计都保留。', <Object?>[widget.chat.name])),
           const SizedBox(height: AppSpacing.sm),
           Text(trf('未完成的群任务: {0} 个', <Object?>[open])),
           CheckboxListTile(
@@ -558,9 +703,21 @@ class GroupChatInfoDialog extends ConsumerStatefulWidget {
 class _GroupChatInfoDialogState extends ConsumerState<GroupChatInfoDialog> {
   late GroupChat _chat = widget.chat;
   List<GroupFile> _files = <GroupFile>[];
+
+  /// 群里发出的共享文件 (时间线文件标记解析, 来源与产物文件分开标,
+  /// 删除只对共享文件真删; 产物无删除路由, 灰显原因)。
+  List<GroupFileRef> _sharedFiles = <GroupFileRef>[];
+  final TextEditingController _fileSearch = TextEditingController();
+  String _fileQuery = '';
   bool _loadingFiles = true;
   bool _busy = false;
   String? _error;
+
+  @override
+  void dispose() {
+    _fileSearch.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -569,12 +726,28 @@ class _GroupChatInfoDialogState extends ConsumerState<GroupChatInfoDialog> {
   }
 
   Future<void> _loadFiles() async {
+    if (mounted) setState(() => _loadingFiles = true);
     try {
-      final List<GroupFile> files =
-          await ref.read(apiClientProvider).listGroupFiles(_chat.chatId);
+      final ApiClient api = ref.read(apiClientProvider);
+      final List<GroupFile> files = await api.listGroupFiles(_chat.chatId);
+      // 群里发的文件在共享文件库, 靠时间线标记归到本群; 拉不到不挡产物列表。
+      List<GroupFileRef> shared = <GroupFileRef>[];
+      try {
+        final List<GroupTimelineEntry> entries =
+            await api.getGroupTimeline(_chat.chatId, limit: 500);
+        final Map<String, GroupFileRef> byId = <String, GroupFileRef>{};
+        for (final GroupTimelineEntry e in entries) {
+          final GroupFileRef? ref0 = parseGroupFileRef(e.text);
+          if (ref0 != null) byId[ref0.fileId] = ref0;
+        }
+        shared = byId.values.toList();
+      } catch (_) {
+        shared = <GroupFileRef>[];
+      }
       if (!mounted) return;
       setState(() {
         _files = files;
+        _sharedFiles = shared;
         _loadingFiles = false;
       });
     } catch (e) {
@@ -583,6 +756,85 @@ class _GroupChatInfoDialogState extends ConsumerState<GroupChatInfoDialog> {
         _loadingFiles = false;
         _error = _errorText(e, tr('加载 Files 失败'));
       });
+    }
+  }
+
+  bool _fileMatches(String name, String extra) {
+    final String q = _fileQuery.trim().toLowerCase();
+    return q.isEmpty ||
+        name.toLowerCase().contains(q) ||
+        extra.toLowerCase().contains(q);
+  }
+
+  Future<Uint8List?> _artifactBytes(GroupFile file) async {
+    final Map<String, dynamic> raw = await ref
+        .read(apiClientProvider)
+        .readTaskArtifact(file.taskId, file.artifactId);
+    final String? data = readString(raw, 'data');
+    if (data == null) return null;
+    final Uint8List bytes = base64Decode(data);
+    final String? remote = readString(raw, 'sha256');
+    if (remote != null && remote != sha256.convert(bytes).toString()) {
+      throw StateError('sha256 mismatch');
+    }
+    return bytes;
+  }
+
+  Future<void> _previewArtifact(GroupFile file) async {
+    try {
+      final Uint8List? bytes = await _artifactBytes(file);
+      if (!mounted) return;
+      if (bytes == null) {
+        _snack(context, tr('预览失败: Hub 未返回内容'));
+        return;
+      }
+      await showGroupFilePreview(context,
+          name: file.artifactId, bytes: bytes, contentType: file.contentType);
+    } catch (e) {
+      if (mounted) _snack(context, _errorText(e, tr('预览失败, 请重试')));
+    }
+  }
+
+  Future<void> _previewShared(GroupFileRef file) async {
+    try {
+      final Uint8List bytes =
+          await ref.read(apiClientProvider).downloadSharedFile(file.fileId);
+      if (!mounted) return;
+      await showGroupFilePreview(context,
+          name: file.name, bytes: bytes, contentType: uploadMimeFor(file.name));
+    } catch (e) {
+      if (mounted) {
+        _snack(context, _errorText(e, tr('预览失败: 文件已删除或不存在')));
+      }
+    }
+  }
+
+  Future<void> _deleteShared(GroupFileRef file) async {
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(tr('删除群文件')),
+        content: Text(
+            trf('删除「{0}」? 共享文件库里的原件一并删除, 群消息里的文件卡将打不开。', <Object?>[file.name])),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(tr('取消'))),
+          FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(tr('删除'))),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await ref.read(apiClientProvider).deleteSharedFile(file.fileId);
+      if (!mounted) return;
+      setState(() => _sharedFiles
+          .removeWhere((GroupFileRef f) => f.fileId == file.fileId));
+      _snack(context, trf('已删除 {0}', <Object?>[file.name]));
+    } catch (e) {
+      if (mounted) _snack(context, _errorText(e, tr('删除失败, 请重试')));
     }
   }
 
@@ -631,7 +883,10 @@ class _GroupChatInfoDialogState extends ConsumerState<GroupChatInfoDialog> {
       );
       if (!mounted) return;
       if (path != null && path.isNotEmpty) {
-        _snack(context, trf('已保存到 {0} · sha256 {1}… 已核对', <Object?>[path, local.substring(0, 12)]));
+        _snack(
+            context,
+            trf('已保存到 {0} · sha256 {1}… 已核对',
+                <Object?>[path, local.substring(0, 12)]));
       }
     } catch (e) {
       if (mounted) _snack(context, _errorText(e, tr('下载失败, 请重试')));
@@ -644,7 +899,8 @@ class _GroupChatInfoDialogState extends ConsumerState<GroupChatInfoDialog> {
     final Set<String> memberIds =
         _chat.members.map((GroupChatMember m) => m.agentId).toSet();
     final List<Agent> addable = widget.agents
-        .where((Agent a) => isGroupEligible(a) && !memberIds.contains(a.agentId))
+        .where(
+            (Agent a) => isGroupEligible(a) && !memberIds.contains(a.agentId))
         .toList();
     final bool canRemove = _chat.members.length > 1 && !_busy;
     final bool canAdd =
@@ -680,14 +936,15 @@ class _GroupChatInfoDialogState extends ConsumerState<GroupChatInfoDialog> {
                 children: <Widget>[
                   Expanded(
                     child: Text(
-                        trf('成员 ({0}/{1})', <Object?>[_chat.members.length, kGroupMembersMax]),
+                        trf('成员 ({0}/{1})',
+                            <Object?>[_chat.members.length, kGroupMembersMax]),
                         style: theme.textTheme.titleSmall),
                   ),
                   PopupMenuButton<String>(
                     tooltip: tr('加成员'),
                     enabled: canAdd,
-                    onSelected: (String id) => _run(
-                        (ApiClient api) => api.addGroupChatMember(_chat.chatId, id)),
+                    onSelected: (String id) => _run((ApiClient api) =>
+                        api.addGroupChatMember(_chat.chatId, id)),
                     itemBuilder: (_) => <PopupMenuEntry<String>>[
                       for (final Agent a in addable)
                         PopupMenuItem<String>(
@@ -729,33 +986,114 @@ class _GroupChatInfoDialogState extends ConsumerState<GroupChatInfoDialog> {
                   ),
                 ),
               const Divider(),
-              Text('Files', style: theme.textTheme.titleSmall),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                      child:
+                          Text(tr('群文件'), style: theme.textTheme.titleSmall)),
+                  IconButton(
+                    key: const Key('group-files-refresh'),
+                    tooltip: tr('刷新文件列表'),
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.refresh, size: 18),
+                    onPressed: _loadingFiles ? null : _loadFiles,
+                  ),
+                ],
+              ),
+              TextField(
+                key: const Key('group-files-search'),
+                controller: _fileSearch,
+                decoration: InputDecoration(
+                  isDense: true,
+                  prefixIcon: const Icon(Icons.search, size: 18),
+                  hintText: tr('搜索群文件'),
+                  suffixIcon: _fileQuery.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: tr('清除搜索'),
+                          icon: const Icon(Icons.clear, size: 18),
+                          onPressed: () => setState(() {
+                            _fileSearch.clear();
+                            _fileQuery = '';
+                          }),
+                        ),
+                ),
+                onChanged: (String v) => setState(() => _fileQuery = v),
+              ),
               if (_loadingFiles)
                 const Padding(
                   padding: EdgeInsets.all(AppSpacing.md),
                   child: Center(child: CircularProgressIndicator()),
                 )
-              else if (_files.isEmpty)
+              else if (_files.isEmpty && _sharedFiles.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(AppSpacing.sm),
-                  child: Text(tr('暂无已完成的产物'), style: theme.textTheme.labelMedium),
+                  child: Text(tr('暂无群文件'), style: theme.textTheme.labelMedium),
+                )
+              else if (!_sharedFiles.any(
+                      (GroupFileRef f) => _fileMatches(f.name, f.fileId)) &&
+                  !_files.any(
+                      (GroupFile f) => _fileMatches(f.artifactId, f.agentName)))
+                Padding(
+                  padding: const EdgeInsets.all(AppSpacing.sm),
+                  child:
+                      Text(tr('没有匹配的群文件'), style: theme.textTheme.labelMedium),
                 ),
-              for (final GroupFile f in _files)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.insert_drive_file_outlined),
-                  title: Text(f.artifactId,
-                      maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(
-                      '${f.agentName.isEmpty ? f.agentId : f.agentName} · ' +
-                      '${f.contentType} · ${f.totalSize} B'),
-                  trailing: IconButton(
-                    tooltip: tr('下载'),
-                    icon: const Icon(Icons.download),
-                    onPressed: () => _download(f),
+              for (final GroupFileRef f in _sharedFiles)
+                if (_fileMatches(f.name, f.fileId))
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.attach_file),
+                    title: Text(f.name,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(trf('群里发送 · {0}', <Object?>[f.sizeLabel])),
+                    onTap: () => _previewShared(f),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        IconButton(
+                          tooltip: tr('预览'),
+                          icon: const Icon(Icons.visibility_outlined),
+                          onPressed: () => _previewShared(f),
+                        ),
+                        IconButton(
+                          tooltip: tr('删除群文件'),
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: () => _deleteShared(f),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+              for (final GroupFile f in _files)
+                if (_fileMatches(f.artifactId, f.agentName))
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.insert_drive_file_outlined),
+                    title: Text(f.artifactId,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(
+                        '${f.agentName.isEmpty ? f.agentId : f.agentName} · ' +
+                            '${f.contentType} · ${f.totalSize} B · ' +
+                            tr('成员产物, 无删除接口')),
+                    onTap: () => _previewArtifact(f),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        IconButton(
+                          tooltip: tr('下载'),
+                          icon: const Icon(Icons.download),
+                          onPressed: () => _download(f),
+                        ),
+                        IconButton(
+                          tooltip: tr('成员产物无删除接口, 不能删除'),
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: null,
+                        ),
+                      ],
+                    ),
+                  ),
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: AppSpacing.sm),
@@ -774,6 +1112,67 @@ class _GroupChatInfoDialogState extends ConsumerState<GroupChatInfoDialog> {
       ],
     );
   }
+}
+
+/// 群文件预览: 图片直接看, 文本解码看 (截断标注), 其他只给元信息。
+/// 文件行点开与气泡文件卡共用。
+Future<void> showGroupFilePreview(
+  BuildContext context, {
+  required String name,
+  required Uint8List bytes,
+  required String contentType,
+}) {
+  final String kind = groupFilePreviewKind(name, contentType);
+  return showDialog<void>(
+    context: context,
+    builder: (BuildContext ctx) {
+      final ThemeData theme = Theme.of(ctx);
+      Widget body;
+      if (kind == 'image') {
+        body = Image.memory(
+          bytes,
+          fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) =>
+              Text(tr('图片解码失败, 请下载查看'), style: theme.textTheme.labelMedium),
+        );
+      } else if (kind == 'text') {
+        String text = utf8.decode(bytes, allowMalformed: true);
+        final bool truncated = text.length > 20000;
+        if (truncated) text = text.substring(0, 20000);
+        body = SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              SelectableText(text),
+              if (truncated)
+                Text(tr('…预览截断, 全文请下载'), style: theme.textTheme.labelMedium),
+            ],
+          ),
+        );
+      } else {
+        body = Text(
+            trf('此类型不支持预览 ({0}, {1}), 请下载查看',
+                <Object?>[contentType, formatUploadSize(bytes.length)]),
+            style: theme.textTheme.labelMedium);
+      }
+      return AlertDialog(
+        title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        content: SizedBox(
+          width: 560,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 480),
+            child: body,
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(tr('关闭')),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 /// 群会话面板 (§5): 时间线 (主人消息、各成员回复带头像与名字、"已投递未回复"、
@@ -823,6 +1222,14 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
   final LoadCoalescer _loadCoalescer = LoadCoalescer();
   // 本地改名结果: 页头标题立即更新, 不等 SSE / 列表刷新回推。
   GroupChat? _localChat;
+  // 消息标记 (已编辑/撤回删除/Pin): 旧 Hub 无 states 路由时保持空。
+  GroupMessageStates _states = const GroupMessageStates();
+  bool _searching = false;
+  final TextEditingController _search = TextEditingController();
+  String _searchQuery = '';
+  GroupTimelineEntry? _quote;
+  bool _uploading = false;
+  bool _refreshing = false;
 
   GroupChat get _chat {
     final GroupChat? local = _localChat;
@@ -879,13 +1286,14 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
     // 被移出的成员不能再被 @。
     final Set<String> ids =
         _chat.members.map((GroupChatMember m) => m.agentId).toSet();
-    _mentions.removeWhere(
-        (String id) => id != kMentionAllId && !ids.contains(id));
+    _mentions
+        .removeWhere((String id) => id != kMentionAllId && !ids.contains(id));
   }
 
   @override
   void dispose() {
     _input.dispose();
+    _search.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -909,8 +1317,15 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
   Future<void> _loadOnce(int generation) async {
     final String chatId = _chat.chatId;
     try {
+      final ApiClient api = ref.read(apiClientProvider);
       final List<GroupTimelineEntry> entries =
-          await ref.read(apiClientProvider).getGroupTimeline(chatId);
+          await api.getGroupTimeline(chatId, limit: _searching ? 500 : null);
+      GroupMessageStates states = _states;
+      try {
+        states = await api.getGroupMessageStates(chatId);
+      } catch (_) {
+        // 旧 Hub 无 states 路由: 标记保持现状, 不挡时间线。
+      }
       // 期间有更新请求或已切群: 本次快照已旧, 丢弃等补跑,
       // 不覆盖新数据。
       if (!mounted ||
@@ -920,6 +1335,7 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
       }
       setState(() {
         _entries = entries;
+        _states = states;
         _loading = false;
         _error = null;
         final List<GroupLocalSend> kept =
@@ -978,8 +1394,7 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
   void _onInputChanged(String value) {
     if (value.endsWith('@')) {
       _input.text = value.substring(0, value.length - 1);
-      _input.selection =
-          TextSelection.collapsed(offset: _input.text.length);
+      _input.selection = TextSelection.collapsed(offset: _input.text.length);
       _pickMention();
     }
   }
@@ -987,9 +1402,26 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
   /// 点击发送立即本地上屏 (#pbluyv): 气泡同帧出现 (发送中) 并滚到底,
   /// 输入框与 @ 立即清空可继续打字; 投递在后台串行排队, Hub 确认转
   /// 已发送, 回声按 client key 对账撤气泡, 失败标失败可重试 (同键)。
+  String _senderLabel(GroupTimelineEntry e) {
+    if (e.isMessage) {
+      if (e.isOwnMessage) return tr('我');
+      return e.senderDisplayName.isEmpty
+          ? _nameOf(e.senderAgentId)
+          : e.senderDisplayName;
+    }
+    return e.displayName;
+  }
+
   void _send() {
-    final String text = _input.text.trim();
-    if (text.isEmpty) return;
+    final String raw = _input.text.trim();
+    if (raw.isEmpty) return;
+    final GroupTimelineEntry? quote = _quote;
+    String text = raw;
+    if (quote != null) {
+      String excerpt = quote.text.replaceAll('\n', ' ').trim();
+      if (excerpt.length > 80) excerpt = '${excerpt.substring(0, 80)}…';
+      text = '> ${_senderLabel(quote)}: $excerpt\n$raw';
+    }
     if (text.length > kGroupTextMaxLength) {
       _snack(context, trf('单条消息最多 {0} 字', <Object?>[kGroupTextMaxLength]));
       return;
@@ -998,11 +1430,13 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
       localId: newDispatchKey(),
       text: text,
       mentions: List<String>.of(_mentions),
+      replyTo: quote?.entryId,
     );
     setState(() {
       _localSends.add(local);
       _input.clear();
       _mentions.clear();
+      _quote = null;
     });
     _scrollToBottom();
     _enqueueDeliver(local);
@@ -1023,14 +1457,23 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
 
   Future<void> _deliver(GroupLocalSend local) async {
     try {
+      final ApiClient api = ref.read(apiClientProvider);
       final GroupMessageSendResult result =
           await _withRetry<GroupMessageSendResult>(
-        () => ref.read(apiClientProvider).sendGroupMessage(
-              _chat.chatId,
-              text: local.text,
-              mentions: local.mentions,
-              clientIdempotencyKey: local.localId,
-            ),
+        () => local.replyTo == null
+            ? api.sendGroupMessage(
+                _chat.chatId,
+                text: local.text,
+                mentions: local.mentions,
+                clientIdempotencyKey: local.localId,
+              )
+            : api.sendGroupMessageWithReply(
+                _chat.chatId,
+                text: local.text,
+                mentions: local.mentions,
+                clientIdempotencyKey: local.localId,
+                replyTo: local.replyTo!,
+              ),
       );
       if (!mounted) return;
       local.serverGroupMessageId = result.groupMessageId;
@@ -1049,7 +1492,12 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
       if (skipped.isNotEmpty) {
         _snack(
             context,
-            trf('未投递: {0}', <Object?>[skipped.map((GroupDelivery d) => '${_nameOf(d.agentId)} (${d.reason ?? tr('不可投')})').join(listSeparator)]));
+            trf('未投递: {0}', <Object?>[
+              skipped
+                  .map((GroupDelivery d) =>
+                      '${_nameOf(d.agentId)} (${d.reason ?? tr('不可投')})')
+                  .join(listSeparator)
+            ]));
       }
       // 回声拉取不进发送链: 链只串行 POST, 下一条立即发,
       // 不等 timeline 回来 (慢链路下曾排队数秒一直转圈)。
@@ -1106,6 +1554,194 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
     }
   }
 
+  Future<void> _manualRefresh() async {
+    if (_refreshing) return;
+    setState(() => _refreshing = true);
+    try {
+      await _load();
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
+  /// 发文件: 上传共享文件库 -> 带 file_id 标记的群消息 (乐观气泡同渲染
+  /// 文件卡)。上传成功但发消息失败时文件已在库里, 错误里带 file_id。
+  Future<void> _sendFile() async {
+    if (_uploading) return;
+    final FilePickerResult? picked;
+    try {
+      picked = await FilePicker.platform
+          .pickFiles(allowMultiple: false, withData: true);
+    } catch (_) {
+      if (mounted) _snack(context, tr('发文件失败: 无法打开文件选择'));
+      return;
+    }
+    if (picked == null || picked.files.isEmpty || !mounted) return;
+    final PlatformFile file = picked.files.single;
+    const int maxBytes = 25 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      _snack(
+          context,
+          trf('发文件失败: 文件超过 {0} 上限 ({1})', <Object?>[
+            formatUploadSize(maxBytes),
+            formatUploadSize(file.size),
+          ]));
+      return;
+    }
+    final Uint8List? bytes = file.bytes;
+    if (bytes == null) {
+      _snack(context, tr('发文件失败: 无法读取文件内容'));
+      return;
+    }
+    setState(() => _uploading = true);
+    try {
+      final SharedFile saved =
+          await ref.read(apiClientProvider).uploadSharedFile(
+                name: file.name,
+                bytes: bytes,
+                contentType: uploadMimeFor(file.name),
+              );
+      if (!mounted) return;
+      final String text = buildGroupFileMessage(
+        name: saved.name.isEmpty ? file.name : saved.name,
+        size: saved.size == 0 ? bytes.length : saved.size,
+        fileId: saved.fileId,
+        caption: _input.text,
+      );
+      if (text.length > kGroupTextMaxLength) {
+        _snack(context,
+            trf('文件已上传 (file_id={0}), 附言太长未发送', <Object?>[saved.fileId]));
+        return;
+      }
+      final GroupLocalSend local = GroupLocalSend(
+        localId: newDispatchKey(),
+        text: text,
+        mentions: List<String>.of(_mentions),
+      );
+      setState(() {
+        _localSends.add(local);
+        _input.clear();
+        _mentions.clear();
+      });
+      _scrollToBottom();
+      _enqueueDeliver(local);
+    } catch (e) {
+      if (mounted) {
+        _snack(context, _errorText(e, tr('发文件失败, 请重试')));
+      }
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  Future<void> _previewSharedRef(GroupFileRef file) async {
+    try {
+      final Uint8List bytes =
+          await ref.read(apiClientProvider).downloadSharedFile(file.fileId);
+      if (!mounted) return;
+      await showGroupFilePreview(context,
+          name: file.name, bytes: bytes, contentType: uploadMimeFor(file.name));
+    } catch (e) {
+      if (mounted) {
+        _snack(context, _errorText(e, tr('预览失败: 文件已删除或不存在')));
+      }
+    }
+  }
+
+  Future<void> _editEntry(GroupTimelineEntry entry) async {
+    final String? mid = entry.groupMessageId;
+    if (mid == null) return;
+    final String? text = await showDialog<String>(
+      context: context,
+      builder: (_) => _EditGroupMessageDialog(initial: entry.text),
+    );
+    if (text == null || text.trim().isEmpty || !mounted) return;
+    try {
+      await ref
+          .read(apiClientProvider)
+          .editGroupMessage(_chat.chatId, mid, text);
+      if (!mounted) return;
+      _snack(context, tr('已编辑 (已投递的任务保留原文)'));
+      await _load();
+    } catch (e) {
+      if (mounted) _snack(context, _errorText(e, tr('编辑失败, 请重试')));
+    }
+  }
+
+  Future<void> _deleteEntry(GroupTimelineEntry entry, String mode) async {
+    final String? mid = entry.groupMessageId;
+    if (mid == null) return;
+    final bool recall = mode == 'recall';
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(recall ? tr('撤回消息') : tr('删除消息')),
+        content: Text(recall
+            ? tr('撤回后群里只留一条"已撤回"标记; 已投递的任务保留原文。')
+            : tr('删除后这条消息从群时间线消失; 已投递的任务保留原文。')),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(tr('取消'))),
+          FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(recall ? tr('撤回') : tr('删除'))),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await ref
+          .read(apiClientProvider)
+          .deleteGroupMessage(_chat.chatId, mid, mode: mode);
+      if (!mounted) return;
+      _snack(context, recall ? tr('已撤回') : tr('已删除'));
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        _snack(
+            context, _errorText(e, recall ? tr('撤回失败, 请重试') : tr('删除失败, 请重试')));
+      }
+    }
+  }
+
+  Future<void> _togglePinEntry(GroupTimelineEntry entry) async {
+    final bool pinned = _states.pinned.contains(entry.entryId);
+    try {
+      final ApiClient api = ref.read(apiClientProvider);
+      if (pinned) {
+        await api.unpinGroupMessage(_chat.chatId, entry.entryId);
+      } else {
+        await api.pinGroupMessage(_chat.chatId, entry.entryId);
+      }
+      if (!mounted) return;
+      _snack(context, pinned ? tr('已取消 Pin') : tr('已 Pin 到群内'));
+      await _load();
+    } catch (e) {
+      if (mounted) _snack(context, _errorText(e, tr('Pin 操作失败, 请重试')));
+    }
+  }
+
+  void _onEntryAction(GroupTimelineEntry entry, String action) {
+    switch (action) {
+      case 'copy':
+        Clipboard.setData(ClipboardData(text: entry.text));
+        _snack(context, tr('已复制'));
+      case 'quote':
+        setState(() => _quote = entry);
+      case 'edit':
+        _editEntry(entry);
+      case 'recall':
+        _deleteEntry(entry, 'recall');
+      case 'delete':
+        _deleteEntry(entry, 'delete');
+      case 'pin':
+        _togglePinEntry(entry);
+      case 'handoff':
+        _handoff(entry);
+    }
+  }
+
   Future<void> _openInfo() async {
     await showDialog<void>(
       context: context,
@@ -1128,6 +1764,11 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
   Future<void> _onHeaderMenu(String choice) async {
     if (choice == 'rename') {
       await _rename();
+    } else if (choice == 'refresh') {
+      await _manualRefresh();
+    } else if (choice == 'search') {
+      setState(() => _searching = true);
+      await _load();
     } else if (choice == 'info') {
       await _openInfo();
     } else if (choice == 'delete') {
@@ -1139,6 +1780,19 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
+    // delete 模式条目隐藏; recall 留墓碑; 搜索时只留命中。
+    final List<GroupTimelineEntry> visible = _entries.where((e) {
+      if (_states.deleted[e.entryId] == 'delete') return false;
+      if (_searching && _searchQuery.trim().isNotEmpty) {
+        return groupEntryMatches(e, _searchQuery, _nameOf);
+      }
+      return true;
+    }).toList();
+    final List<GroupTimelineEntry> pinnedEntries = _entries
+        .where((e) =>
+            _states.pinned.contains(e.entryId) &&
+            _states.deleted[e.entryId] == null)
+        .toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -1172,7 +1826,7 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
                     ),
                     Text(
                       trf('{0} 个成员 · ', <Object?>[_chat.members.length]) +
-                      '${_chat.members.map((GroupChatMember m) => m.displayName).join(listSeparator)}',
+                          '${_chat.members.map((GroupChatMember m) => m.displayName).join(listSeparator)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelMedium,
@@ -1185,6 +1839,26 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
                   padding: const EdgeInsets.only(right: AppSpacing.sm),
                   child: Text(tr('离线-轮询中'), style: theme.textTheme.labelMedium),
                 ),
+              IconButton(
+                key: const Key('group-search-button'),
+                tooltip: tr('搜索消息'),
+                icon: const Icon(Icons.search),
+                onPressed: () {
+                  setState(() => _searching = !_searching);
+                  if (_searching) _load();
+                },
+              ),
+              IconButton(
+                key: const Key('group-refresh-button'),
+                tooltip: tr('手动刷新'),
+                icon: _refreshing
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.refresh),
+                onPressed: _refreshing ? null : _manualRefresh,
+              ),
               PopupMenuButton<String>(
                 tooltip: tr('更多'),
                 icon: const Icon(Icons.more_horiz),
@@ -1194,22 +1868,102 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
                       key: const Key('group-menu-rename'),
                       value: 'rename',
                       child: Text(tr('改名'))),
+                  PopupMenuItem<String>(
+                      value: 'refresh', child: Text(tr('手动刷新'))),
+                  PopupMenuItem<String>(
+                      value: 'search', child: Text(tr('搜索消息'))),
                   PopupMenuItem<String>(value: 'info', child: Text(tr('群聊信息'))),
-                  PopupMenuItem<String>(value: 'delete', child: Text(tr('删除群聊'))),
+                  PopupMenuItem<String>(
+                      value: 'delete', child: Text(tr('删除群聊'))),
                 ],
               ),
             ],
           ),
         ),
         const Divider(),
+        if (_searching)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md, AppSpacing.xs, AppSpacing.md, AppSpacing.xs),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: TextField(
+                    key: const Key('group-message-search'),
+                    controller: _search,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      hintText: tr('搜索本群消息 (正文 / 发送者)'),
+                    ),
+                    onChanged: (String v) => setState(() => _searchQuery = v),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Text(
+                    trf('{0} 条匹配', <Object?>[
+                      _searchQuery.trim().isEmpty
+                          ? _entries.length
+                          : visible.length
+                    ]),
+                    style: theme.textTheme.labelMedium),
+                IconButton(
+                  tooltip: tr('关闭搜索'),
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: () => setState(() {
+                    _searching = false;
+                    _search.clear();
+                    _searchQuery = '';
+                  }),
+                ),
+              ],
+            ),
+          ),
+        if (pinnedEntries.isNotEmpty)
+          Container(
+            key: const Key('group-pinned-bar'),
+            padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md, AppSpacing.xs, AppSpacing.md, AppSpacing.xs),
+            color: AppColors.accentMuted,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                for (final GroupTimelineEntry e in pinnedEntries)
+                  InkWell(
+                    onTap: () => _togglePinEntry(e),
+                    child: Row(
+                      children: <Widget>[
+                        const Icon(Icons.push_pin,
+                            size: 14, color: AppColors.accent),
+                        const SizedBox(width: AppSpacing.xs),
+                        Expanded(
+                          child: Text(
+                            '${_senderLabel(e)}: ${e.text.replaceAll('\n', ' ')}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelMedium,
+                          ),
+                        ),
+                        Text(tr('点按取消 Pin'),
+                            style: theme.textTheme.labelMedium),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
         Expanded(
           child: _loading && _entries.isEmpty && _localSends.isEmpty
               ? const Center(child: CircularProgressIndicator())
               : (_error != null && _entries.isEmpty && _localSends.isEmpty)
                   ? Center(child: Text(_error!))
-                  : _entries.isEmpty && _localSends.isEmpty
+                  : visible.isEmpty && _localSends.isEmpty
                       ? Center(
-                          child: Text(tr('还没有消息, 发一条给全员或 @ 某个成员'),
+                          child: Text(
+                              _searching && _searchQuery.trim().isNotEmpty
+                                  ? tr('没有匹配的消息')
+                                  : tr('还没有消息, 发一条给全员或 @ 某个成员'),
                               style: theme.textTheme.labelMedium))
                       : ListView(
                           key: const Key('group-message-list'),
@@ -1217,7 +1971,7 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
                           padding: const EdgeInsets.all(AppSpacing.md),
                           children: <Widget>[
                             for (final List<GroupTimelineEntry> run
-                                in groupAckRuns(_entries))
+                                in groupAckRuns(visible))
                               if (run.first.isAck)
                                 _GroupAckStatusLine(run: run, nameOf: _nameOf)
                               else
@@ -1225,7 +1979,15 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
                                   entry: run.first,
                                   nameOf: _nameOf,
                                   vendorFor: widget.vendorFor,
-                                  onHandoff: () => _handoff(run.first),
+                                  isEdited: _states.edited
+                                      .containsKey(run.first.entryId),
+                                  isPinned: _states.pinned
+                                      .contains(run.first.entryId),
+                                  deletedMode:
+                                      _states.deleted[run.first.entryId],
+                                  onAction: (String a) =>
+                                      _onEntryAction(run.first, a),
+                                  onFileTap: _previewSharedRef,
                                 ),
                             for (final GroupLocalSend local in _localSends)
                               _GroupLocalSendBubble(
@@ -1238,6 +2000,24 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
                         ),
         ),
         const Divider(),
+        if (_quote != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md, AppSpacing.xs, AppSpacing.md, 0),
+            child: InputChip(
+              key: const Key('group-quote-chip'),
+              avatar: const Icon(Icons.format_quote, size: 16),
+              label: Text(
+                trf('引用 {0}: {1}', <Object?>[
+                  _senderLabel(_quote!),
+                  _quote!.text.replaceAll('\n', ' '),
+                ]),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              onDeleted: () => setState(() => _quote = null),
+            ),
+          ),
         if (_mentions.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(
@@ -1268,6 +2048,17 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
                 tooltip: tr('@ 选成员'),
                 onPressed: _pickMention,
                 icon: const Icon(Icons.alternate_email),
+              ),
+              IconButton(
+                key: const Key('group-attach-button'),
+                tooltip: tr('发文件'),
+                onPressed: _uploading ? null : _sendFile,
+                icon: _uploading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.attach_file),
               ),
               Expanded(
                 child: TextField(
@@ -1316,7 +2107,8 @@ class _GroupLocalSendBubble extends StatelessWidget {
     final String status = switch (local.state) {
       LocalSendState.sending => tr('发送中…'),
       LocalSendState.sent => tr('已发送'),
-      LocalSendState.failed => trf('发送失败: {0}', <Object?>[local.error ?? tr('请重试')]),
+      LocalSendState.failed =>
+        trf('发送失败: {0}', <Object?>[local.error ?? tr('请重试')]),
     };
     return Align(
       alignment: Alignment.centerRight,
@@ -1325,57 +2117,61 @@ class _GroupLocalSendBubble extends StatelessWidget {
         child: ChatBubbleRow(
           isOwn: true,
           child: Container(
-          margin: const EdgeInsets.only(bottom: AppSpacing.sm),
-          padding: const EdgeInsets.all(AppSpacing.md),
-          decoration: BoxDecoration(
-            color: AppColors.accentMuted,
-            borderRadius: BorderRadius.circular(AppRadius.md),
-            border: Border.all(
-              color: failed
-                  ? theme.colorScheme.error
-                  : AppColors.glassBorder(context),
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                local.mentions.isEmpty
-                    ? tr('我 · 全员')
-                    : trf('我 · @{0}', <Object?>[local.mentions.map(nameOf).join(' @')]),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelMedium,
+            margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+            padding: const EdgeInsets.all(AppSpacing.md),
+            decoration: BoxDecoration(
+              color: AppColors.accentMuted,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              border: Border.all(
+                color: failed
+                    ? theme.colorScheme.error
+                    : AppColors.glassBorder(context),
               ),
-              SelectableText(local.text),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  if (local.state == LocalSendState.sending) ...<Widget>[
-                    const SizedBox(
-                      width: 12,
-                      height: 12,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                    const SizedBox(width: AppSpacing.xs),
-                  ],
-                  Flexible(
-                    child: Text(
-                      status,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: failed ? theme.colorScheme.error : null,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  local.mentions.isEmpty
+                      ? tr('我 · 全员')
+                      : trf('我 · @{0}',
+                          <Object?>[local.mentions.map(nameOf).join(' @')]),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelMedium,
+                ),
+                if (parseGroupFileRef(local.text) != null)
+                  _GroupFileCard(file: parseGroupFileRef(local.text)!)
+                else
+                  SelectableText(local.text),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (local.state == LocalSendState.sending) ...<Widget>[
+                      const SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                    ],
+                    Flexible(
+                      child: Text(
+                        status,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: failed ? theme.colorScheme.error : null,
+                        ),
                       ),
                     ),
-                  ),
-                  if (failed)
-                    TextButton(
-                      onPressed: onRetry,
-                      child: Text(tr('重试')),
-                    ),
-                ],
-              ),
-            ],
-          ),
+                    if (failed)
+                      TextButton(
+                        onPressed: onRetry,
+                        child: Text(tr('重试')),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1411,12 +2207,56 @@ class _GroupAckStatusLine extends StatelessWidget {
         child: Text(
           names.isEmpty
               ? trf('已接 · {0}', <Object?>[time])
-              : trf('{0} 已接 · {1}',
-                  <Object?>[names.join(listSeparator), time]),
+              : trf('{0} 已接 · {1}', <Object?>[names.join(listSeparator), time]),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: theme.textTheme.labelMedium
               ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        ),
+      ),
+    );
+  }
+}
+
+/// 气泡内文件卡: 点开预览 (共享文件库原件)。
+class _GroupFileCard extends StatelessWidget {
+  const _GroupFileCard({required this.file, this.onTap});
+
+  final GroupFileRef file;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return InkWell(
+      key: Key('group-file-card-${file.fileId}'),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadius.small),
+      child: Container(
+        padding: const EdgeInsets.all(AppSpacing.sm),
+        decoration: BoxDecoration(
+          border: Border.all(color: AppColors.glassBorder(context)),
+          borderRadius: BorderRadius.circular(AppRadius.small),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const Icon(Icons.insert_drive_file_outlined, size: 28),
+            const SizedBox(width: AppSpacing.sm),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  Text(
+                      file.sizeLabel.isEmpty
+                          ? tr('点开预览')
+                          : '${file.sizeLabel} · ${tr('点开预览')}',
+                      style: theme.textTheme.labelMedium),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -1428,26 +2268,99 @@ class _GroupEntryView extends StatelessWidget {
     required this.entry,
     required this.nameOf,
     required this.vendorFor,
-    required this.onHandoff,
+    required this.onAction,
+    required this.onFileTap,
+    this.isEdited = false,
+    this.isPinned = false,
+    this.deletedMode,
   });
 
   final GroupTimelineEntry entry;
   final String Function(String agentId) nameOf;
   final String? Function(String agentId) vendorFor;
-  final VoidCallback onHandoff;
+
+  /// copy / quote / edit / recall / delete / pin / handoff。
+  final ValueChanged<String> onAction;
+  final ValueChanged<GroupFileRef> onFileTap;
+  final bool isEdited;
+  final bool isPinned;
+
+  /// recall = 墓碑; delete = 已在面板层隐藏, 这里兜底不渲染。
+  final String? deletedMode;
+
+  List<PopupMenuEntry<String>> _menuItems(
+      {required bool own, bool reply = false}) {
+    final bool canHandoff = entry.taskStatus == 'completed';
+    return <PopupMenuEntry<String>>[
+      PopupMenuItem<String>(value: 'copy', child: Text(tr('复制'))),
+      PopupMenuItem<String>(value: 'quote', child: Text(tr('引用'))),
+      PopupMenuItem<String>(
+          value: 'pin', child: Text(isPinned ? tr('取消 Pin') : tr('Pin 到群内'))),
+      if (own) ...<PopupMenuEntry<String>>[
+        PopupMenuItem<String>(value: 'edit', child: Text(tr('编辑'))),
+        PopupMenuItem<String>(value: 'recall', child: Text(tr('撤回'))),
+        PopupMenuItem<String>(value: 'delete', child: Text(tr('删除'))),
+      ],
+      if (reply)
+        PopupMenuItem<String>(
+          value: 'handoff',
+          enabled: canHandoff,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(tr('转交给…')),
+              if (!canHandoff)
+                Text(handoffDisabledReason(entry.taskStatus),
+                    style: const TextStyle(fontSize: 12)),
+            ],
+          ),
+        ),
+    ];
+  }
+
+  Widget _body(BuildContext context) {
+    final GroupFileRef? file = parseGroupFileRef(entry.text);
+    if (file == null) return SelectableText(entry.text);
+    final String caption = groupFileCaption(entry.text);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        _GroupFileCard(file: file, onTap: () => onFileTap(file)),
+        if (caption.isNotEmpty) SelectableText(caption),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    if (entry.isSystem) {
-      final String what = entry.status == 'failed' ? tr('任务失败') : tr('任务已取消');
-      final String reason = (entry.failureReason ?? '').isEmpty
-          ? ''
-          : ': ${entry.failureReason}';
+    if (deletedMode == 'delete') return const SizedBox.shrink();
+    if (deletedMode == 'recall') {
       return Padding(
         padding: const EdgeInsets.only(bottom: AppSpacing.sm),
         child: Center(
-          child: Text(trf('{0} 的{1}{2} · {3}', <Object?>[entry.displayName, what, reason, _formatTime(entry.createdAt)]),
+          child: Text(
+              trf('已撤回一条消息 · {0}', <Object?>[_formatTime(entry.createdAt)]),
+              style: theme.textTheme.labelMedium
+                  ?.copyWith(fontStyle: FontStyle.italic)),
+        ),
+      );
+    }
+    if (entry.isSystem) {
+      final String what = entry.status == 'failed' ? tr('任务失败') : tr('任务已取消');
+      final String reason =
+          (entry.failureReason ?? '').isEmpty ? '' : ': ${entry.failureReason}';
+      return Padding(
+        padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+        child: Center(
+          child: Text(
+              trf('{0} 的{1}{2} · {3}', <Object?>[
+                entry.displayName,
+                what,
+                reason,
+                _formatTime(entry.createdAt)
+              ]),
               style: theme.textTheme.labelMedium
                   ?.copyWith(color: AppColors.statusRed)),
         ),
@@ -1456,8 +2369,6 @@ class _GroupEntryView extends StatelessWidget {
     if (entry.isMessage) {
       final List<GroupDelivery> skipped =
           entry.deliveries.where((GroupDelivery d) => d.skipped).toList();
-      // 成员发的群消息不是"我": 左显带发送者名 (旧版一律右显成主人,
-      // 转发的 ack 因此看起来像主人自己在刷屏)。
       final bool own = entry.isOwnMessage;
       final String sender = own
           ? ''
@@ -1470,7 +2381,8 @@ class _GroupEntryView extends StatelessWidget {
               : trf('{0} · 全员 · {1}',
                   <Object?>[sender, _formatTime(entry.createdAt)]))
           : (own
-              ? trf('我 · @{0} · ', <Object?>[entry.mentions.map(nameOf).join(' @')]) +
+              ? trf('我 · @{0} · ',
+                      <Object?>[entry.mentions.map(nameOf).join(' @')]) +
                   '${_formatTime(entry.createdAt)}'
               : trf('{0} · @{1} · {2}', <Object?>[
                   sender,
@@ -1486,47 +2398,77 @@ class _GroupEntryView extends StatelessWidget {
             teammateVendor: own ? null : vendorFor(entry.senderAgentId),
             teammateName: own ? '' : sender,
             child: Container(
-            margin: const EdgeInsets.only(bottom: AppSpacing.sm),
-            padding: const EdgeInsets.all(AppSpacing.md),
-            decoration: BoxDecoration(
-              color: own ? AppColors.accentMuted : AppColors.glassFill(context),
-              borderRadius: BorderRadius.circular(AppRadius.md),
-              border: Border.all(color: AppColors.glassBorder(context)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  header,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelMedium,
-                ),
-                SelectableText(entry.text),
-                if (entry.ackedAgentIds.isNotEmpty)
-                  Text(
-                    trf('已接: {0}', <Object?>[entry.ackedAgentIds.map(nameOf).join(listSeparator)]),
-                    style: theme.textTheme.labelMedium,
+              margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+              padding: const EdgeInsets.all(AppSpacing.md),
+              decoration: BoxDecoration(
+                color:
+                    own ? AppColors.accentMuted : AppColors.glassFill(context),
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                border: Border.all(color: AppColors.glassBorder(context)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Flexible(
+                        child: Text(
+                          header,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium,
+                        ),
+                      ),
+                      if (isPinned)
+                        const Icon(Icons.push_pin,
+                            size: 14, color: AppColors.accent),
+                      PopupMenuButton<String>(
+                        tooltip: tr('消息菜单'),
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(Icons.more_vert, size: 16),
+                        onSelected: onAction,
+                        itemBuilder: (_) => _menuItems(own: own),
+                      ),
+                    ],
                   ),
-                if (entry.awaitingReplyAgentIds.isNotEmpty)
-                  Text(
-                    trf('已投递未回复: {0}', <Object?>[entry.awaitingReplyAgentIds.map(nameOf).join(listSeparator)]),
-                    style: theme.textTheme.labelMedium,
-                  ),
-                for (final GroupDelivery d in skipped)
-                  Text(trf('未投递 {0}: {1}', <Object?>[nameOf(d.agentId), d.reason ?? tr('不可投')]),
-                      style: theme.textTheme.labelMedium
-                          ?.copyWith(color: AppColors.statusAmber)),
-              ],
-            ),
+                  _body(context),
+                  if (isEdited)
+                    Text(tr('已编辑'), style: theme.textTheme.labelMedium),
+                  if (entry.ackedAgentIds.isNotEmpty)
+                    Text(
+                      trf('已接: {0}', <Object?>[
+                        entry.ackedAgentIds.map(nameOf).join(listSeparator)
+                      ]),
+                      style: theme.textTheme.labelMedium,
+                    ),
+                  if (entry.awaitingReplyAgentIds.isNotEmpty)
+                    Text(
+                      trf('已投递未回复: {0}', <Object?>[
+                        entry.awaitingReplyAgentIds
+                            .map(nameOf)
+                            .join(listSeparator)
+                      ]),
+                      style: theme.textTheme.labelMedium,
+                    ),
+                  for (final GroupDelivery d in skipped)
+                    Text(
+                        trf('未投递 {0}: {1}', <Object?>[
+                          nameOf(d.agentId),
+                          d.reason ?? tr('不可投')
+                        ]),
+                        style: theme.textTheme.labelMedium
+                            ?.copyWith(color: AppColors.statusAmber)),
+                ],
+              ),
             ),
           ),
         ),
       );
     }
-    final bool canHandoff = entry.taskStatus == 'completed';
     final String header = <String>[
-      entry.memberRemoved ? trf('{0} (已移出)', <Object?>[entry.displayName]) : entry.displayName,
+      entry.memberRemoved
+          ? trf('{0} (已移出)', <Object?>[entry.displayName])
+          : entry.displayName,
       if (entry.taskKind == 'handoff') tr('转交任务'),
       taskStatusLabel(entry.taskStatus),
       _formatTime(entry.createdAt),
@@ -1542,47 +2484,85 @@ class _GroupEntryView extends StatelessWidget {
             teammateVendor: vendorFor(entry.agentId),
             teammateName: entry.displayName,
             child: Container(
-                  padding: const EdgeInsets.all(AppSpacing.md),
-                  decoration: BoxDecoration(
-                    color: AppColors.glassFill(context),
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                    border: Border.all(color: AppColors.glassBorder(context)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+              padding: const EdgeInsets.all(AppSpacing.md),
+              decoration: BoxDecoration(
+                color: AppColors.glassFill(context),
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                border: Border.all(color: AppColors.glassBorder(context)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
                     children: <Widget>[
-                      Row(
-                        children: <Widget>[
-                          Flexible(
-                            child: Text(header,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelMedium),
-                          ),
-                          PopupMenuButton<String>(
-                            tooltip: tr('回复菜单'),
-                            padding: EdgeInsets.zero,
-                            icon: const Icon(Icons.more_vert, size: 16),
-                            onSelected: (String v) {
-                              if (v == 'handoff') onHandoff();
-                            },
-                            itemBuilder: (_) => <PopupMenuEntry<String>>[
-                              PopupMenuItem<String>(
-                                value: 'handoff',
-                                enabled: canHandoff,
-                                child: Text(tr('转交给…')),
-                              ),
-                            ],
-                          ),
-                        ],
+                      Flexible(
+                        child: Text(header,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelMedium),
                       ),
-                      SelectableText(entry.text),
+                      if (isPinned)
+                        const Icon(Icons.push_pin,
+                            size: 14, color: AppColors.accent),
+                      PopupMenuButton<String>(
+                        tooltip: tr('回复菜单'),
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(Icons.more_vert, size: 16),
+                        onSelected: onAction,
+                        itemBuilder: (_) => _menuItems(own: false, reply: true),
+                      ),
                     ],
                   ),
-                ),
+                  _body(context),
+                ],
+              ),
+            ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _EditGroupMessageDialog extends StatefulWidget {
+  const _EditGroupMessageDialog({required this.initial});
+
+  final String initial;
+
+  @override
+  State<_EditGroupMessageDialog> createState() =>
+      _EditGroupMessageDialogState();
+}
+
+class _EditGroupMessageDialogState extends State<_EditGroupMessageDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(tr('编辑消息')),
+      content: TextField(
+        key: const Key('group-edit-field'),
+        controller: _controller,
+        autofocus: true,
+        maxLines: 5,
+        maxLength: kGroupTextMaxLength,
+      ),
+      actions: <Widget>[
+        TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(tr('取消'))),
+        FilledButton(
+            onPressed: () => Navigator.of(context).pop(_controller.text),
+            child: Text(tr('保存'))),
+      ],
     );
   }
 }

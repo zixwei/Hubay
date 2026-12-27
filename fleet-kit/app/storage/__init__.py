@@ -3716,6 +3716,78 @@ def delete_task(task_id):
         return True
 
 
+TERMINAL_TASK_STATUSES = ("completed", "failed", "cancelled")
+
+
+def update_task_fields(tenant_id, task_id, *, title=None):
+    """Edit a non-terminal task's title (tenant-scoped). The body is
+    a task.body message, appended by the caller, never a column.
+    Returns (task, None) or (None, 'not_found'|'terminal')."""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM tasks WHERE task_id = ? AND tenant_id = ?",
+            (task_id, tenant_id)).fetchone()
+        if row is None:
+            return None, "not_found"
+        if str(row["status"]).lower() in TERMINAL_TASK_STATUSES:
+            return None, "terminal"
+        if title is not None:
+            conn.execute(
+                "UPDATE tasks SET title = ?, updated_at = ? "
+                "WHERE task_id = ? AND tenant_id = ? "
+                "AND LOWER(status) NOT IN ('completed','failed','cancelled')",
+                (title, now_iso(), task_id, tenant_id))
+            conn.commit()
+            _notify_list_view_write(tenant_id)
+    return get_task(task_id), None
+
+
+def reassign_task(tenant_id, task_id, new_agent_id, *, actor="",
+                  reason="", level="normal"):
+    """Move a non-terminal task to another agent in the same
+    transaction: agent_id flips, status resets to submitted (the new
+    assignee has not started), a 'reassigned' ledger row and a fresh
+    dispatch delivery for the new assignee land together.
+    Returns (task, previous_agent_id) or (None, 'not_found'|
+    'terminal'|'same_agent')."""
+    now = now_iso()
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM tasks WHERE task_id = ? AND tenant_id = ?",
+            (task_id, tenant_id)).fetchone()
+        if row is None:
+            return None, "not_found"
+        if str(row["status"]).lower() in TERMINAL_TASK_STATUSES:
+            return None, "terminal"
+        previous = row["agent_id"]
+        if previous == new_agent_id:
+            return None, "same_agent"
+        cur = conn.execute(
+            "UPDATE tasks SET agent_id = ?, status = 'submitted', "
+            "updated_at = ? WHERE task_id = ? AND tenant_id = ? "
+            "AND LOWER(status) NOT IN ('completed','failed','cancelled')",
+            (new_agent_id, now, task_id, tenant_id))
+        if cur.rowcount == 0:
+            conn.rollback()
+            return None, "terminal"
+        insert_ledger_in_txn(
+            conn, tenant_id=tenant_id, task_id=task_id,
+            event_type="reassigned", actor=actor or "console",
+            recipient=new_agent_id,
+            detail={"from_agent_id": previous,
+                    "to_agent_id": new_agent_id,
+                    "reason": reason or ""},
+            created_at=now)
+        create_delivery_in_txn(
+            conn, tenant_id=tenant_id, task_id=task_id,
+            recipient_agent_id=new_agent_id, kind="dispatch",
+            ref_id=f"{task_id}:reassign:{now}", created_at=now,
+            level=level, sender_agent_id=actor or "console")
+        conn.commit()
+        _notify_list_view_write(tenant_id)
+    return get_task(task_id), previous
+
+
 def _encode_task_cursor(created_at, rowid):
     raw = json.dumps([created_at, int(rowid)], separators=(",", ":")).encode()
     return "v1." + base64.urlsafe_b64encode(raw).decode().rstrip("=")
@@ -7326,6 +7398,22 @@ def delete_shared_file(file_id, tenant_id):
         )
         conn.commit()
     return dict(row)
+def rename_shared_file(file_id, tenant_id, name):
+    """Rename one file's display name (tenant-scoped metadata only;
+    bytes/storage_name untouched). Returns the updated row, or None
+    when nothing matched in this tenant."""
+    with connect() as conn:
+        cur = conn.execute(
+            "UPDATE shared_files SET name = ? "
+            "WHERE file_id = ? AND tenant_id = ?",
+            (name, file_id, tenant_id),
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            return None
+    return get_shared_file(file_id, tenant_id)
+
+
 # --- Secret vault (docs/secret-vault.md) ---
 # Rows hold AES-256-GCM nonce + ciphertext + key fingerprint only; this
 # layer never sees plaintext (app/secret_vault.py encrypts/decrypts).
@@ -8697,6 +8785,58 @@ def set_blackboard_pinned(tenant_id: str, post_id: str, pinned: bool) -> dict | 
             conn, post,
             "blackboard.pinned" if pinned else "blackboard.unpinned",
         )
+        conn.commit()
+    return post
+
+
+def update_blackboard_post(tenant_id: str, post_id: str,
+                           fields: dict) -> dict | None:
+    """Edit title/content/kind of one post (tenant-scoped), emitting
+    blackboard.updated in the same transaction. Only the whitelisted
+    columns move; None when the post is absent in this tenant."""
+    allowed = {k: fields[k] for k in ("title", "content", "kind")
+               if k in fields}
+    if not allowed:
+        return get_blackboard_post(tenant_id, post_id)
+    sets = ", ".join(f"{k} = ?" for k in allowed)
+    with connect() as conn:
+        cur = conn.execute(
+            f"UPDATE blackboard_posts SET {sets} "
+            "WHERE tenant_id = ? AND post_id = ?",
+            (*allowed.values(), tenant_id, post_id),
+        )
+        if cur.rowcount == 0:
+            return None
+        row = conn.execute(
+            "SELECT * FROM blackboard_posts "
+            "WHERE tenant_id = ? AND post_id = ?",
+            (tenant_id, post_id),
+        ).fetchone()
+        post = _blackboard_row_to_dict(row)
+        _insert_blackboard_event(conn, post, "blackboard.updated")
+        conn.commit()
+    return post
+
+
+def delete_blackboard_post(tenant_id: str, post_id: str) -> dict | None:
+    """Delete one post (tenant-scoped), emitting blackboard.deleted
+    with the pre-delete snapshot in the same transaction. Returns the
+    deleted post, or None when absent in this tenant."""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM blackboard_posts "
+            "WHERE tenant_id = ? AND post_id = ?",
+            (tenant_id, post_id),
+        ).fetchone()
+        if row is None:
+            return None
+        post = _blackboard_row_to_dict(row)
+        conn.execute(
+            "DELETE FROM blackboard_posts "
+            "WHERE tenant_id = ? AND post_id = ?",
+            (tenant_id, post_id),
+        )
+        _insert_blackboard_event(conn, post, "blackboard.deleted")
         conn.commit()
     return post
 

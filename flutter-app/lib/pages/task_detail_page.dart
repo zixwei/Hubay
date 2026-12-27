@@ -39,6 +39,10 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
   String? _artifactsError;
   final _messageController = TextEditingController();
   bool _sending = false;
+  bool _busyAction = false;
+  // 后端尚无任务编辑/改派路由 (404/405) 后禁用并给原因。
+  bool _editUnsupported = false;
+  bool _reassignUnsupported = false;
 
   // 实时推送: 收到本任务的事件即刷新; 30s 轮询只在 SSE 断开超过
   // AppConfig.eventStreamFallbackAfter 未恢复时才启用 (回退)。
@@ -138,8 +142,233 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
       final message = e is ApiException ? e.message : tr('加载任务详情失败, 请重试');
       setState(() {
         _loadingTask = false;
+        // 已有旧任务时保留展示, _taskError 作 stale 横幅 + 重试。
         _taskError = message;
       });
+    }
+  }
+
+  Future<void> _retryRefresh() async {
+    ref.read(apiClientProvider).invalidateGetCache();
+    await Future.wait<void>(<Future<void>>[
+      _loadTaskDetail(showSpinner: false),
+      _loadMessages(),
+      _loadTimeline(),
+      _loadArtifacts(),
+    ]);
+  }
+
+  bool _isUnsupportedWrite(Object e) =>
+      e is ApiException && (e.statusCode == 404 || e.statusCode == 405);
+
+  void _snack(String text) {
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(text)));
+    }
+  }
+
+  bool get _isTerminal =>
+      _task != null &&
+      <String>{'completed', 'cancelled', 'failed'}
+          .contains(_task!.status.toLowerCase());
+
+  String? get _editBlockReason {
+    if (_task == null) return tr('任务未加载');
+    if (_editUnsupported) return tr('当前 Hub 暂不支持编辑任务, 升级 Hub 后可用');
+    if (_isTerminal) {
+      return trf('任务已{0}, 不能再编辑', <Object?>[_task!.statusLabel]);
+    }
+    if (_busyAction) return tr('操作进行中, 请稍候');
+    return null;
+  }
+
+  String? get _reassignBlockReason {
+    if (_task == null) return tr('任务未加载');
+    if (_task!.status.toLowerCase() == 'cancelled' ||
+        _task!.status.toLowerCase() == 'failed') {
+      return trf('任务已{0}, 不能改派', <Object?>[_task!.statusLabel]);
+    }
+    if (_task!.status.toLowerCase() != 'completed' &&
+        _reassignUnsupported) {
+      return tr('当前 Hub 暂不支持改派未完成任务, 升级 Hub 后可用');
+    }
+    if (_busyAction) return tr('操作进行中, 请稍候');
+    return null;
+  }
+
+  String? get _terminateBlockReason {
+    if (_task == null) return tr('任务未加载');
+    if (_isTerminal) {
+      return trf('任务已{0}, 无需终止', <Object?>[_task!.statusLabel]);
+    }
+    if (_busyAction) return tr('操作进行中, 请稍候');
+    return null;
+  }
+
+  Future<void> _openEditDialog() async {
+    final TaskItem? task = _task;
+    if (task == null || _editBlockReason != null) return;
+    final TextEditingController titleCtl =
+        TextEditingController(text: task.title);
+    final TextEditingController bodyCtl = TextEditingController();
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(tr('编辑任务')),
+        content: SizedBox(
+          width: 480,
+          child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+            TextField(
+              key: const Key('task-edit-title'),
+              controller: titleCtl,
+              decoration: InputDecoration(labelText: tr('标题')),
+            ),
+            TextField(
+              key: const Key('task-edit-body'),
+              controller: bodyCtl,
+              minLines: 2,
+              maxLines: 6,
+              decoration:
+                  InputDecoration(labelText: tr('正文 (留空不改)')),
+            ),
+          ]),
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(tr('取消'))),
+          FilledButton(
+              key: const Key('task-edit-submit'),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(tr('保存'))),
+        ],
+      ),
+    );
+    final String title = titleCtl.text.trim();
+    final String body = bodyCtl.text.trim();
+    titleCtl.dispose();
+    bodyCtl.dispose();
+    if (ok != true || !mounted) return;
+    if (title.isEmpty) {
+      _snack(tr('标题不能为空'));
+      return;
+    }
+    setState(() => _busyAction = true);
+    try {
+      final TaskItem updated = await ref
+          .read(apiClientProvider)
+          .updateTask(widget.taskId, title: title, body: body);
+      if (!mounted) return;
+      setState(() => _task = updated);
+      _snack(tr('已保存'));
+      await _loadTaskDetail(showSpinner: false);
+    } catch (e) {
+      if (!mounted) return;
+      if (_isUnsupportedWrite(e)) {
+        setState(() => _editUnsupported = true);
+        _snack(tr('当前 Hub 暂不支持编辑任务, 升级 Hub 后可用'));
+      } else {
+        _snack(trf('保存失败: {0}',
+            <Object?>[e is ApiException ? e.message : e]));
+      }
+    } finally {
+      if (mounted) setState(() => _busyAction = false);
+    }
+  }
+
+  /// 改派: 已完成走既有 relay (新建转交任务); 未终态走
+  /// POST /tasks/{id}/reassign (后端未落地时明示不支持)。
+  Future<void> _openReassignDialog() async {
+    final TaskItem? task = _task;
+    if (task == null || _reassignBlockReason != null) return;
+    if (task.status.toLowerCase() == 'completed') {
+      await _openRelayDialog();
+      return;
+    }
+    List<Map<String, dynamic>> agents;
+    try {
+      agents = (await _loadAgents())
+          .where((Map<String, dynamic> a) =>
+              a['agent_id']?.toString() != task.agentId)
+          .toList();
+    } catch (e) {
+      _snack(e is ApiException ? e.message : tr('加载 Agent 列表失败, 请重试'));
+      return;
+    }
+    if (!mounted) return;
+    if (agents.isEmpty) {
+      _snack(tr('暂无其他可用成员可改派 (仅列出在线成员)'));
+      return;
+    }
+    String? selected = agents.first['agent_id']?.toString();
+    final TextEditingController reasonCtl = TextEditingController();
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext c, StateSetter setLocal) => AlertDialog(
+          title: Text(tr('改派任务')),
+          content: SizedBox(
+            width: 420,
+            child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+              DropdownButtonFormField<String>(
+                key: const Key('task-reassign-agent'),
+                initialValue: selected,
+                decoration: InputDecoration(labelText: tr('改派给')),
+                items: <DropdownMenuItem<String>>[
+                  for (final MapEntry<String, String> o
+                      in _agentOptions(agents))
+                    DropdownMenuItem<String>(
+                        value: o.key, child: Text(o.value)),
+                ],
+                onChanged: (String? v) => setLocal(() => selected = v),
+              ),
+              TextField(
+                key: const Key('task-reassign-reason'),
+                controller: reasonCtl,
+                decoration: InputDecoration(labelText: tr('原因 (可空)')),
+              ),
+            ]),
+          ),
+          actions: <Widget>[
+            TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text(tr('取消'))),
+            FilledButton(
+                key: const Key('task-reassign-submit'),
+                onPressed: selected == null
+                    ? null
+                    : () => Navigator.of(ctx).pop(true),
+                child: Text(tr('确认改派'))),
+          ],
+        ),
+      ),
+    );
+    final String reason = reasonCtl.text.trim();
+    reasonCtl.dispose();
+    if (ok != true || selected == null || !mounted) return;
+    setState(() => _busyAction = true);
+    try {
+      final TaskItem updated = await ref.read(apiClientProvider).reassignTask(
+            widget.taskId,
+            agentId: selected!,
+            reason: reason,
+          );
+      if (!mounted) return;
+      setState(() => _task = updated);
+      _snack(trf('已改派给 @{0}', <Object?>[selected]));
+      await _loadTaskDetail(showSpinner: false);
+    } catch (e) {
+      if (!mounted) return;
+      if (_isUnsupportedWrite(e)) {
+        setState(() => _reassignUnsupported = true);
+        _snack(tr('当前 Hub 暂不支持改派未完成任务, 升级 Hub 后可用'));
+      } else {
+        _snack(trf('改派失败: {0}',
+            <Object?>[e is ApiException ? e.message : e]));
+      }
+    } finally {
+      if (mounted) setState(() => _busyAction = false);
     }
   }
 
@@ -280,38 +509,146 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
     }
   }
 
+  /// 终止: POST /tasks/{id}/status {status: cancelled, reason}。
   Future<void> _openCancelDialog() async {
-    final confirmed = await showDialog<bool>(
+    if (_terminateBlockReason != null) return;
+    final TextEditingController reasonCtl = TextEditingController();
+    final bool? confirmed = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
-        title: Text(tr('取消任务')),
-        content: Text(tr('确定要取消这个任务吗?')),
-        actions: [
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(tr('终止任务')),
+        content: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+          Text(tr('终止后任务变为已取消, 负责人将收到状态变更。')),
+          TextField(
+            key: const Key('task-terminate-reason'),
+            controller: reasonCtl,
+            decoration: InputDecoration(labelText: tr('终止原因 (可空)')),
+          ),
+        ]),
+        actions: <Widget>[
           TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(tr('不取消')),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(tr('不终止')),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(tr('确定取消')),
+            key: const Key('task-terminate-confirm'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(tr('确定终止')),
           ),
         ],
       ),
     );
-    if (confirmed != true) return;
+    final String reason = reasonCtl.text.trim();
+    reasonCtl.dispose();
+    if (confirmed != true || !mounted) return;
+    setState(() => _busyAction = true);
     try {
-      final apiClient = ref.read(apiClientProvider);
-      await apiClient.setTaskStatus(widget.taskId, {
+      await ref.read(apiClientProvider).setTaskStatus(widget.taskId, {
         'status': 'cancelled',
-        'reason': tr('控制台取消'),
+        'reason': reason.isEmpty ? tr('控制台终止') : reason,
       });
+      _snack(tr('已终止'));
       await _loadTaskDetail(showSpinner: false);
     } catch (e) {
       if (!mounted) return;
-      final message = e is ApiException ? e.message : tr('取消任务失败, 请重试');
+      final message = e is ApiException ? e.message : tr('终止任务失败, 请重试');
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) setState(() => _busyAction = false);
     }
+  }
+
+  Widget _actionButtons() {
+    final String? editBlock = _editBlockReason;
+    final String? reassignBlock = _reassignBlockReason;
+    final String? terminateBlock = _terminateBlockReason;
+    final List<String> reasons = <String>{
+      if (editBlock != null) trf('编辑: {0}', <Object?>[editBlock]),
+      if (reassignBlock != null) trf('改派: {0}', <Object?>[reassignBlock]),
+      if (terminateBlock != null)
+        trf('终止: {0}', <Object?>[terminateBlock]),
+    }.toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Wrap(spacing: AppSpacing.sm, runSpacing: AppSpacing.xs, children: <Widget>[
+          OutlinedButton.icon(
+            key: const Key('task-edit-button'),
+            onPressed: editBlock == null ? _openEditDialog : null,
+            icon: const Icon(Icons.edit_outlined, size: 16),
+            label: Text(tr('编辑')),
+          ),
+          OutlinedButton.icon(
+            key: const Key('task-reassign-button'),
+            onPressed: reassignBlock == null ? _openReassignDialog : null,
+            icon: const Icon(Icons.swap_horiz, size: 16),
+            label: Text(_task?.status.toLowerCase() == 'completed'
+                ? tr('转交')
+                : tr('改派')),
+          ),
+          OutlinedButton.icon(
+            key: const Key('task-terminate-button'),
+            onPressed: terminateBlock == null ? _openCancelDialog : null,
+            icon: const Icon(Icons.stop_circle_outlined, size: 16),
+            label: Text(tr('终止')),
+          ),
+        ]),
+        for (final String r in reasons)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(r,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: AppColors.statusAmber)),
+          ),
+      ],
+    );
+  }
+
+  /// 任务详情抽屉: 元数据 + 编辑/改派/终止 (与卡上同入口同禁用规则)。
+  Widget _buildDrawer() {
+    final TaskItem? task = _task;
+    return Drawer(
+      key: const Key('task-detail-drawer'),
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: task == null
+              ? Text(tr('任务未加载'))
+              : ListView(children: <Widget>[
+                  Text(task.title,
+                      style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(trf('状态: {0}', <Object?>[task.statusLabel])),
+                  Text(trf('负责人: {0}',
+                      <Object?>[task.agentId.isEmpty ? tr('未指派') : task.agentId])),
+                  if (task.projectId != null && task.projectId!.isNotEmpty)
+                    Text(trf('项目: {0}', <Object?>[task.projectId])),
+                  if (task.createdAt != null)
+                    Text(trf('创建: {0}', <Object?>[
+                      task.createdAt!.toLocal().toString().substring(0, 19)
+                    ])),
+                  if (task.updatedAt != null)
+                    Text(trf('更新: {0}', <Object?>[
+                      task.updatedAt!.toLocal().toString().substring(0, 19)
+                    ])),
+                  Text(trf('重试次数: {0}', <Object?>[task.attemptCount])),
+                  if (task.failureReason != null &&
+                      task.failureReason!.isNotEmpty)
+                    Text(trf('失败原因: {0}', <Object?>[task.failureReason])),
+                  const Divider(height: AppSpacing.lg),
+                  _actionButtons(),
+                  const SizedBox(height: AppSpacing.sm),
+                  OutlinedButton.icon(
+                    key: const Key('task-drawer-refresh'),
+                    onPressed: _retryRefresh,
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: Text(tr('刷新')),
+                  ),
+                ]),
+        ),
+      ),
+    );
   }
 
   String _extensionForContentType(String contentType) {
@@ -436,6 +773,7 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      endDrawer: _buildDrawer(),
       body: Column(
         children: <Widget>[
           // 统一顶栏替代系统 AppBar: 不再与窗口按钮覆盖层叠第二层,
@@ -489,6 +827,40 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (_taskError != null)
+            Padding(
+              key: const Key('task-detail-stale'),
+              padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+              child: Row(children: <Widget>[
+                Expanded(
+                  child: Text(
+                    trf('刷新失败, 显示的是上次数据: {0}',
+                        <Object?>[_taskError]),
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodySmall
+                        ?.copyWith(color: AppColors.statusAmber),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('task-detail-stale-retry'),
+                  onPressed: _retryRefresh,
+                  icon: const Icon(Icons.refresh, size: 16),
+                  label: Text(tr('重试刷新')),
+                ),
+              ]),
+            ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Builder(
+              builder: (BuildContext ctx) => TextButton.icon(
+                key: const Key('task-detail-drawer-open'),
+                onPressed: () => Scaffold.of(ctx).openEndDrawer(),
+                icon: const Icon(Icons.info_outline, size: 16),
+                label: Text(tr('详情抽屉')),
+              ),
+            ),
+          ),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(AppSpacing.md),
@@ -540,26 +912,7 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
                       ),
                     ),
                   const SizedBox(height: AppSpacing.sm),
-                  Row(
-                    children: [
-                      OutlinedButton(
-                        // 转交要求源任务已完成 (Hub 未完成会 400)。
-                        onPressed: task.status == 'completed'
-                            ? _openRelayDialog
-                            : null,
-                        child: Text(tr('转交')),
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
-                      OutlinedButton(
-                        // 已取消/已完成的任务不可再取消。
-                        onPressed: task.status != 'cancelled' &&
-                                task.status != 'completed'
-                            ? _openCancelDialog
-                            : null,
-                        child: Text(tr('取消')),
-                      ),
-                    ],
-                  ),
+                  _actionButtons(),
                 ],
               ),
             ),

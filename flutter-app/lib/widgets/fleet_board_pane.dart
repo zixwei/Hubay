@@ -6,6 +6,71 @@ import '../core/l10n.dart';
 import '../core/models.dart';
 import '../theme/app_theme.dart';
 
+/// 舰队板卡片动作 (audit S1b)。后端映射 (fleet-kit main.py 原文):
+/// claim/acceptHandoff -> POST /fleet/tasks/{id}/claim (agent 本人);
+/// rejectHandoff/restore -> transition open; terminate/cancel ->
+/// transition void; suspend -> transition suspended; reassign ->
+/// POST /fleet/tasks/{id}/handoff; complete -> POST .../complete;
+/// edit -> POST .../amend。urge (催办) 后端无接口, 只走页面注入的
+/// 真实通道 (如发消息), 未注入时按钮禁用并 tooltip 说明, 不做假按钮。
+/// 删除无后端 DELETE /fleet 路由, 界面只给禁用说明并以作废代替。
+enum FleetTaskAction {
+  claim,
+  acceptHandoff,
+  rejectHandoff,
+  terminate,
+  cancel,
+  reassign,
+  urge,
+  complete,
+  edit,
+  restore,
+  suspend,
+}
+
+class FleetTaskActionRequest {
+  const FleetTaskActionRequest({
+    required this.action,
+    required this.task,
+    this.targetMember,
+    this.reason = '',
+    this.change = '',
+    this.impact = '',
+    this.instructionText = '',
+  });
+  final FleetTaskAction action;
+  final FleetTask task;
+  final String? targetMember;
+  final String reason;
+  final String change;
+  final String impact;
+  final String instructionText;
+}
+
+class FleetTaskDraft {
+  const FleetTaskDraft({
+    required this.taskId,
+    required this.title,
+    this.assignee,
+    this.reviewer,
+    this.acceptance = '',
+  });
+  final String taskId;
+  final String title;
+  final String? assignee;
+  final String? reviewer;
+  final String acceptance;
+}
+
+typedef FleetTaskActionCallback = Future<void> Function(
+    FleetTaskActionRequest request);
+typedef FleetBulkTaskActionCallback = Future<void> Function(
+  FleetTaskAction action,
+  List<FleetTask> tasks, {
+  String? targetMember,
+  String? reason,
+});
+
 /// taskflow 第 3 步前端任务板五视图 (设计 v2 窄补 B1-B8)。
 /// 窄屏分段切换单列, 宽屏 (>=1100) 五列并排, 同一数据源同一
 /// 卡组件。数据/决议/验收动作由 TasksPage 注入, 本组件只呈现
@@ -31,6 +96,14 @@ class FleetBoardPane extends StatefulWidget {
     this.onOpenNamedAcks,
     this.onOpenHubTask,
     this.onViewChanged,
+    this.onTaskAction,
+    this.onBulkTaskAction,
+    this.onCreateTask,
+    this.onRefresh,
+    this.onOpenMember,
+    this.namedAcksLoader,
+    this.onVoidNamedAck,
+    this.onUrgeNamedAck,
   });
 
   final FleetBoard board;
@@ -64,6 +137,27 @@ class FleetBoardPane extends StatefulWidget {
   final void Function(String hubTaskId)? onOpenHubTask;
   final void Function(FleetBoardView view)? onViewChanged;
 
+  /// 卡片动作通道 (页面接 api_client 的 fleet 方法后注入)。
+  /// 未注入时对应按钮禁用并 tooltip 说明原因, 不做假按钮。
+  final FleetTaskActionCallback? onTaskAction;
+
+  /// 批量动作 (完成/取消/改派/催办, muse 定版)。未注入时逐张
+  /// 走 onTaskAction; 两者皆无则批量按钮禁用说明。
+  final FleetBulkTaskActionCallback? onBulkTaskAction;
+  final Future<void> Function(FleetTaskDraft draft)? onCreateTask;
+  final Future<void> Function()? onRefresh;
+
+  /// 在场 chip 点开成员回调; 未注入时本地打开成员详情抽屉
+  /// (该成员持有/待接手/派单的卡, 点卡开详情)。
+  final void Function(FleetPresenceEntry entry)? onOpenMember;
+
+  /// 未回清单加载/作废/催办通道; onOpenNamedAcks 未注入但给了
+  /// loader 时, 未回 chip 直接开带作废/催办的清单抽屉。
+  final Future<List<FleetNamedAck>> Function()? namedAcksLoader;
+  final Future<void> Function(FleetNamedAck ack, String reason)?
+      onVoidNamedAck;
+  final Future<void> Function(FleetNamedAck ack)? onUrgeNamedAck;
+
   @override
   State<FleetBoardPane> createState() => _FleetBoardPaneState();
 }
@@ -71,6 +165,13 @@ class FleetBoardPane extends StatefulWidget {
 class _FleetBoardPaneState extends State<FleetBoardPane> {
   FleetBoardView _view = FleetBoardView.inProgress;
   bool _manual = false;
+  String _query = '';
+  String? _holderFilter;
+  String _sort = 'default';
+  bool _selecting = false;
+  bool _refreshing = false;
+  final Set<String> _selected = <String>{};
+  final Set<String> _busy = <String>{};
   bool _defaultApplied = false;
   final Map<FleetBoardView, ScrollController> _controllers =
       <FleetBoardView, ScrollController>{
@@ -164,6 +265,12 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
+            _toolbar(context),
+            const SizedBox(height: AppSpacing.xs),
+            if (_selecting) ...<Widget>[
+              _bulkBar(context),
+              const SizedBox(height: AppSpacing.xs),
+            ],
             _statusBar(context, views),
             const SizedBox(height: AppSpacing.xs),
             _presenceStrip(context),
@@ -179,6 +286,629 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
         );
       },
     );
+  }
+
+
+  // ---------- 搜筛排序 / 工具条 / 批量 (本地真实操作) ----------
+
+  bool _matches(FleetTask t) {
+    if (_holderFilter != null &&
+        t.holder != _holderFilter &&
+        t.assignee != _holderFilter) {
+      return false;
+    }
+    final String q = _query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return t.title.toLowerCase().contains(q) ||
+        t.taskId.toLowerCase().contains(q) ||
+        (t.holder ?? '').toLowerCase().contains(q) ||
+        (t.assignee ?? '').toLowerCase().contains(q) ||
+        (t.dispatcher ?? '').toLowerCase().contains(q);
+  }
+
+  /// 筛选+排序: default 保持后端/视图原序 (claimable 原序不重排,
+  /// B2); 其余排序只在用户显式选择时生效。
+  List<FleetTask> _filtered(List<FleetTask> tasks) {
+    final List<FleetTask> out = tasks.where(_matches).toList();
+    switch (_sort) {
+      case 'priority':
+        out.sort((FleetTask a, FleetTask b) {
+          final int c = b.priority.compareTo(a.priority);
+          return c != 0 ? c : a.taskId.compareTo(b.taskId);
+        });
+      case 'lease':
+        out.sort((FleetTask a, FleetTask b) {
+          if (a.leaseExpires == null && b.leaseExpires == null) {
+            return a.taskId.compareTo(b.taskId);
+          }
+          if (a.leaseExpires == null) return 1;
+          if (b.leaseExpires == null) return -1;
+          return a.leaseExpires!.compareTo(b.leaseExpires!);
+        });
+      case 'title':
+        out.sort((FleetTask a, FleetTask b) =>
+            (a.title.isEmpty ? a.taskId : a.title)
+                .compareTo(b.title.isEmpty ? b.taskId : b.title));
+    }
+    return out;
+  }
+
+  List<String> get _members {
+    final Set<String> out = <String>{
+      for (final FleetPresenceEntry e in <FleetPresenceEntry>[
+        ...widget.board.presenceCore,
+        ...widget.board.presenceOthers,
+      ])
+        if (e.agentId.isNotEmpty) e.agentId,
+      for (final FleetTask t in widget.board.tasks) ...<String>[
+        if (t.holder != null && t.holder!.isNotEmpty) t.holder!,
+        if (t.assignee != null && t.assignee!.isNotEmpty) t.assignee!,
+      ],
+    };
+    return out.toList()..sort();
+  }
+
+  Widget _toolbar(BuildContext context) {
+    return Wrap(
+      spacing: AppSpacing.sm,
+      runSpacing: AppSpacing.xs,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        SizedBox(
+          width: 220,
+          child: TextField(
+            key: const ValueKey<String>('fleet-search'),
+            decoration: InputDecoration(
+              isDense: true,
+              prefixIcon: const Icon(Icons.search, size: 18),
+              hintText: tr('搜标题/卡号/成员'),
+            ),
+            onChanged: (String v) => setState(() => _query = v),
+          ),
+        ),
+        DropdownButton<String?>(
+          key: const ValueKey<String>('fleet-holder-filter'),
+          value: _holderFilter,
+          hint: Text(tr('全部成员')),
+          items: <DropdownMenuItem<String?>>[
+            DropdownMenuItem<String?>(
+                value: null, child: Text(tr('全部成员'))),
+            for (final String m in _members)
+              DropdownMenuItem<String?>(value: m, child: Text(m)),
+          ],
+          onChanged: (String? v) => setState(() => _holderFilter = v),
+        ),
+        DropdownButton<String>(
+          key: const ValueKey<String>('fleet-sort'),
+          value: _sort,
+          items: <DropdownMenuItem<String>>[
+            DropdownMenuItem<String>(
+                value: 'default', child: Text(tr('默认序'))),
+            DropdownMenuItem<String>(
+                value: 'priority', child: Text(tr('优先级'))),
+            DropdownMenuItem<String>(
+                value: 'lease', child: Text(tr('租约到期'))),
+            DropdownMenuItem<String>(
+                value: 'title', child: Text(tr('标题'))),
+          ],
+          onChanged: (String? v) =>
+              setState(() => _sort = v ?? 'default'),
+        ),
+        Tooltip(
+          message: widget.onRefresh == null
+              ? tr('页面未接刷新通道')
+              : tr('刷新任务板'),
+          child: IconButton(
+            key: const ValueKey<String>('fleet-refresh'),
+            icon: _refreshing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.refresh),
+            onPressed: (widget.onRefresh == null || _refreshing)
+                ? null
+                : () async {
+                    setState(() => _refreshing = true);
+                    try {
+                      await widget.onRefresh!();
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                                content:
+                                    Text(trf('刷新失败: {0}', <Object?>[e]))));
+                      }
+                    } finally {
+                      if (mounted) setState(() => _refreshing = false);
+                    }
+                  },
+          ),
+        ),
+        Tooltip(
+          message: widget.onCreateTask == null
+              ? tr('页面未接建卡通道 (POST /fleet/tasks)')
+              : tr('新建任务卡'),
+          child: FilledButton.tonal(
+            key: const ValueKey<String>('fleet-new-card'),
+            style: AppColors.tonalButtonStyle(context),
+            onPressed: widget.onCreateTask == null
+                ? null
+                : () => _showCreateDialog(context),
+            child: Text(tr('加卡片')),
+          ),
+        ),
+        OutlinedButton(
+          key: const ValueKey<String>('fleet-select-toggle'),
+          onPressed: () => setState(() {
+            _selecting = !_selecting;
+            if (!_selecting) _selected.clear();
+          }),
+          child: Text(_selecting ? tr('退出多选') : tr('多选')),
+        ),
+      ],
+    );
+  }
+
+  Widget _bulkBar(BuildContext context) {
+    final List<FleetTask> chosen = widget.board.tasks
+        .where((FleetTask t) => _selected.contains(t.taskId))
+        .toList();
+    final bool hasChannel =
+        widget.onBulkTaskAction != null || widget.onTaskAction != null;
+    Widget btn(String label, FleetTaskAction action) {
+      final bool enabled = chosen.isNotEmpty && hasChannel;
+      return Tooltip(
+        message: hasChannel ? label : tr('页面未接批量动作通道'),
+        child: OutlinedButton(
+          key: ValueKey<String>('fleet-bulk-${action.name}'),
+          onPressed: enabled ? () => _runBulk(context, action, chosen) : null,
+          child: Text(label),
+        ),
+      );
+    }
+
+    return Wrap(
+      spacing: AppSpacing.sm,
+      runSpacing: AppSpacing.xs,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        Text(trf('已选 {0} 张', <Object?>[chosen.length])),
+        btn(tr('批量完成'), FleetTaskAction.complete),
+        btn(tr('批量取消'), FleetTaskAction.cancel),
+        btn(tr('批量改派'), FleetTaskAction.reassign),
+        btn(tr('批量催办'), FleetTaskAction.urge),
+        TextButton(
+          onPressed: () => setState(_selected.clear),
+          child: Text(tr('清空选择')),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _runBulk(BuildContext context, FleetTaskAction action,
+      List<FleetTask> chosen) async {
+    String? target;
+    String? reason;
+    if (action == FleetTaskAction.reassign) {
+      target = await _pickMember(context);
+      if (target == null || !mounted) return;
+    } else if (action != FleetTaskAction.urge) {
+      reason = await _confirmReason(
+        context,
+        action == FleetTaskAction.complete ? tr('批量完成') : tr('批量取消'),
+        trf('对已选 {0} 张卡执行, 后端守卫不通过的卡会逐张报错。',
+            <Object?>[chosen.length]),
+      );
+      if (reason == null || !mounted) return;
+    }
+    setState(() => _busy.addAll(chosen.map((FleetTask t) => t.taskId)));
+    int ok = 0;
+    final List<String> failed = <String>[];
+    try {
+      if (widget.onBulkTaskAction != null) {
+        await widget.onBulkTaskAction!(action, chosen,
+            targetMember: target, reason: reason);
+        ok = chosen.length;
+      } else {
+        for (final FleetTask t in chosen) {
+          try {
+            await widget.onTaskAction!(FleetTaskActionRequest(
+              action: action,
+              task: t,
+              targetMember: target,
+              reason: reason ?? '',
+            ));
+            ok++;
+          } catch (e) {
+            failed.add('${t.taskId}: $e');
+          }
+        }
+      }
+    } catch (e) {
+      failed.add('$e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy.removeAll(chosen.map((FleetTask t) => t.taskId));
+          if (failed.isEmpty) _selected.clear();
+        });
+      }
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(failed.isEmpty
+            ? trf('批量完成 {0} 张', <Object?>[ok])
+            : trf('成功 {0} 张, 失败: {1}',
+                <Object?>[ok, failed.join('; ')])),
+      ));
+    }
+  }
+
+  // ---------- 动作派发 / 对话框 ----------
+
+  Future<void> _dispatch(BuildContext context, FleetTaskActionRequest req,
+      String okText) async {
+    if (widget.onTaskAction == null) return;
+    setState(() => _busy.add(req.task.taskId));
+    try {
+      await widget.onTaskAction!(req);
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(okText)));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(trf('操作失败: {0}', <Object?>[e]))));
+      }
+    } finally {
+      if (mounted) setState(() => _busy.remove(req.task.taskId));
+    }
+  }
+
+  /// 确认+可选原因; 返回 null=取消, ''=确认无原因。
+  Future<String?> _confirmReason(
+      BuildContext context, String title, String body) async {
+    final TextEditingController ctl = TextEditingController();
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext d) => AlertDialog(
+        title: Text(title),
+        content: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+          Text(body),
+          TextField(
+            controller: ctl,
+            decoration: InputDecoration(labelText: tr('原因 (可空)')),
+          ),
+        ]),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.pop(d, false),
+              child: Text(tr('取消'))),
+          FilledButton(
+              onPressed: () => Navigator.pop(d, true),
+              child: Text(tr('确认'))),
+        ],
+      ),
+    );
+    return ok == true ? ctl.text.trim() : null;
+  }
+
+  Future<String?> _pickMember(BuildContext context) async {
+    final TextEditingController ctl = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (BuildContext d) => AlertDialog(
+        title: Text(tr('改派给')),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+            for (final String m in _members)
+              ListTile(
+                title: Text(m),
+                onTap: () => Navigator.pop(d, m),
+              ),
+            TextField(
+              controller: ctl,
+              decoration: InputDecoration(labelText: tr('或输入成员 id')),
+            ),
+          ]),
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.pop(d), child: Text(tr('取消'))),
+          FilledButton(
+            onPressed: () {
+              final String v = ctl.text.trim();
+              Navigator.pop(d, v.isEmpty ? null : v);
+            },
+            child: Text(tr('确认')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showCreateDialog(BuildContext context,
+      {FleetTask? copyFrom}) async {
+    final TextEditingController idCtl = TextEditingController(
+        text: 'T-${DateTime.now().millisecondsSinceEpoch % 100000}');
+    final TextEditingController titleCtl =
+        TextEditingController(text: copyFrom?.title ?? '');
+    final TextEditingController assigneeCtl =
+        TextEditingController(text: copyFrom?.assignee ?? '');
+    final TextEditingController reviewerCtl =
+        TextEditingController(text: copyFrom?.reviewer ?? 'user');
+    final TextEditingController accCtl = TextEditingController();
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext d) => AlertDialog(
+        title: Text(copyFrom == null ? tr('新建任务卡') : tr('新建副本')),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+            TextField(
+                controller: idCtl,
+                decoration: InputDecoration(labelText: tr('卡号 (如 T-101)'))),
+            TextField(
+                controller: titleCtl,
+                decoration: InputDecoration(labelText: tr('标题'))),
+            TextField(
+                controller: assigneeCtl,
+                decoration:
+                    InputDecoration(labelText: tr('指派给 (空=待领池)'))),
+            TextField(
+                controller: reviewerCtl,
+                decoration: InputDecoration(labelText: tr('验收人'))),
+            TextField(
+                controller: accCtl,
+                decoration:
+                    InputDecoration(labelText: tr('验收标准 (可空)'))),
+          ]),
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.pop(d, false),
+              child: Text(tr('取消'))),
+          FilledButton(
+              onPressed: () => Navigator.pop(d, true),
+              child: Text(tr('建卡'))),
+        ],
+      ),
+    );
+    if (ok != true || !mounted || widget.onCreateTask == null) return;
+    try {
+      await widget.onCreateTask!(FleetTaskDraft(
+        taskId: idCtl.text.trim(),
+        title: titleCtl.text.trim(),
+        assignee:
+            assigneeCtl.text.trim().isEmpty ? null : assigneeCtl.text.trim(),
+        reviewer:
+            reviewerCtl.text.trim().isEmpty ? null : reviewerCtl.text.trim(),
+        acceptance: accCtl.text.trim(),
+      ));
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(tr('任务卡已建'))));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(trf('建卡失败: {0}', <Object?>[e]))));
+      }
+    }
+  }
+
+  Future<void> _showEditDialog(BuildContext context, FleetTask task) async {
+    final TextEditingController changeCtl = TextEditingController();
+    final TextEditingController impactCtl = TextEditingController();
+    final TextEditingController instrCtl = TextEditingController();
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext d) => AlertDialog(
+        title: Text(trf('编辑任务 {0}', <Object?>[task.taskId])),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+            TextField(
+                controller: changeCtl,
+                decoration:
+                    InputDecoration(labelText: tr('改了什么 (必填)'))),
+            TextField(
+                controller: impactCtl,
+                decoration:
+                    InputDecoration(labelText: tr('影响范围 (必填)'))),
+            TextField(
+                controller: instrCtl,
+                maxLines: 3,
+                decoration: InputDecoration(
+                    labelText: tr('新指令原文 (可空, 空=不改指令)'))),
+          ]),
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.pop(d, false),
+              child: Text(tr('取消'))),
+          FilledButton(
+              onPressed: () => Navigator.pop(d, true),
+              child: Text(tr('提交编辑'))),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _dispatch(
+      context,
+      FleetTaskActionRequest(
+        action: FleetTaskAction.edit,
+        task: task,
+        change: changeCtl.text.trim(),
+        impact: impactCtl.text.trim(),
+        instructionText: instrCtl.text.trim(),
+      ),
+      tr('已提交编辑'),
+    );
+  }
+
+  /// 单卡动作按钮组: 按状态给真实动作; 无通道/无后端一律禁用+tooltip。
+  List<Widget> _cardActions(BuildContext context, FleetTask task) {
+    final bool busy = _busy.contains(task.taskId);
+    final bool has = widget.onTaskAction != null && !busy;
+    Widget btn(String label, FleetTaskAction action, String okText,
+        {bool confirm = false, String? disabledReason}) {
+      final bool enabled = has && disabledReason == null;
+      return Tooltip(
+        message: disabledReason ??
+            (widget.onTaskAction == null
+                ? tr('页面未接动作通道')
+                : label),
+        child: OutlinedButton(
+          key: ValueKey<String>('fleet-act-${action.name}-${task.taskId}'),
+          onPressed: enabled
+              ? () async {
+                  String reason = '';
+                  if (confirm) {
+                    final String? r = await _confirmReason(context, label,
+                        trf('{0} {1}?', <Object?>[label, task.taskId]));
+                    if (r == null || !mounted) return;
+                    reason = r;
+                  }
+                  if (!context.mounted) return;
+                  await _dispatch(
+                      context,
+                      FleetTaskActionRequest(
+                          action: action, task: task, reason: reason),
+                      okText);
+                }
+              : null,
+          child: Text(busy ? tr('处理中…') : label),
+        ),
+      );
+    }
+
+    Widget reassignBtn() => Tooltip(
+          message: widget.onTaskAction == null
+              ? tr('页面未接动作通道')
+              : tr('改派'),
+          child: OutlinedButton(
+            key: ValueKey<String>('fleet-act-reassign-${task.taskId}'),
+            onPressed: has
+                ? () async {
+                    final String? to = await _pickMember(context);
+                    if (to == null || !mounted || !context.mounted) return;
+                    await _dispatch(
+                        context,
+                        FleetTaskActionRequest(
+                            action: FleetTaskAction.reassign,
+                            task: task,
+                            targetMember: to),
+                        trf('已改派给 {0}', <Object?>[to]));
+                  }
+                : null,
+            child: Text(tr('改派')),
+          ),
+        );
+
+    Widget editBtn() => Tooltip(
+          message: widget.onTaskAction == null
+              ? tr('页面未接动作通道 (POST /fleet/tasks/{id}/amend)')
+              : tr('编辑'),
+          child: OutlinedButton(
+            key: ValueKey<String>('fleet-act-edit-${task.taskId}'),
+            onPressed: has ? () => _showEditDialog(context, task) : null,
+            child: Text(tr('编辑')),
+          ),
+        );
+
+    Widget deleteBtn() => Tooltip(
+          message: tr('后端无删除舰队卡接口 (无 DELETE /fleet 路由), 请用取消/作废代替'),
+          child: OutlinedButton(
+            key: ValueKey<String>('fleet-act-delete-${task.taskId}'),
+            onPressed: null,
+            child: Text(tr('删除')),
+          ),
+        );
+
+    final String claimReason =
+        tr('领取只认 agent 本人 key, 主人身份不能代领; 页面接 agent 通道后可用');
+    switch (task.status) {
+      case 'open':
+        return <Widget>[
+          btn(tr('领取'), FleetTaskAction.claim, tr('已领取'),
+              disabledReason: widget.onTaskAction == null ? claimReason : null),
+          reassignBtn(),
+          editBtn(),
+          btn(tr('取消'), FleetTaskAction.cancel, tr('已取消'),
+              confirm: true),
+          deleteBtn(),
+        ];
+      case 'pending_handoff':
+        return <Widget>[
+          btn(tr('接受接手'), FleetTaskAction.acceptHandoff, tr('已接受'),
+              disabledReason: widget.onTaskAction == null ? claimReason : null),
+          btn(tr('拒绝接手'), FleetTaskAction.rejectHandoff,
+              tr('已退回待领'),
+              confirm: true),
+          reassignBtn(),
+          btn(tr('催办'), FleetTaskAction.urge, tr('已催办')),
+          editBtn(),
+          btn(tr('取消'), FleetTaskAction.cancel, tr('已取消'),
+              confirm: true),
+        ];
+      case 'claimed':
+      case 'in_progress':
+      case 'blocked':
+        return <Widget>[
+          btn(tr('终止'), FleetTaskAction.terminate, tr('已终止'),
+              confirm: true),
+          reassignBtn(),
+          btn(tr('催办'), FleetTaskAction.urge, tr('已催办')),
+          btn(tr('挂起'), FleetTaskAction.suspend, tr('已挂起'),
+              confirm: true),
+          editBtn(),
+        ];
+      case 'suspended':
+        return <Widget>[
+          btn(tr('恢复'), FleetTaskAction.restore, tr('已恢复到待领')),
+          btn(tr('取消'), FleetTaskAction.cancel, tr('已取消'),
+              confirm: true),
+          editBtn(),
+          deleteBtn(),
+        ];
+      case 'in_review':
+        return <Widget>[
+          btn(tr('完成'), FleetTaskAction.complete, tr('已完成'),
+              confirm: true),
+          btn(tr('催办'), FleetTaskAction.urge, tr('已催办')),
+          btn(tr('取消'), FleetTaskAction.cancel, tr('已取消'),
+              confirm: true),
+          editBtn(),
+        ];
+      case 'done':
+      case 'void':
+        return <Widget>[
+          Tooltip(
+            message: tr('已完成/已作废为终态, 后端不许恢复; 需要重做请新建副本'),
+            child: OutlinedButton(
+              key: ValueKey<String>('fleet-act-restore-${task.taskId}'),
+              onPressed: null,
+              child: Text(tr('恢复')),
+            ),
+          ),
+          Tooltip(
+            message: widget.onCreateTask == null
+                ? tr('页面未接建卡通道')
+                : tr('以此卡为模板新建'),
+            child: OutlinedButton(
+              key: ValueKey<String>('fleet-act-copy-${task.taskId}'),
+              onPressed: widget.onCreateTask == null
+                  ? null
+                  : () => _showCreateDialog(context, copyFrom: task),
+              child: Text(tr('新建副本')),
+            ),
+          ),
+          deleteBtn(),
+        ];
+      default:
+        return <Widget>[editBtn(), deleteBtn()];
+    }
   }
 
   Widget _statusBar(BuildContext context, FleetBoardViews views) {
@@ -212,11 +942,27 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
       runSpacing: AppSpacing.xs,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
-        ActionChip(
-          key: const ValueKey<String>('fleet-named-acks-chip'),
-          avatar: const Icon(Icons.mark_email_unread_outlined, size: 16),
-          label: Text(namedText),
-          onPressed: widget.onOpenNamedAcks,
+        Tooltip(
+          message: (widget.onOpenNamedAcks == null &&
+                  widget.namedAcksLoader == null)
+              ? tr('页面未接未回清单通道')
+              : tr('点开未回清单, 可催办/作废'),
+          child: ActionChip(
+            key: const ValueKey<String>('fleet-named-acks-chip'),
+            avatar: const Icon(Icons.mark_email_unread_outlined, size: 16),
+            label: Text(namedText),
+            onPressed: widget.onOpenNamedAcks ??
+                (widget.namedAcksLoader == null
+                    ? null
+                    : () => showFleetNamedAcksSheet(
+                          context,
+                          loader: widget.namedAcksLoader!,
+                          expectedCount: board.namedAcksOpen,
+                          now: widget.now,
+                          onVoid: widget.onVoidNamedAck,
+                          onUrge: widget.onUrgeNamedAck,
+                        )),
+          ),
         ),
         ActionChip(
           label: Text(trf(
@@ -225,11 +971,13 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
         ),
         ActionChip(
           label: Text(trf('已完成 {0}', <Object?>[views.done.length])),
-          onPressed: () => _showReadOnlyList(context, tr('已完成'), views.done),
+          onPressed: () =>
+              _showReadOnlyList(context, tr('已完成'), _filtered(views.done)),
         ),
         ActionChip(
           label: Text(trf('已作废 {0}', <Object?>[views.voided.length])),
-          onPressed: () => _showReadOnlyList(context, tr('已作废'), views.voided),
+          onPressed: () =>
+              _showReadOnlyList(context, tr('已作废'), _filtered(views.voided)),
         ),
         if (widget.stale)
           Chip(
@@ -287,10 +1035,21 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
                     : ListView.builder(
                         itemCount: tasks.length,
                         itemBuilder: (BuildContext c, int i) => ListTile(
+                          key: ValueKey<String>(
+                              'fleet-terminal-${tasks[i].taskId}'),
                           title: Text(tasks[i].title.isEmpty
                               ? tasks[i].taskId
                               : tasks[i].title),
                           subtitle: Text(tasks[i].taskId),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => showFleetTaskDetail(
+                            c,
+                            task: tasks[i],
+                            board: widget.board,
+                            now: widget.now,
+                            onOpenHubTask: widget.onOpenHubTask,
+                            actions: _cardActions(context, tasks[i]),
+                          ),
                         ),
                       ),
               ),
@@ -325,7 +1084,8 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
       runSpacing: AppSpacing.xs,
       children: <Widget>[
         for (final FleetPresenceEntry e in all)
-          Chip(
+          ActionChip(
+            key: ValueKey<String>('fleet-presence-${e.agentId}'),
             avatar:
                 Icon(Icons.circle, size: 10, color: _presenceColor(e.state)),
             label: Text(
@@ -333,6 +1093,9 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
               '${fleetPresenceLabel(e.state)} · '
               '${e.at == null ? tr('从未上报') : fleetRelativeText(e.at!, widget.now)}',
             ),
+            onPressed: () => widget.onOpenMember != null
+                ? widget.onOpenMember!(e)
+                : _showMemberSheet(context, e),
           ),
       ],
     );
@@ -344,6 +1107,76 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
         'lost' || 'not_connected' => Colors.red,
         _ => Colors.grey,
       };
+
+  void _showMemberSheet(BuildContext context, FleetPresenceEntry e) {
+    final List<FleetTask> mine = widget.board.tasks
+        .where((FleetTask t) =>
+            t.holder == e.agentId ||
+            t.assignee == e.agentId ||
+            t.dispatcher == e.agentId ||
+            t.reviewer == e.agentId)
+        .toList();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (BuildContext sheetContext) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(sheetContext).size.height * 0.6,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                child: Row(children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      trf('成员 {0} · {1}', <Object?>[
+                        e.name.isEmpty ? e.agentId : e.name,
+                        fleetPresenceLabel(e.state),
+                      ]),
+                      style: Theme.of(sheetContext).textTheme.titleMedium,
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    tooltip: tr('关闭'),
+                    onPressed: () => Navigator.of(sheetContext).pop(),
+                  ),
+                ]),
+              ),
+              Expanded(
+                child: mine.isEmpty
+                    ? Center(child: Text(tr('暂无相关卡')))
+                    : ListView.builder(
+                        itemCount: mine.length,
+                        itemBuilder: (BuildContext c, int i) => ListTile(
+                          title: Text(mine[i].title.isEmpty
+                              ? mine[i].taskId
+                              : mine[i].title),
+                          subtitle: Text(trf('{0} · {1} · 持有人 {2}',
+                              <Object?>[
+                                mine[i].taskId,
+                                mine[i].statusLabel ??
+                                    fleetTaskStatusLabel(mine[i].status),
+                                mine[i].holder ?? '-',
+                              ])),
+                          onTap: () => showFleetTaskDetail(
+                            c,
+                            task: mine[i],
+                            board: widget.board,
+                            now: widget.now,
+                            onOpenHubTask: widget.onOpenHubTask,
+                            actions: _cardActions(context, mine[i]),
+                          ),
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _segmented(BuildContext context, FleetBoardViews views) {
     return SingleChildScrollView(
@@ -420,7 +1253,8 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
         child: Text(text),
       );
 
-  FleetTaskCard _card(FleetTask task, {String? extraMark}) {
+  FleetTaskCard _card(BuildContext context, FleetTask task,
+      {String? extraMark}) {
     return FleetTaskCard(
       task: task,
       board: widget.board,
@@ -430,6 +1264,16 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
           widget.bulkReviewing || widget.reviewingIds.contains(task.taskId),
       onReview: widget.onReview,
       onOpenHubTask: widget.onOpenHubTask,
+      actions: _cardActions(context, task),
+      selecting: _selecting,
+      selected: _selected.contains(task.taskId),
+      onToggleSelect: (bool? v) => setState(() {
+        if (v == true) {
+          _selected.add(task.taskId);
+        } else {
+          _selected.remove(task.taskId);
+        }
+      }),
     );
   }
 
@@ -446,8 +1290,8 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
               .where((FleetTask t) => t.status == 'open')
               .toList()
             ..sort((FleetTask a, FleetTask b) => a.taskId.compareTo(b.taskId));
-          for (final FleetTask t in open) {
-            items.add(() => _card(t, extraMark: tr('可领状态未知')));
+          for (final FleetTask t in _filtered(open)) {
+            items.add(() => _card(context, t, extraMark: tr('可领状态未知')));
           }
           if (open.isEmpty) items.add(() => _empty(tr('暂无待领卡')));
           return items;
@@ -459,8 +1303,8 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
               .where((FleetTask t) => t.status == 'open')
               .toList()
             ..sort((FleetTask a, FleetTask b) => a.taskId.compareTo(b.taskId));
-          for (final FleetTask t in open) {
-            items.add(() => _card(t, extraMark: tr('可领状态未知')));
+          for (final FleetTask t in _filtered(open)) {
+            items.add(() => _card(context, t, extraMark: tr('可领状态未知')));
           }
           if (open.isEmpty) items.add(() => _empty(tr('暂无待领卡')));
           return items;
@@ -473,15 +1317,15 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
         if (views.claimableTasks.isEmpty) {
           items.add(() => _empty(tr('暂无可领卡')));
         }
-        for (final FleetTask t in views.claimableTasks) {
-          items.add(() => _card(t));
+        for (final FleetTask t in _filtered(views.claimableTasks)) {
+          items.add(() => _card(context, t));
         }
         items.add(() =>
             _section(trf('暂不可领 ({0})', <Object?>[views.unclaimable.length])));
         if (views.unclaimable.isEmpty) {
           items.add(() => _empty(tr('暂无暂不可领卡')));
         }
-        for (final UnclaimableCard c in views.unclaimable) {
+        for (final UnclaimableCard c in views.unclaimable.where((UnclaimableCard c) => _matches(c.task))) {
           final String mark = switch (c.reason) {
             UnclaimableReason.frozen => tr('暂不可领: 领取冻结'),
             UnclaimableReason.blockingRelease =>
@@ -492,7 +1336,7 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
                 : trf('暂不可领: 依赖未知 {0}', <Object?>[c.dependencyId]),
             UnclaimableReason.backendExcluded => tr('暂不可领 (后端未列入 claimable)'),
           };
-          items.add(() => _card(c.task, extraMark: mark));
+          items.add(() => _card(context, c.task, extraMark: mark));
         }
         return items;
       case FleetBoardView.inProgress:
@@ -512,15 +1356,15 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
         if (views.inProgress.isEmpty && views.unknownStatus.isEmpty) {
           items.add(() => _empty(tr('暂无进行中卡')));
         }
-        for (final FleetTask t in views.inProgress) {
-          items.add(() => _card(t));
+        for (final FleetTask t in _filtered(views.inProgress)) {
+          items.add(() => _card(context, t));
         }
         if (views.unknownStatus.isNotEmpty) {
           items.add(() => _section(
               trf('未知状态 ({0})', <Object?>[views.unknownStatus.length])));
-          for (final FleetTask t in views.unknownStatus) {
+          for (final FleetTask t in _filtered(views.unknownStatus)) {
             items.add(() =>
-                _card(t, extraMark: trf('未知状态: {0}', <Object?>[t.status])));
+                _card(context, t, extraMark: trf('未知状态: {0}', <Object?>[t.status])));
           }
         }
         return items;
@@ -529,7 +1373,8 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
           return <Widget Function()>[() => _empty(tr('暂无待接手卡'))];
         }
         return <Widget Function()>[
-          for (final FleetTask t in views.pendingHandoff) () => _card(t),
+          for (final FleetTask t in _filtered(views.pendingHandoff))
+            () => _card(context, t),
         ];
       case FleetBoardView.inReview:
         final List<Widget Function()> items = <Widget Function()>[];
@@ -552,8 +1397,8 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
         if (views.inReview.isEmpty) {
           items.add(() => _empty(tr('暂无待审卡')));
         }
-        for (final FleetTask t in views.inReview) {
-          items.add(() => _card(t));
+        for (final FleetTask t in _filtered(views.inReview)) {
+          items.add(() => _card(context, t));
         }
         return items;
       case FleetBoardView.owner:
@@ -577,7 +1422,7 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
         if (views.ownerQuestions.isEmpty) {
           items.add(() => _empty(tr('暂无待主人决定的事')));
         }
-        for (final FleetQuestion q in views.ownerQuestions) {
+        for (final FleetQuestion q in views.ownerQuestions.where((FleetQuestion q) => _query.trim().isEmpty || q.text.toLowerCase().contains(_query.trim().toLowerCase()))) {
           items.add(() => FleetQuestionCard(
                 question: q,
                 now: widget.now,
@@ -603,6 +1448,10 @@ class FleetTaskCard extends StatelessWidget {
     this.reviewing = false,
     this.onReview,
     this.onOpenHubTask,
+    this.actions = const <Widget>[],
+    this.selecting = false,
+    this.selected = false,
+    this.onToggleSelect,
   });
 
   final FleetTask task;
@@ -612,6 +1461,13 @@ class FleetTaskCard extends StatelessWidget {
   final bool reviewing;
   final void Function(FleetTask task, bool accept)? onReview;
   final void Function(String hubTaskId)? onOpenHubTask;
+
+  /// 状态动作按钮组 (领取/终止/改派/催办等, 由 FleetBoardPane 按
+  /// 状态组装; 无通道时为禁用+tooltip, 不做假按钮)。
+  final List<Widget> actions;
+  final bool selecting;
+  final bool selected;
+  final void Function(bool? value)? onToggleSelect;
 
   @override
   Widget build(BuildContext context) {
@@ -650,6 +1506,12 @@ class FleetTaskCard extends StatelessWidget {
             children: <Widget>[
               Row(
                 children: <Widget>[
+                  if (selecting)
+                    Checkbox(
+                      key: ValueKey<String>('fleet-select-${task.taskId}'),
+                      value: selected,
+                      onChanged: onToggleSelect,
+                    ),
                   Expanded(
                     child: Text(
                       task.title.isEmpty ? task.taskId : task.title,
@@ -752,6 +1614,14 @@ class FleetTaskCard extends StatelessWidget {
                       <Object?>[task.reviewer ?? task.dispatcher ?? '-']),
                   style: theme.textTheme.bodySmall,
                 ),
+              if (actions.isNotEmpty) ...<Widget>[
+                const SizedBox(height: AppSpacing.sm),
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.xs,
+                  children: actions,
+                ),
+              ],
             ],
           ),
         ),
@@ -760,68 +1630,103 @@ class FleetTaskCard extends StatelessWidget {
   }
 
   void _showDetail(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (BuildContext sheetContext) => SafeArea(
-        child: SizedBox(
-          height: MediaQuery.of(sheetContext).size.height * 0.75,
-          child: ListView(
-            padding: const EdgeInsets.all(AppSpacing.md),
-            children: <Widget>[
-              Row(children: <Widget>[
-                Expanded(
-                  child: Text(task.title.isEmpty ? task.taskId : task.title,
-                      style: Theme.of(sheetContext).textTheme.titleMedium),
-                ),
-                IconButton(
-                  key: const Key('fleet-sheet-close-detail'),
-                  icon: const Icon(Icons.close),
-                  tooltip: tr('关闭'),
-                  onPressed: () => Navigator.of(sheetContext).pop(),
-                ),
-              ]),
-              Text(trf('舰队 {0} · {1}', <Object?>[
-                task.taskId,
-                task.statusLabel ?? fleetTaskStatusLabel(task.status),
-              ])),
-              if (task.hubTaskId != null && onOpenHubTask != null)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: FilledButton.tonal(
-                    style: AppColors.tonalButtonStyle(context),
-                    onPressed: () {
-                      Navigator.of(sheetContext).pop();
-                      onOpenHubTask!(task.hubTaskId!);
-                    },
-                    child: Text(tr('打开关联 Hub 任务')),
-                  ),
-                ),
-              const SizedBox(height: AppSpacing.sm),
-              Text(tr('快照'),
-                  style: Theme.of(sheetContext).textTheme.titleSmall),
-              if (task.snapshot.isEmpty) Text(tr('暂无快照')),
-              for (final MapEntry<String, dynamic> e in task.snapshot.entries)
-                if (e.value != null && '${e.value}'.isNotEmpty)
-                  Text('${e.key}: ${e.value}'),
-              const SizedBox(height: AppSpacing.sm),
-              Text(trf('尝试 ({0})', <Object?>[task.attempts.length]),
-                  style: Theme.of(sheetContext).textTheme.titleSmall),
-              for (final Map<String, dynamic> a in task.attempts)
-                Text('${a['attempt_id'] ?? ''} · ${a['role'] ?? ''} · '
-                    '${a['status'] ?? ''}'),
-              const SizedBox(height: AppSpacing.sm),
-              Text(trf('事件 ({0})', <Object?>[task.events.length]),
-                  style: Theme.of(sheetContext).textTheme.titleSmall),
-              for (final Map<String, dynamic> e in task.events)
-                Text('${e['at'] ?? ''} ${e['role'] ?? ''} '
-                    '${e['verb'] ?? ''} ${e['detail'] ?? ''}'),
-            ],
-          ),
-        ),
-      ),
+    showFleetTaskDetail(
+      context,
+      task: task,
+      board: board,
+      now: now,
+      onOpenHubTask: onOpenHubTask,
+      actions: actions,
     );
   }
+}
+
+/// 任务详情抽屉 (卡片/已完成/已作废/成员清单共用): 快照/尝试/
+/// 事件 + 状态动作组 (终态含禁用恢复说明与新建副本)。
+void showFleetTaskDetail(
+  BuildContext context, {
+  required FleetTask task,
+  required FleetBoard board,
+  required DateTime now,
+  void Function(String hubTaskId)? onOpenHubTask,
+  List<Widget> actions = const <Widget>[],
+}) {
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (BuildContext sheetContext) => SafeArea(
+      child: SizedBox(
+        height: MediaQuery.of(sheetContext).size.height * 0.75,
+        child: ListView(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          children: <Widget>[
+            Row(children: <Widget>[
+              Expanded(
+                child: Text(task.title.isEmpty ? task.taskId : task.title,
+                    style: Theme.of(sheetContext).textTheme.titleMedium),
+              ),
+              IconButton(
+                key: const Key('fleet-sheet-close-detail'),
+                icon: const Icon(Icons.close),
+                tooltip: tr('关闭'),
+                onPressed: () => Navigator.of(sheetContext).pop(),
+              ),
+            ]),
+            Text(trf('舰队 {0} · {1}', <Object?>[
+              task.taskId,
+              task.statusLabel ?? fleetTaskStatusLabel(task.status),
+            ])),
+            Text(trf('持有人: {0} · 待接手: {1} · 派单: {2} · 验收: {3}',
+                <Object?>[
+                  task.holder ?? '-',
+                  task.assignee ?? '-',
+                  task.dispatcher ?? '-',
+                  task.reviewer ?? '-',
+                ])),
+            if (actions.isNotEmpty) ...<Widget>[
+              const SizedBox(height: AppSpacing.sm),
+              Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.xs,
+                children: actions,
+              ),
+            ],
+            if (task.hubTaskId != null && onOpenHubTask != null)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.tonal(
+                  style: AppColors.tonalButtonStyle(context),
+                  onPressed: () {
+                    Navigator.of(sheetContext).pop();
+                    onOpenHubTask(task.hubTaskId!);
+                  },
+                  child: Text(tr('打开关联 Hub 任务')),
+                ),
+              ),
+            const SizedBox(height: AppSpacing.sm),
+            Text(tr('快照'),
+                style: Theme.of(sheetContext).textTheme.titleSmall),
+            if (task.snapshot.isEmpty) Text(tr('暂无快照')),
+            for (final MapEntry<String, dynamic> e in task.snapshot.entries)
+              if (e.value != null && '${e.value}'.isNotEmpty)
+                Text('${e.key}: ${e.value}'),
+            const SizedBox(height: AppSpacing.sm),
+            Text(trf('尝试 ({0})', <Object?>[task.attempts.length]),
+                style: Theme.of(sheetContext).textTheme.titleSmall),
+            for (final Map<String, dynamic> a in task.attempts)
+              Text('${a['attempt_id'] ?? ''} · ${a['role'] ?? ''} · '
+                  '${a['status'] ?? ''}'),
+            const SizedBox(height: AppSpacing.sm),
+            Text(trf('事件 ({0})', <Object?>[task.events.length]),
+                style: Theme.of(sheetContext).textTheme.titleSmall),
+            for (final Map<String, dynamic> e in task.events)
+              Text('${e['at'] ?? ''} ${e['role'] ?? ''} '
+                  '${e['verb'] ?? ''} ${e['detail'] ?? ''}'),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 /// 待主人决定 Q 卡: 选项按钮/推荐/不可逆/到期默认倒计时/
@@ -953,6 +1858,8 @@ Future<void> showFleetNamedAcksSheet(
   required Future<List<FleetNamedAck>> Function() loader,
   required int? expectedCount,
   required DateTime now,
+  Future<void> Function(FleetNamedAck ack, String reason)? onVoid,
+  Future<void> Function(FleetNamedAck ack)? onUrge,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -961,6 +1868,8 @@ Future<void> showFleetNamedAcksSheet(
       loader: loader,
       expectedCount: expectedCount,
       now: now,
+      onVoid: onVoid,
+      onUrge: onUrge,
     ),
   );
 }
@@ -970,11 +1879,20 @@ class _NamedAcksSheet extends StatefulWidget {
     required this.loader,
     required this.expectedCount,
     required this.now,
+    this.onVoid,
+    this.onUrge,
   });
 
   final Future<List<FleetNamedAck>> Function() loader;
   final int? expectedCount;
   final DateTime now;
+
+  /// 作废 (POST /fleet/named-acks/{ref}/void, tenant/lead 可) 与
+  /// 催办 (后端无催办接口, 页面注入真实发消息通道) 回调;
+  /// 未注入时不显按钮, 清单保持只读 (B8), 不做假按钮。
+  /// ack 只认被点名人本人, 本抽屉永不代 ack。
+  final Future<void> Function(FleetNamedAck ack, String reason)? onVoid;
+  final Future<void> Function(FleetNamedAck ack)? onUrge;
 
   @override
   State<_NamedAcksSheet> createState() => _NamedAcksSheetState();
@@ -995,6 +1913,101 @@ class _NamedAcksSheetState extends State<_NamedAcksSheet> {
       _future = widget.loader();
       _expanded = false;
     });
+  }
+
+  Future<void> _urge(BuildContext context, FleetNamedAck r) async {
+    try {
+      await widget.onUrge!(r);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(trf('已催办 {0}', <Object?>[r.namedFor]))));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(trf('催办失败: {0}', <Object?>[e]))));
+      }
+    }
+  }
+
+  Future<void> _void(BuildContext context, FleetNamedAck r) async {
+    final TextEditingController ctl = TextEditingController();
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext d) => AlertDialog(
+        title: Text(tr('作废此条未回')),
+        content: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+          Text(trf('{0} 的未回记录将作废, 不再计数。', <Object?>[r.namedFor])),
+          TextField(
+            controller: ctl,
+            decoration: InputDecoration(labelText: tr('原因 (可空)')),
+          ),
+        ]),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.pop(d, false),
+              child: Text(tr('取消'))),
+          FilledButton(
+              onPressed: () => Navigator.pop(d, true),
+              child: Text(tr('确认作废'))),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await widget.onVoid!(r, ctl.text.trim());
+      if (mounted) _reload();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(trf('作废失败: {0}', <Object?>[e]))));
+      }
+    }
+  }
+
+  void _showAckDetail(BuildContext context, FleetNamedAck r) {
+    showDialog<void>(
+      context: context,
+      builder: (BuildContext d) => AlertDialog(
+        title: Text(trf('点名记录: {0}', <Object?>[r.namedFor])),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(trf('来自: {0}', <Object?>[r.sender])),
+            Text(trf('渠道: {0}', <Object?>[r.channel])),
+            Text(trf('消息引用: {0}', <Object?>[r.messageRef])),
+            Text(trf('状态: {0}', <Object?>[r.state])),
+            Text(r.createdAt == null
+                ? tr('等待时长未知')
+                : fleetWaitingText(r.createdAt!, widget.now)),
+            if (r.remindedAt != null) Text(tr('已提醒')),
+            if (r.escalatedAt != null) Text(tr('已升级')),
+            Text(tr('确认收到只认被点名人本人, 主人不能代确认。')),
+          ],
+        ),
+        actions: <Widget>[
+          if (widget.onUrge != null)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(d);
+                _urge(context, r);
+              },
+              child: Text(tr('催办')),
+            ),
+          if (widget.onVoid != null)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(d);
+                _void(context, r);
+              },
+              child: Text(tr('作废此条')),
+            ),
+          FilledButton(
+              onPressed: () => Navigator.pop(d), child: Text(tr('关闭'))),
+        ],
+      ),
+    );
   }
 
   @override
@@ -1081,6 +2094,37 @@ class _NamedAcksSheetState extends State<_NamedAcksSheet> {
                                     if (r.escalatedAt != null) tr('已升级'),
                                   ];
                                   return ListTile(
+                                    key: ValueKey<String>(
+                                        'fleet-ack-${r.messageRef}-${r.namedFor}'),
+                                    onTap: () => _showAckDetail(context, r),
+                                    trailing: (widget.onVoid == null &&
+                                            widget.onUrge == null)
+                                        ? const Icon(Icons.chevron_right)
+                                        : Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: <Widget>[
+                                              if (widget.onUrge != null)
+                                                IconButton(
+                                                  key: ValueKey<String>(
+                                                      'fleet-ack-urge-${r.namedFor}'),
+                                                  icon: const Icon(
+                                                      Icons.notifications_active_outlined),
+                                                  tooltip: tr('催办'),
+                                                  onPressed: () =>
+                                                      _urge(context, r),
+                                                ),
+                                              if (widget.onVoid != null)
+                                                IconButton(
+                                                  key: ValueKey<String>(
+                                                      'fleet-ack-void-${r.namedFor}'),
+                                                  icon: const Icon(
+                                                      Icons.block_outlined),
+                                                  tooltip: tr('作废此条'),
+                                                  onPressed: () =>
+                                                      _void(context, r),
+                                                ),
+                                            ],
+                                          ),
                                     title: Text(trf('{0} 未回', <Object?>[
                                       r.namedFor.isEmpty
                                           ? tr('未知')
