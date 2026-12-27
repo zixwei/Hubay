@@ -3478,6 +3478,8 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
         Text(trf('服务器地址: {0}', <Object?>[_hubUrl]), overflow: TextOverflow.ellipsis),
         Text(trf('团队编号: {0}', <Object?>[_tenantId.isEmpty ? tr('未填写') : _tenantId]),
             overflow: TextOverflow.ellipsis),
+        Text(tr('服务器地址与团队编号只读, 点下方重新配对可改'),
+            style: Theme.of(context).textTheme.bodySmall),
       ],
       Tooltip(
         message: _pairingText,
@@ -3586,18 +3588,15 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                       ListTile(
                         contentPadding: EdgeInsets.zero,
                         title: Text(tr('强调色')),
+                        subtitle: Text(tr('固定, 暂不可改')),
                         trailing: Text(tr('紫罗兰 #8B5CFF'), style: TextStyle(color: AppColors.accent)),
                       ),
                       _switch(tr('减少动态'), 'reduceMotion'),
                       _switch(tr('紧凑列表'), 'compactList'),
                     ]),
-                    _group(tr('权限'), <Widget>[
-                      _switch(tr('读取本机文件'), 'permReadFiles'),
-                      _switch(tr('执行命令前先批准'), 'permApproveCommands'),
-                      _switch(tr('联网访问'), 'permNetwork'),
-                      _switch(tr('位置信息'), 'permLocation'),
-                      _switch(tr('共享诊断数据'), 'permDiagnostics'),
-                    ]),
+                    // 权限开关已下线 (摆设 A): perm* 五开关从未接任何
+                    // 门控, 留着只会误导。真权限在「权限」页: 审批、
+                    // 常允、成员 scopes、紧急停机。
                     _group(tr('通知'), <Widget>[
                       _switch(tr('新的待批准项弹系统通知'), 'notifyNewApprovals'),
                       _switch(tr('任务完成通知'), 'notifyTaskCompleted'),
