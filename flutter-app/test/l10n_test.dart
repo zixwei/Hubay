@@ -343,6 +343,9 @@ Map<String, String> _usedTrKeys() {
 /// 服务端单位键比较、存 Hub 的职责原值、能力输入分隔正则、
 /// listSeparator 本体。次数对不上 (多一处少一处) 守卫都红, 防白名单被借用。
 const Map<String, int> _bareCjkWhitelist = <String, int>{
+  // QA 卡标题标记匹配 (非显示文案, muse 2026-12-27 定版过滤):
+  'pages/approvals_page.dart|测试卡': 1,
+  'pages/approvals_page.dart|qa卡': 1,
   'pages/agents_page.dart|执行': 1,
   'pages/agents_page.dart|[,，/]': 1,
   'core/l10n.dart|、': 1,

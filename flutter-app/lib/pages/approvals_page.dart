@@ -28,8 +28,7 @@ enum _ApprovalFilter { all, pending, needsInfo, granted, denied, revoked, withdr
 bool isQaReviewTask(FleetTask task) {
   final String title = task.title.trim().toLowerCase();
   final String id = task.taskId.trim().toLowerCase();
-  if (title.contains('\u6d4b\u8bd5\u5361') ||
-      title.contains('qa\u5361')) return true;
+  if (title.contains('测试卡') || title.contains('qa卡')) return true;
   final RegExp qaToken = RegExp(r'(^|[^a-z])qa([^a-z]|$)');
   return qaToken.hasMatch(title) || qaToken.hasMatch(id);
 }
