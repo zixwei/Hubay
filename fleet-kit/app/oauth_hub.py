@@ -34,7 +34,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app import storage as db
-from app.outbound import check_outbound_url
+from app.outbound import check_outbound_url, open_no_redirect
 
 PROVIDERS = ("notion", "google", "google_workspace", "gmail",
              "youtube")
@@ -378,7 +378,7 @@ def _default_transport(method, url, headers, form):
     req = urllib.request.Request(url, data=data, method=method,
                                  headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with open_no_redirect(req, timeout=30) as resp:
             return resp.status, json.loads(resp.read().decode() or "{}")
     except urllib.error.HTTPError as exc:
         try:

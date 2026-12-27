@@ -169,3 +169,173 @@ class BackupEntryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RedirectRefusedTest(unittest.TestCase):
+    """wuse B-REDIRECT pins: a 302 must never be followed at any
+    wired call site, and Authorization must not reach the target.
+    check_outbound_url is stubbed to pass (simulating a public
+    initial URL); the local servers stand in for public origin ->
+    private/metadata redirect target."""
+
+    @classmethod
+    def setUpClass(cls):
+        import os
+        os.environ["no_proxy"] = "127.0.0.1,localhost"
+        os.environ["NO_PROXY"] = "127.0.0.1,localhost"
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import threading
+        cls.hits = []
+
+        class Target(BaseHTTPRequestHandler):
+            def do_GET(self):
+                RedirectRefusedTest.hits.append(
+                    self.headers.get("Authorization"))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def do_POST(self):
+                self.do_GET()
+
+            def log_message(self, *a):
+                pass
+
+        cls.target = HTTPServer(("127.0.0.1", 0), Target)
+        target_url = (f"http://127.0.0.1:{cls.target.server_port}"
+                      "/latest/meta-data/")
+        cls.target_url = target_url
+
+        class Redirector(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", target_url)
+                self.end_headers()
+
+            def do_POST(self):
+                self.do_GET()
+
+            def log_message(self, *a):
+                pass
+
+        cls.origin = HTTPServer(("127.0.0.1", 0), Redirector)
+        cls.origin_url = f"http://127.0.0.1:{cls.origin.server_port}/v1"
+        for srv in (cls.target, cls.origin):
+            threading.Thread(target=srv.serve_forever,
+                             daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.origin.shutdown()
+        cls.target.shutdown()
+
+    def setUp(self):
+        type(self).hits.clear()
+
+    def _stub_check(self, module):
+        orig = module.check_outbound_url
+        module.check_outbound_url = lambda url, purpose: url
+        self.addCleanup(setattr, module, "check_outbound_url", orig)
+
+    def test_vendor_http_json_redirect_refused(self):
+        from app import vendor_runners
+        self._stub_check(vendor_runners)
+        with self.assertRaises(vendor_runners.VendorRunnerError):
+            vendor_runners._http_json(
+                "POST", self.origin_url,
+                {"Authorization": "Bearer vendor-secret"},
+                {"x": 1}, timeout=5)
+        self.assertEqual(self.hits, [])
+
+    def test_vendor_stream_redirect_refused(self):
+        from app import vendor_runners
+        self._stub_check(vendor_runners)
+        with self.assertRaises(vendor_runners.VendorRunnerError):
+            list(vendor_runners._http_stream_lines(
+                self.origin_url,
+                {"Authorization": "Bearer vendor-secret"}, timeout=5))
+        self.assertEqual(self.hits, [])
+
+    def test_oauth_transport_redirect_not_followed(self):
+        from app import oauth_hub
+        self._stub_check(oauth_hub)
+        status, _body = oauth_hub._default_transport(
+            "POST", self.origin_url,
+            {"Authorization": "Bearer oauth-secret"},
+            {"client_secret": "oauth-secret"})
+        self.assertEqual(status, 302)
+        self.assertEqual(self.hits, [])
+
+    def test_skillpedia_fetch_redirect_refused(self):
+        import urllib.error
+        from app import skillpedia
+        self._stub_check(skillpedia)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            skillpedia._fetch_full(self.origin_url, timeout=5)
+        self.assertEqual(ctx.exception.code, 302)
+        self.assertEqual(self.hits, [])
+
+
+class SharedGateBypassTest(unittest.TestCase):
+    """wuse B-SHARED pins: secret text under any name/type is
+    rejected at the content layer; true binary and placeholders
+    still pass the gate (quota/storage may still refuse later,
+    so pass cases assert the error is not the secret gate)."""
+
+    SECRET = "sk-live-1234567890abcdef"
+
+    def _finalize(self, name, ctype, data: bytes):
+        from app import shared_files
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        temp = Path(tmp.name) / "upload.tmp"
+        temp.write_bytes(data)
+        try:
+            shared_files.finalize_upload(
+                {"tenant_id": "t-gate", "auth_kind": "tenant"},
+                name, ctype, temp, len(data), "0" * 64)
+        except Exception as exc:  # gate or later storage refusal
+            return exc, temp
+        return None, temp
+
+    def test_secret_rejected_under_bypass_names(self):
+        payload = f'api_key = "{self.SECRET}"\n'.encode()
+        for name, ctype in (
+                ("notes.env", "application/octet-stream"),
+                (".env", "application/octet-stream"),
+                ("notes.bin", "application/octet-stream"),
+                ("notes", "application/octet-stream"),
+                ("notes.txt.exe", "application/octet-stream"),
+                ("notes.md", "text/markdown")):
+            exc, temp = self._finalize(name, ctype, payload)
+            self.assertIsNotNone(exc, name)
+            self.assertIn("疑似含有密钥", str(exc), name)
+            self.assertNotIn(self.SECRET, str(exc), name)
+            self.assertFalse(temp.exists(), name)
+
+    def test_true_binary_not_secret_gated(self):
+        exc, _temp = self._finalize(
+            "blob.bin", "application/octet-stream",
+            b"\x89PNG\r\n\x1a\n\x00\xff\xfe" + bytes(range(256)))
+        if exc is not None:
+            self.assertNotIn("疑似含有密钥", str(exc))
+
+    def test_placeholder_text_not_secret_gated(self):
+        exc, _temp = self._finalize(
+            "notes.env", "application/octet-stream",
+            b"api_key = <api_key>\n"
+            b"access_token = ${TOKEN}\nclient_secret = xxx\n")
+        if exc is not None:
+            self.assertNotIn("疑似含有密钥", str(exc))
+
+    def test_utf16_and_binary_embedded_secret_rejected(self):
+        payload = f'api_key = "{self.SECRET}"\n'
+        for name, data in (
+                ("notes.env", payload.encode("utf-16")),
+                ("blob.bin", b"\x89PNG\x00\xff" + payload.encode())):
+            exc, temp = self._finalize(
+                name, "application/octet-stream", data)
+            self.assertIsNotNone(exc, name)
+            self.assertIn("疑似含有密钥", str(exc), name)
+            self.assertNotIn(self.SECRET, str(exc), name)
+            self.assertFalse(temp.exists(), name)

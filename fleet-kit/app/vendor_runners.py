@@ -43,7 +43,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from app import orchestration, storage
-from app.outbound import OutboundRejected, check_outbound_url
+from app.outbound import (OutboundRejected, check_outbound_url,
+                          open_no_redirect)
 from app.messaging.bus import bus
 from app.storage import vendor_adapter as store
 
@@ -347,7 +348,7 @@ def _http_json(method, url, headers, payload, timeout):
         url, data=data, headers=req_headers, method=method
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with open_no_redirect(request, timeout=timeout) as response:
             body = response.read(4 * 1024 * 1024)
     except urllib.error.HTTPError as exc:
         detail = exc.read(2000).decode("utf-8", "replace")
@@ -379,7 +380,7 @@ def _http_stream_lines(url, headers, timeout):
             f"outbound destination refused: {exc}") from exc
     request = urllib.request.Request(url, headers=headers, method="GET")
     try:
-        response = urllib.request.urlopen(request, timeout=timeout)
+        response = open_no_redirect(request, timeout=timeout)
     except urllib.error.HTTPError as exc:
         detail = exc.read(2000).decode("utf-8", "replace")
         raise VendorRunnerError(

@@ -17,11 +17,10 @@ this wrapper adapts it to the Hub's real call sites:
   Metadata and link-local destinations are still always refused:
   no legitimate wake listener lives on a cloud metadata address.
 
-Redirects: callers keep their no-redirect openers, so a 3xx is a
-failure, never a silent hop to an unvalidated host. A caller that
-ever follows redirects must re-run check_outbound_url on every
-Location (ssrf_guard.validate_redirect_chain does this for
-standard-port URLs).
+Redirects: every wired caller opens through open_no_redirect, so
+a 3xx is a failure (HTTPError), never a silent hop to an
+unvalidated host and credentials (Authorization / client secret)
+are never forwarded to a redirect target.
 
 DNS failure handling: a hostname that does not resolve passes
 this check (same caliber as api_adapter's config-time guard); the
@@ -35,6 +34,7 @@ pinned-IP path is ssrf_guard.connect_validated for future use.
 from __future__ import annotations
 
 import socket
+import urllib.request
 from urllib.parse import urlsplit
 
 from app import ssrf_guard
@@ -104,3 +104,25 @@ def check_outbound_url(url: str, *, purpose: str,
         if category is not None and not allow_private:
             raise OutboundRejected("non_public_address")
     return url
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect: returning None makes urllib raise
+    HTTPError for the 3xx instead of following Location."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def open_no_redirect(request, timeout=None):
+    """urlopen replacement that never follows redirects.
+
+    check_outbound_url only validates the initial URL; a public
+    endpoint answering 302 to 169.254.169.254/private space must
+    not be followed (wuse B-REDIRECT, PR #473), and Authorization
+    headers must never ride to a second origin. 3xx = failure,
+    same caliber as api_adapter/wake_notify. Proxy handling stays
+    urllib's default (env proxies), as with urlopen.
+    """
+    opener = urllib.request.build_opener(_NoRedirect)
+    return opener.open(request, timeout=timeout)
