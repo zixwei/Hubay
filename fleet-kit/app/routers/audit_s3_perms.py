@@ -27,7 +27,7 @@ def _err(exc: ValueError):
     msg = str(exc)
     if msg == "not found":
         raise HTTPException(status_code=404, detail="not_found")
-    if msg in ("already_used", "quorum_required"):
+    if msg == "already_used":
         raise HTTPException(status_code=409, detail=msg)
     raise HTTPException(status_code=400, detail=msg)
 
