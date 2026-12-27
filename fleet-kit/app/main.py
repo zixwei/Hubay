@@ -3867,6 +3867,7 @@ def list_tasks(
     limit: int = Query(default=50, ge=1, le=500),
     before_task_id: str | None = None,
     updated_after: str | None = None,
+    q: str | None = Query(default=None, max_length=200),
     auth=Depends(require_api_key),
 ):
     # #qela9z: tenant key sees its whole tenant; an agent credential
@@ -3903,15 +3904,16 @@ def list_tasks(
             project_id=clean_pid,
             limit=limit + 1 if updated_cursor else limit,
             before_task_id=before_task_id, with_cursor=True,
-            updated_after=updated_cursor,
+            updated_after=updated_cursor, query=(q or "").strip() or None,
         )
         total = orchestration.count_tasks_filtered(
             auth["tenant_id"], group_id=group_id,
-            participant_agent_id=auth.get("agent_id"), project_id=clean_pid)
+            participant_agent_id=auth.get("agent_id"), project_id=clean_pid,
+            query=(q or "").strip() or None)
         remaining = orchestration.count_tasks_filtered(
             auth["tenant_id"], group_id=group_id,
             participant_agent_id=auth.get("agent_id"), project_id=clean_pid,
-            before_task_id=before_task_id)
+            before_task_id=before_task_id, query=(q or "").strip() or None)
     except ValueError:
         raise HTTPException(status_code=422, detail="invalid cursor")
     if updated_cursor:
@@ -4016,6 +4018,98 @@ def delete_task(task_id: str, auth=Depends(require_tenant_auth)):
     if not _delete_one(task_id, auth["tenant_id"]):
         raise HTTPException(status_code=404, detail="task not found")
     return {"deleted": task_id}
+
+
+class TaskEditIn(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=500)
+    acceptance_criteria: str | None = Field(default=None, max_length=5000)
+
+
+class TaskAssignIn(BaseModel):
+    agent_id: str = Field(min_length=1)
+
+
+def _editable_task(task_id, tenant_id):
+    task = _get_task_for_tenant(task_id, tenant_id)
+    if task.get("archived_at"):
+        raise HTTPException(status_code=409, detail="task archived")
+    if task.get("status") in ("completed", "cancelled"):
+        raise HTTPException(status_code=409, detail="task terminal")
+    return task
+
+
+@app.patch("/tasks/{task_id}")
+def edit_task(task_id: str, body: TaskEditIn,
+              auth=Depends(require_tenant_auth)):
+    task = _editable_task(task_id, auth["tenant_id"])
+    fields = {k: mcp_policy.clean_surrogates(v) for k, v in
+              body.model_dump(exclude_none=True).items()}
+    if not fields:
+        raise HTTPException(status_code=400, detail="nothing to edit")
+    updated = db.update_task_fields(task_id, auth["tenant_id"], fields)
+    if updated is None:
+        raise HTTPException(status_code=409, detail="task changed concurrently")
+    audit.record(auth["tenant_id"], "task.edit", task_id,
+                 {"fields": sorted(fields), "principal": audit.principal(auth)})
+    return _with_participants(updated)
+
+
+@app.post("/tasks/{task_id}/assign")
+def assign_task(task_id: str, body: TaskAssignIn,
+                auth=Depends(require_tenant_auth)):
+    task = _editable_task(task_id, auth["tenant_id"])
+    agent = db.get_agent(body.agent_id, tenant_id=auth["tenant_id"])
+    if not agent or agent.get("status") != "Active":
+        raise HTTPException(status_code=400, detail="agent not found or not Active")
+    _assert_member_can_accept(auth["tenant_id"], body.agent_id)
+    updated = db.update_task_fields(task_id, auth["tenant_id"],
+                                    {"agent_id": body.agent_id})
+    if updated is None:
+        raise HTTPException(status_code=409, detail="task changed concurrently")
+    audit.record(auth["tenant_id"], "task.assign", task_id,
+                 {"from": task["agent_id"], "to": body.agent_id,
+                  "principal": audit.principal(auth)})
+    if body.agent_id != task["agent_id"]:
+        wake_notify.notify(auth["tenant_id"], body.agent_id, "task_assigned",
+                           task_id=task_id)
+    return _with_participants(updated)
+
+
+@app.post("/tasks/{task_id}/copy")
+def copy_task(task_id: str, auth=Depends(require_tenant_auth)):
+    task = _get_task_for_tenant(task_id, auth["tenant_id"])
+    _assert_member_can_accept(auth["tenant_id"], task["agent_id"])
+    copied = orchestration.create_task(
+        auth["tenant_id"], task["agent_id"], task["title"],
+        task_class=task.get("task_class") or "REQUIRED",
+        acceptance_criteria=task.get("acceptance_criteria") or "",
+        project_id=task.get("project_id"))
+    audit.record(auth["tenant_id"], "task.copy", copied["task_id"],
+                 {"source_task_id": task_id, "principal": audit.principal(auth)})
+    wake_notify.notify(auth["tenant_id"], task["agent_id"], "task_assigned",
+                       task_id=copied["task_id"])
+    return copied
+
+
+@app.post("/tasks/{task_id}/retry")
+def retry_task(task_id: str, auth=Depends(require_tenant_auth)):
+    task = _get_task_for_tenant(task_id, auth["tenant_id"])
+    if task.get("archived_at"):
+        raise HTTPException(status_code=409, detail="task archived")
+    if task.get("status") != "failed":
+        raise HTTPException(status_code=409, detail="only failed tasks retry")
+    _assert_member_can_accept(auth["tenant_id"], task["agent_id"])
+    try:
+        previous, updated = orchestration.transition(
+            task_id, "submitted", reason="retry", acting_agent_id="console")
+    except orchestration.TransitionConflict as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    audit.record(auth["tenant_id"], "task.retry", task_id,
+                 {"from": previous, "attempt_count": updated.get("attempt_count"),
+                  "principal": audit.principal(auth)})
+    wake_notify.notify(auth["tenant_id"], task["agent_id"], "task_assigned",
+                       task_id=task_id)
+    return updated
 
 
 @app.post("/tasks/batch-archive")
@@ -5980,6 +6074,43 @@ def reconcile_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
         raise HTTPException(status_code=404, detail="workflow run not found")
     workflow_service.advance(run_id)
     return workflow_service.get_run(run_id, auth["tenant_id"])
+
+
+def _run_control(run_id, action, auth):
+    try:
+        result = workflow_service.control_run(run_id, auth["tenant_id"], action)
+    except workflow_service.RunConflict as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    if result is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    audit.record(auth["tenant_id"], f"workflow.run.{action}", run_id,
+                 {"run_id": run_id, "principal": audit.principal(auth)})
+    return result
+
+
+@app.post("/workflow-runs/{run_id}/cancel")
+def cancel_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
+    return _run_control(run_id, "cancel", auth)
+
+
+@app.post("/workflow-runs/{run_id}/pause")
+def pause_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
+    return _run_control(run_id, "pause", auth)
+
+
+@app.post("/workflow-runs/{run_id}/resume")
+def resume_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
+    return _run_control(run_id, "resume", auth)
+
+
+@app.post("/workflow-runs/{run_id}/retry")
+def retry_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
+    return _run_control(run_id, "retry", auth)
+
+
+@app.delete("/workflow-runs/{run_id}")
+def delete_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
+    return _run_control(run_id, "delete", auth)
 
 
 # --- Group chat v0.1 (docs/group-chat-spec-v0.1.md) ---

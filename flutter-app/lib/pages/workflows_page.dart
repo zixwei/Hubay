@@ -450,6 +450,45 @@ class _WorkflowsPageState extends ConsumerState<WorkflowsPage> {
                       : theme.textTheme.bodySmall,
                 ),
               ),
+            const SizedBox(height: AppSpacing.xs),
+            Wrap(spacing: AppSpacing.sm, children: <Widget>[
+              if (run.status == 'running')
+                OutlinedButton(
+                    onPressed: () => _runAction(run, 'pause'),
+                    child: Text(tr('暂停'))),
+              if (run.status == 'paused')
+                OutlinedButton(
+                    onPressed: () => _runAction(run, 'resume'),
+                    child: Text(tr('恢复'))),
+              if (run.status == 'running' ||
+                  run.status == 'paused' ||
+                  run.status == 'needs_approval')
+                OutlinedButton(
+                    onPressed: () => _runAction(run, 'cancel'),
+                    child: Text(tr('取消'))),
+              if (run.status == 'failed')
+                OutlinedButton(
+                    onPressed: () => _runAction(run, 'retry'),
+                    child: Text(tr('重试'))),
+              if (run.status != 'running' &&
+                  run.status != 'needs_approval')
+                OutlinedButton(
+                    onPressed: () => _runAction(run, 'delete'),
+                    child: Text(tr('删除'))),
+              if (current != null &&
+                  (run.status == 'needs_approval' ||
+                      current.status == 'needs_approval' ||
+                      current.status == 'awaiting_review') &&
+                  current.approvalId != null &&
+                  current.approvalId!.isNotEmpty) ...<Widget>[
+                FilledButton(
+                    onPressed: () => _decideStep(current, true),
+                    child: Text(tr('批准'))),
+                OutlinedButton(
+                    onPressed: () => _decideStep(current, false),
+                    child: Text(tr('拒绝'))),
+              ],
+            ]),
             if (expanded) ...<Widget>[
               const SizedBox(height: AppSpacing.sm),
               const Divider(),
@@ -526,6 +565,36 @@ class _WorkflowsPageState extends ConsumerState<WorkflowsPage> {
     );
   }
 
+  Future<void> _runAction(WorkflowRun run, String action) async {
+    final api = ref.read(apiClientProvider);
+    try {
+      if (action == 'delete') {
+        await api.deleteWorkflowRun(run.runId);
+      } else {
+        await api.controlWorkflowRun(run.runId, action);
+      }
+      await _load(silent: true);
+    } catch (e) {
+      _toast(e is ApiException ? e.message : tr('操作失败'));
+    }
+  }
+
+  Future<void> _decideStep(WorkflowStepRun step, bool approve) async {
+    final String? id = step.approvalId;
+    if (id == null || id.isEmpty) return;
+    final api = ref.read(apiClientProvider);
+    try {
+      if (approve) {
+        await api.approveApproval(id, '');
+      } else {
+        await api.denyApproval(id, '');
+      }
+      await _load(silent: true);
+    } catch (e) {
+      _toast(e is ApiException ? e.message : tr('操作失败'));
+    }
+  }
+
   Future<void> _openTask(String taskId) async {
     if (taskId.isEmpty) return;
     await Navigator.of(context).push(
@@ -549,7 +618,9 @@ String runStatusLabel(String status, {String? currentStepStatus}) {
     case 'failed':
       return tr('已停止(失败)');
     case 'paused':
-      return tr('已转人工');
+      return tr('已暂停');
+    case 'cancelled':
+      return tr('已取消');
     case 'needs_approval':
       return currentStepStatus == 'awaiting_review' ? tr('等待复核') : tr('等待审批');
     default:

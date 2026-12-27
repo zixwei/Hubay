@@ -68,8 +68,9 @@ RUN_COMPLETED = "completed"
 RUN_FAILED = "failed"
 RUN_PAUSED = "paused"
 RUN_NEEDS_APPROVAL = "needs_approval"
-RUN_STATUSES = (RUN_RUNNING, RUN_COMPLETED, RUN_FAILED, RUN_PAUSED, RUN_NEEDS_APPROVAL)
-RUN_FINAL = {RUN_COMPLETED, RUN_FAILED, RUN_PAUSED}
+RUN_CANCELLED = "cancelled"
+RUN_STATUSES = (RUN_RUNNING, RUN_COMPLETED, RUN_FAILED, RUN_PAUSED, RUN_NEEDS_APPROVAL, RUN_CANCELLED)
+RUN_FINAL = {RUN_COMPLETED, RUN_FAILED, RUN_PAUSED, RUN_CANCELLED}
 
 STEP_PENDING = "pending"
 STEP_NEEDS_APPROVAL = "needs_approval"
@@ -1581,3 +1582,72 @@ def is_designated_reviewer(approval, auth):
         return False
     reviewer_role = _reviewer_role(workflow["steps"][order - 1])
     return bool(reviewer_role) and _loads_bindings(run.get("bindings")).get(reviewer_role) == agent_id
+
+
+# --- audit section2: run controls -------------------------------------------
+
+class RunConflict(ValueError):
+    pass
+
+
+def _owned_run(run_id, tenant_id):
+    run = db.get_workflow_run(run_id)
+    if run is None or run["tenant_id"] != tenant_id:
+        return None
+    return run
+
+
+def control_run(run_id, tenant_id, action):
+    """cancel/pause/resume/retry/delete a run. Returns public run or
+    {"deleted": run_id}; None = unknown/cross-tenant; RunConflict = 409."""
+    run = _owned_run(run_id, tenant_id)
+    if run is None:
+        return None
+    status = run["status"]
+    if action == "delete":
+        if status in (RUN_RUNNING, RUN_NEEDS_APPROVAL):
+            raise RunConflict("cancel the run before deleting it")
+        db.delete_workflow_run(run_id, tenant_id)
+        return {"deleted": run_id}
+    if action == "cancel":
+        if status == RUN_CANCELLED:
+            return get_run(run_id, tenant_id)
+        if status in (RUN_COMPLETED, RUN_FAILED):
+            raise RunConflict(f"run is {status}")
+        if not _set_run(run, RUN_CANCELLED, "已取消"):
+            raise RunConflict("run changed concurrently")
+        return get_run(run_id, tenant_id)
+    if action == "pause":
+        if status == RUN_PAUSED:
+            return get_run(run_id, tenant_id)
+        if status != RUN_RUNNING:
+            raise RunConflict(f"only running runs pause (now {status})")
+        if not _set_run(run, RUN_PAUSED, "已暂停"):
+            raise RunConflict("run changed concurrently")
+        return get_run(run_id, tenant_id)
+    if action == "resume":
+        if status != RUN_PAUSED:
+            raise RunConflict(f"only paused runs resume (now {status})")
+        if not _set_run(run, RUN_RUNNING, None):
+            raise RunConflict("run changed concurrently")
+        advance(run_id)
+        return get_run(run_id, tenant_id)
+    if action == "retry":
+        if status != RUN_FAILED:
+            raise RunConflict(f"only failed runs retry (now {status})")
+        steps = db.list_workflow_steps(run_id)
+        index = _safe_int(run.get("current_step_index"), 0)
+        if not 0 <= index < len(steps):
+            raise RunConflict("run has no current step")
+        step = steps[index]
+        if not db.update_workflow_step(
+                run_id, step["step_order"],
+                expect={"status": step["status"]},
+                changes={"status": STEP_PENDING, "failure_reason": None,
+                         "approval_id": None}):
+            raise RunConflict("step changed concurrently")
+        if not _set_run(run, RUN_RUNNING, None):
+            raise RunConflict("run changed concurrently")
+        advance(run_id)
+        return get_run(run_id, tenant_id)
+    raise RunConflict(f"unknown action {action}")
