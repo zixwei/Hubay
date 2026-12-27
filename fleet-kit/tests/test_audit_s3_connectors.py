@@ -48,7 +48,7 @@ def test_search_filter_pagination():
     connectors.enable_connector("t1", "c1")
     _seed(tenant="t2", cid="other")
     client = _client()
-    body = client.get("/connectors").json()
+    body = client.get("/connectors", params={"limit": 50}).json()
     assert body["total"] == 5 and len(body["connectors"]) == 5
     page = client.get("/connectors",
                       params={"limit": 2, "offset": 2}).json()

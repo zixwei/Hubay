@@ -3426,12 +3426,12 @@ def set_approval_decision(approval_id, status, decided_by, decided_at, reason, t
     with connect() as conn:
         if tenant_id is None:
             cur = conn.execute(
-                "UPDATE approvals SET status=?, decided_by=?, decided_at=?, decision_reason=?, updated_at=? WHERE approval_id=? AND status='pending'",
+                "UPDATE approvals SET status=?, decided_by=?, decided_at=?, decision_reason=?, updated_at=? WHERE approval_id=? AND status IN ('pending','needs_info')",
                 (status, decided_by, decided_at, reason, decided_at, approval_id),
             )
         else:
             cur = conn.execute(
-                "UPDATE approvals SET status=?, decided_by=?, decided_at=?, decision_reason=?, updated_at=? WHERE approval_id=? AND tenant_id=? AND status='pending'",
+                "UPDATE approvals SET status=?, decided_by=?, decided_at=?, decision_reason=?, updated_at=? WHERE approval_id=? AND tenant_id=? AND status IN ('pending','needs_info')",
                 (status, decided_by, decided_at, reason, decided_at, approval_id, tenant_id),
             )
         if cur.rowcount > 0:
