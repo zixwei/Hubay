@@ -65,6 +65,250 @@ class _FakeApiClient extends ApiClient {
       );
 
 
+  @override
+  Future<List<Connector>> listConnectors() async {
+    return <Connector>[
+      const Connector(
+        connectorId: 'conn-1',
+        vendor: 'test-vendor',
+        apiType: 'REST',
+        protocolVersion: '1.0',
+        sdkVersion: '2.0',
+        connectorVersion: '0.1.0',
+        authMethod: 'api-key',
+        endpoint: 'https://example.invalid/v1',
+        testEvidence: 'smoke',
+        knownLimits: 'none',
+        status: 'Active',
+      ),
+    ];
+  }
+
+  @override
+  Future<List<TaskItem>> listTasks({String? groupId}) async {
+    return <TaskItem>[
+      TaskItem(
+        taskId: 'task-1',
+        agentId: 'alice',
+        title: '测试任务',
+        status: 'submitted',
+        taskClass: 'REQUIRED',
+        createdAt: DateTime.utc(2026, 12, 7, 7, 0),
+        updatedAt: DateTime.utc(2026, 12, 7, 7, 0),
+      ),
+    ];
+  }
+
+  @override
+  Future<TaskItem> getTask(String id) async {
+    return TaskItem(
+      taskId: 'task-1',
+      agentId: 'alice',
+      title: '测试任务',
+      status: 'submitted',
+      taskClass: 'REQUIRED',
+      traceId: 'trace-1',
+      createdAt: DateTime.utc(2026, 12, 7, 7, 0),
+      updatedAt: DateTime.utc(2026, 12, 7, 7, 0),
+    );
+  }
+
+  @override
+  Future<List<TaskMessage>> listTaskMessages(String taskId) async {
+    return <TaskMessage>[
+      TaskMessage(
+        messageId: 'msg-1',
+        taskId: 'task-1',
+        senderAgentId: 'console',
+        recipientAgentId: 'console',
+        eventType: 'task.body',
+        payload: const <String, dynamic>{'text': '做这件事'},
+        createdAt: DateTime.utc(2026, 12, 7, 7, 0, 10),
+      ),
+    ];
+  }
+
+  @override
+  Future<List<ArtifactMeta>> listTaskArtifacts(String taskId) async {
+    return <ArtifactMeta>[
+      const ArtifactMeta(
+        artifactId: 'art-1',
+        taskId: 'task-1',
+        contentType: 'text/plain',
+        totalSize: 12,
+        receivedSize: 12,
+        chunkCount: 1,
+        lastChunkReceived: true,
+        status: 'COMPLETED',
+      ),
+    ];
+  }
+
+  @override
+  Future<List<Approval>> listApprovals({String? status, int limit = 200, int offset = 0}) async {
+    return <Approval>[
+      Approval(
+        approvalId: 'ap-1',
+        operation: 'demo.operation',
+        target: 'tenant-1',
+        status: 'pending',
+        requestedBy: 'agent-a',
+        createdAt: DateTime.utc(2026, 12, 7, 7, 0),
+      ),
+    ];
+  }
+
+  @override
+  Future<List<WorkflowTemplate>> listWorkflows() async {
+    return <WorkflowTemplate>[
+      const WorkflowTemplate(
+        workflowId: 'comic-4step',
+        name: '4 步漫剧：剧本 -> 分镜 -> 视频 -> 配音',
+        version: 1,
+        steps: <WorkflowStepDef>[
+          WorkflowStepDef(order: 1, name: '剧本', role: 'writer'),
+          WorkflowStepDef(order: 2, name: '分镜', role: 'storyboard'),
+          WorkflowStepDef(order: 3, name: '视频', role: 'video', paid: true),
+          WorkflowStepDef(order: 4, name: '配音', role: 'voice', paid: true),
+        ],
+      ),
+    ];
+  }
+
+  @override
+  Future<List<WorkflowRun>> listWorkflowRuns() async {
+    return <WorkflowRun>[
+      const WorkflowRun(
+        runId: 'run-1',
+        workflowId: 'comic-4step',
+        workflowName: '4 步漫剧',
+        goal: '做一部关于猫的短片',
+        status: 'failed',
+        statusReason: '第 2 步「分镜」失败（已试 2 次）：验收未通过',
+        currentStepIndex: 1,
+        steps: <WorkflowStepRun>[
+          WorkflowStepRun(
+            order: 1,
+            name: '剧本',
+            role: 'writer',
+            agentId: 'console',
+            status: 'passed',
+            attempt: 1,
+            maxAttempts: 2,
+            acceptancePassed: true,
+            artifacts: <WorkflowArtifactLink>[
+              WorkflowArtifactLink(
+                artifactId: 'art-1',
+                taskId: 'task-1',
+                sha256: '0123456789abcdef0123',
+                link: '/tasks/task-1/artifacts/art-1',
+              ),
+            ],
+          ),
+          WorkflowStepRun(
+            order: 2,
+            name: '分镜',
+            role: 'storyboard',
+            agentId: 'console',
+            status: 'failed',
+            attempt: 2,
+            maxAttempts: 2,
+            failureReason: '验收未通过',
+            acceptancePassed: false,
+          ),
+        ],
+      ),
+    ];
+  }
+}
+
+/// 第 1 步机械验收已通过、停在等待复核的 run (spec §3 reviewer)。
+class _ReviewFakeApiClient extends _FakeApiClient {
+  @override
+  Future<List<WorkflowRun>> listWorkflowRuns() async {
+    return <WorkflowRun>[
+      const WorkflowRun(
+        runId: 'run-2',
+        workflowId: 'pilot-research-produce',
+        workflowName: '2 步试点',
+        goal: '研究猫',
+        status: 'needs_approval',
+        statusReason: '第 1 步「研究」机械验收通过，等待复核（复核 Agent rev）',
+        currentStepIndex: 0,
+        steps: <WorkflowStepRun>[
+          WorkflowStepRun(
+            order: 1,
+            name: '研究',
+            role: 'researcher',
+            agentId: 'console',
+            status: 'awaiting_review',
+            attempt: 1,
+            maxAttempts: 2,
+            reviewerRole: 'reviewer',
+            reviewerAgentId: 'rev',
+            reviewStatus: 'pending',
+          ),
+          WorkflowStepRun(
+            order: 2,
+            name: '产出',
+            role: 'producer',
+            agentId: 'console',
+            status: 'pending',
+            maxAttempts: 2,
+            reviewerRole: 'reviewer',
+            reviewerAgentId: 'rev',
+          ),
+        ],
+      ),
+    ];
+  }
+}
+
+/// 无付费步的模板 (#lc3st2 负例: 卡片与弹窗都不应出现付费提示)。
+class _UnpaidFakeApiClient extends _FakeApiClient {
+  @override
+  Future<List<WorkflowTemplate>> listWorkflows() async {
+    return <WorkflowTemplate>[
+      const WorkflowTemplate(
+        workflowId: 'pilot-research-produce',
+        name: '2 步试点：研究 -> 产出',
+        version: 1,
+        steps: <WorkflowStepDef>[
+          WorkflowStepDef(order: 1, name: '研究', role: 'researcher'),
+          WorkflowStepDef(order: 2, name: '产出', role: 'producer'),
+        ],
+      ),
+    ];
+  }
+}
+
+/// P0 任务板: 一个待审任务、一个租约中任务、两行心跳 (一行超时)、一张操作卡。
+class _MixedApprovalsFakeApiClient extends _FakeApiClient {
+  @override
+  Future<List<Approval>> listApprovals({String? status, int limit = 200, int offset = 0}) async {
+    return <Approval>[
+      Approval(
+        approvalId: 'ap-pending',
+        operation: 'demo.operation',
+        target: 'tenant-1',
+        status: 'pending',
+        requestedBy: 'agent-a',
+        createdAt: DateTime.utc(2026, 12, 7, 7, 0),
+      ),
+      Approval(
+        approvalId: 'ap-granted',
+        operation: 'already.granted.op',
+        target: 'tenant-1',
+        status: 'granted',
+        requestedBy: 'agent-a',
+        createdAt: DateTime.utc(2026, 12, 7, 6, 0),
+      ),
+    ];
+  }
+}
+
+class _FleetFakeApiClient extends _FakeApiClient {
+  Map<String, dynamic>? createdFleet;
   String? reviewedTask;
   bool? reviewedAccept;
 
