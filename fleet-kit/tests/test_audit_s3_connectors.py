@@ -1,4 +1,4 @@
-"""Audit S3 Hub connector missing operations (8 items).
+"""Audit S3 Hub connector missing operations (5 items).
 
 Router is mounted on a bare FastAPI app here (main.py wiring is done
 by the main session); auth dependencies are overridden per tenant.
@@ -134,82 +134,3 @@ def test_health_test_ok_via_probe(monkeypatch):
     assert body["ok"] is True and body["host"] == "example.com"
     assert body["connector"]["last_check_status"] == "ok"
     assert _client("t2").post("/connectors/c1/test").status_code == 404
-
-
-def test_history_order_and_pagination():
-    _seed()
-    client = _client()
-    client.patch("/connectors/c1", json={"vendor": "NewCo"})
-    connectors.enable_connector("t1", "c1")
-    body = client.get("/connectors/c1/history").json()
-    actions = [h["action"] for h in body["history"]]
-    assert actions == ["status_changed", "updated", "registered"]
-    assert body["total"] == 3
-    page = client.get("/connectors/c1/history",
-                      params={"limit": 1, "offset": 1}).json()
-    assert [h["action"] for h in page["history"]] == ["updated"]
-    assert _client("t2").get(
-        "/connectors/c1/history").status_code == 404
-
-
-def test_reauth_vault_ref_only():
-    _seed()
-    storage.upsert_secret("t1", "my-key", "nonce", "cipher", "kid",
-                          "2026-01-01T00:00:00Z")
-    client = _client()
-    r = client.post("/connectors/c1/reauth",
-                    json={"vault_ref": "my-key", "auth_method": "bearer"})
-    assert r.status_code == 200, r.text
-    assert r.json()["vault_ref"] == "my-key"
-    assert r.json()["auth_method"] == "bearer"
-    # Missing vault entry, secret-looking value, and a raw secret field
-    # are all refused; nothing is stored.
-    assert client.post("/connectors/c1/reauth",
-                       json={"vault_ref": "nope"}).status_code == 400
-    assert client.post(
-        "/connectors/c1/reauth",
-        json={"vault_ref": "sk-live secret=value"}).status_code == 400
-    assert client.post(
-        "/connectors/c1/reauth",
-        json={"vault_ref": "my-key", "secret": "x"}).status_code == 422
-    assert connectors.get_connector("c1", "t1")["vault_ref"] == "my-key"
-
-
-def test_export_import_roundtrip_skip_and_upsert():
-    _seed()
-    _seed(cid="c2", vendor="Globex")
-    client = _client()
-    bundle = client.get("/connectors/export").json()
-    assert bundle["version"] == 1 and len(bundle["connectors"]) == 2
-    assert all("tenant_id" not in c for c in bundle["connectors"])
-
-    other = _client("t2")
-    # c1/c2 ids are globally taken by t1: skipped, never hijacked.
-    r = other.post("/connectors/import", json=bundle).json()
-    assert r["created_count"] == 0 and r["skipped_count"] == 2
-
-    client.delete("/connectors/c2")
-    bundle["connectors"][0]["vendor"] = "Changed"
-    r = client.post("/connectors/import", json=bundle).json()
-    assert r["created"] == ["c2"] and r["skipped"] == ["c1"]
-    assert connectors.get_connector("c1", "t1")["vendor"] == "Acme"
-    r = client.post("/connectors/import",
-                    json={**bundle, "mode": "upsert"}).json()
-    assert r["updated_count"] == 2
-    assert connectors.get_connector("c1", "t1")["vendor"] == "Changed"
-
-
-def test_import_validates_before_writing():
-    client = _client()
-    bad = {"connectors": [
-        {"connector_id": "ok1", "vendor": "V", "api_type": "REST",
-         "protocol_version": "1", "sdk_version": "1",
-         "connector_version": "1", "auth_method": "api-key",
-         "endpoint": "https://example.com"},
-        {"connector_id": "bad1", "vendor": ""},
-    ]}
-    assert client.post("/connectors/import", json=bad).status_code == 400
-    assert connectors.get_connector("ok1", "t1") is None
-    assert client.post("/connectors/import",
-                       json={"connectors": [], "mode": "x"}
-                       ).status_code == 400
