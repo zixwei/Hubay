@@ -678,11 +678,23 @@ def test_b_c1_r3_per_provider_secret_required_utf16_alignments():
     for name in ("google_workspace =", "gmail =", "youtube =",
                  "notion ="):
         assert text.count(name) >= 2, name
-    # UTF16 scanned at offset 0 and offset 1 in both steps.
-    assert text.count("1..($cfgBytes.Length - 1)") == 1
-    assert text.count("1..($bytes.Length - 1)") == 1
-    assert text.count("GetString($cfgShifted)") == 2
-    assert text.count("GetString($shifted)") == 2
+    # UTF16 scanned at offset 0 and offset 1 in both steps,
+    # via the GetString index/count overload. A shifted
+    # byte[] variable assigned through an if-expression
+    # enumerates to $null in PowerShell for empty/small
+    # files, and GetString($null) threw in build-windows;
+    # pin the null-safe shape so it cannot regress.
+    assert text.count(
+        "GetString($cfgBytes, 1, $cfgBytes.Length - 1)") == 2
+    assert text.count(
+        "GetString($bytes, 1, $bytes.Length - 1)") == 2
+    assert "GetString($cfgShifted)" not in text
+    assert "GetString($shifted)" not in text
+    assert "$cfgShifted = if" not in text
+    assert "$shifted = if" not in text
+    assert text.count("if ($null -eq $cfgBytes)") == 1
+    assert text.count("if ($null -eq $bytes)") == 1
+    assert text.count("[byte[]]::new(0)") == 2
     # gmail/youtube: own secret if configured, else shared
     # workspace connector secret (repo has no separate
     # gmail/youtube secret); both scan steps, both providers.
