@@ -3426,12 +3426,12 @@ def set_approval_decision(approval_id, status, decided_by, decided_at, reason, t
     with connect() as conn:
         if tenant_id is None:
             cur = conn.execute(
-                "UPDATE approvals SET status=?, decided_by=?, decided_at=?, decision_reason=?, updated_at=? WHERE approval_id=?",
+                "UPDATE approvals SET status=?, decided_by=?, decided_at=?, decision_reason=?, updated_at=? WHERE approval_id=? AND status='pending'",
                 (status, decided_by, decided_at, reason, decided_at, approval_id),
             )
         else:
             cur = conn.execute(
-                "UPDATE approvals SET status=?, decided_by=?, decided_at=?, decision_reason=?, updated_at=? WHERE approval_id=? AND tenant_id=?",
+                "UPDATE approvals SET status=?, decided_by=?, decided_at=?, decision_reason=?, updated_at=? WHERE approval_id=? AND tenant_id=? AND status='pending'",
                 (status, decided_by, decided_at, reason, decided_at, approval_id, tenant_id),
             )
         if cur.rowcount > 0:
@@ -4095,6 +4095,26 @@ def set_task_archived(task_id, archived_at):
         return cur.rowcount > 0
 
 
+def update_task_fields(task_id, tenant_id, fields):
+    """Audit section2: edit/reassign a task. Fixed column allowlist;
+    returns updated row or None (unknown/cross-tenant)."""
+    allowed = {"title", "acceptance_criteria", "agent_id"}
+    changes = {k: v for k, v in fields.items() if k in allowed}
+    if not changes:
+        return None
+    with connect() as conn:
+        sets = ", ".join(f"{k} = ?" for k in changes)
+        cur = conn.execute(
+            f"UPDATE tasks SET {sets}, updated_at = ? WHERE task_id = ? AND tenant_id = ?"
+            " AND archived_at IS NULL AND status NOT IN ('completed','cancelled')",
+            tuple(changes.values()) + (now_iso(), task_id, tenant_id))
+        moved = cur.rowcount
+        conn.commit()
+        if moved:
+            _notify_list_view_write(tenant_id)
+    return get_task(task_id) if moved else None
+
+
 def delete_task(task_id):
     """#wff3cu: hard-delete a task and its messages/deliveries/reads.
     The audit log keeps the record; returns False when absent."""
@@ -4153,7 +4173,7 @@ def _resolve_task_cursor(conn, tenant_id, cursor):
 
 
 def _task_filter(tenant_id, group_id, participant_agent_id, project_id,
-                 before_task_id, conn):
+                 before_task_id, conn, query=None):
     conditions, params = [], []
     if tenant_id:
         conditions.append("tenant_id = ?"); params.append(tenant_id)
@@ -4164,6 +4184,10 @@ def _task_filter(tenant_id, group_id, participant_agent_id, project_id,
     if participant_agent_id is not None:
         conditions.append(_task_participant_clause("tasks"))
         params.extend([participant_agent_id] * 6)
+    if query:
+        like = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        conditions.append("(title LIKE ? ESCAPE '\\' OR acceptance_criteria LIKE ? ESCAPE '\\' OR agent_id LIKE ? ESCAPE '\\')")
+        params.extend([like] * 3)
     if before_task_id is not None:
         created_at, rowid = _resolve_task_cursor(conn, tenant_id, before_task_id)
         conditions.append("(created_at < ? OR (created_at = ? AND rowid < ?))")
@@ -4257,10 +4281,10 @@ END
 """
 
 
-def list_tasks(tenant_id=None, group_id=None, participant_agent_id=None, project_id=None, limit=200, before_task_id=None, with_cursor=False, updated_after=None):
+def list_tasks(tenant_id=None, group_id=None, participant_agent_id=None, project_id=None, limit=200, before_task_id=None, with_cursor=False, updated_after=None, query=None):
     with connect() as conn:
         where, params = _task_filter(tenant_id, group_id, participant_agent_id,
-                                     project_id, before_task_id, conn)
+                                     project_id, before_task_id, conn, query=query)
         if updated_after is not None:
             # #jty691 M2/B2/B4: (epoch_us, task_id) composite,
             # ascending; same-instant rows neither dropped nor
@@ -4322,11 +4346,11 @@ def list_tasks(tenant_id=None, group_id=None, participant_agent_id=None, project
 
 def count_tasks_filtered(tenant_id=None, group_id=None,
                          participant_agent_id=None, project_id=None,
-                         before_task_id=None):
+                         before_task_id=None, query=None):
     """Total for GET /tasks contract; before cursor counts remaining."""
     with connect() as conn:
         where, params = _task_filter(tenant_id, group_id, participant_agent_id,
-                                     project_id, before_task_id, conn)
+                                     project_id, before_task_id, conn, query=query)
         row = conn.execute(
             f"SELECT COUNT(*) AS n FROM tasks{where}", tuple(params)).fetchone()
     return int(row["n"])
@@ -4460,6 +4484,18 @@ def get_workflow_run(run_id):
             "SELECT * FROM workflow_runs WHERE run_id = ?", (run_id,)
         ).fetchone()
     return dict(row) if row else None
+
+
+def delete_workflow_run(run_id, tenant_id):
+    with connect() as conn:
+        cur = conn.execute(
+            "DELETE FROM workflow_runs WHERE run_id = ? AND tenant_id = ?"
+            " AND status IN ('paused','completed','failed','cancelled')",
+            (run_id, tenant_id))
+        if cur.rowcount:
+            conn.execute("DELETE FROM workflow_steps WHERE run_id = ?", (run_id,))
+        conn.commit()
+        return cur.rowcount > 0
 
 
 def get_workflow_run_by_key(tenant_id, client_idempotency_key):
