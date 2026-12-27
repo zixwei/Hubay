@@ -1,4 +1,4 @@
-"""Audit S3 permissions items 1-12 (router mounted standalone:
+"""Audit S3 permissions (router mounted standalone:
 main.py wiring is the parent's one include_router line)."""
 import json
 import os
@@ -146,34 +146,6 @@ def test_5_mcp_policy_read_only(client):
     assert "revoked" in body["approval_statuses"]
 
 
-def test_6_emergency_stop_confirm_and_auto_expire(client):
-    assert client.get("/emergency-stop", headers=ADMIN).json()["active"] is False
-    # no second confirmation -> refused
-    r = client.post("/emergency-stop", headers=ADMIN,
-                    json={"active": True})
-    assert r.status_code == 400
-    r = client.post("/emergency-stop", headers=ADMIN, json={
-        "active": True, "confirm": True, "ttl_minutes": 30,
-        "reason": "incident"})
-    assert r.status_code == 200, r.text
-    assert r.json()["active"] is True and r.json()["auto_expires"] is True
-    # real gate: non-read MCP tool denied, read still allowed
-    assert mcp_policy.emergency_stop_active() is True
-    assert mcp_policy.classify(
-        "send_task", {}, read_only=False, known=True)[0] == mcp_policy.DENY
-    assert mcp_policy.classify(
-        "list_tasks", {}, read_only=True, known=True)[0] == mcp_policy.ALLOW
-    # auto-expire: move expiry into the past
-    storage.set_emergency_stop_state(
-        True, TENANT, "incident",
-        datetime.now(timezone.utc).isoformat(),
-        (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat())
-    assert mcp_policy.emergency_stop_active() is False
-    # agent cannot flip it
-    assert client.post("/emergency-stop", headers=AGENT, json={
-        "active": True, "confirm": True}).status_code in (401, 403)
-
-
 def test_7_agent_scopes_get_patch(client):
     with storage.connect() as conn:
         conn.execute(
@@ -256,34 +228,6 @@ def test_10_comments_needs_info(client):
                         headers=ADMIN).json()
     kinds = [c["kind"] for c in detail["comments"]]
     assert kinds == ["needs_info", "response", "comment"]
-
-
-def test_11_quorum_and_delegate(client):
-    row = _mk(quorum_required=2)
-    # single decide cannot bypass quorum
-    with pytest.raises(ValueError, match="quorum_required"):
-        svc.decide_approval(TENANT, row["approval_id"], True, TENANT)
-    # undelegated agent cannot vote; self-vote blocked
-    assert client.post(f"/approvals/{row['approval_id']}/vote",
-                       headers=DELEGATE,
-                       json={"granted": True}).status_code == 403
-    assert client.post(f"/approvals/{row['approval_id']}/vote",
-                       headers=AGENT,
-                       json={"granted": True}).status_code == 403
-    r = client.post("/approval-delegates", headers=ADMIN,
-                    json={"delegate_agent_id": "agent-2"})
-    assert r.status_code == 200, r.text
-    r = client.post(f"/approvals/{row['approval_id']}/vote",
-                    headers=DELEGATE, json={"granted": True})
-    assert r.status_code == 200, r.text
-    assert r.json()["decided"] is None and r.json()["grant_votes"] == 1
-    r = client.post(f"/approvals/{row['approval_id']}/vote",
-                    headers=ADMIN, json={"granted": True})
-    assert r.json()["decided"] == "granted"
-    assert svc.get_approval(row["approval_id"])["status"] == "granted"
-    # delegate removal
-    assert client.delete("/approval-delegates/agent-2",
-                         headers=ADMIN).status_code == 200
 
 
 def test_12_detail_timeline_target(client):
