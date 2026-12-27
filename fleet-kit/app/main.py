@@ -1993,6 +1993,14 @@ def oauth_callback(provider: str, request: Request,
     return resp
 
 
+@app.get("/oauth/providers")
+def oauth_providers(auth=Depends(require_tenant_auth)):
+    return JSONResponse(
+        {"providers": [oauth_service.provider_status(name)
+                       for name in oauth_service.PROVIDERS]},
+        headers=_OAUTH_NO_STORE)
+
+
 @app.get("/oauth/bindings")
 def oauth_bindings(auth=Depends(require_tenant_auth)):
     return JSONResponse(
