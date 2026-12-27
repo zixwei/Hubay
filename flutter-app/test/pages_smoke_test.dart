@@ -111,7 +111,7 @@ class _FakeApiClient extends ApiClient {
   }
 
   @override
-  Future<List<TaskItem>> listTasks({String? groupId}) async {
+  Future<List<TaskItem>> listTasks({String? groupId, String? query}) async {
     return <TaskItem>[
       TaskItem(
         taskId: 'task-1',
@@ -495,7 +495,7 @@ class _SeedOnlyFakeApiClient extends _FakeApiClient {
   }
 
   @override
-  Future<List<TaskItem>> listTasks({String? groupId}) async => <TaskItem>[];
+  Future<List<TaskItem>> listTasks({String? groupId, String? query}) async => <TaskItem>[];
 
   @override
   Future<List<Approval>> listApprovals({String? status, int limit = 200, int offset = 0}) async => <Approval>[];
@@ -1445,7 +1445,12 @@ void main() {
     await tester.tap(find.text('新建任务卡'));
     await tester.pumpAndSettle();
     expect(find.text('验收标准 (可空)'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).first, '新卡标题');
+    await tester.enterText(
+        find
+            .descendant(
+                of: find.byType(AlertDialog), matching: find.byType(TextField))
+            .first,
+        '新卡标题');
     await tester.tap(find.text('建卡'));
     await tester.pumpAndSettle();
     expect(api.createdFleet?['title'], '新卡标题');
@@ -1556,6 +1561,11 @@ void main() {
     expect(
         runStatusLabel('needs_approval', currentStepStatus: 'awaiting_review'),
         '等待复核');
+    expect(runStatusLabel('paused', statusReason: '已暂停'), '已暂停');
+    expect(
+        runStatusLabel('paused',
+            statusReason: '第 1 步「做」已转人工处理'),
+        '已转人工');
   });
 
   test('WorkflowStepDef parses budget_guard.paid (#lc3st2)', () {
