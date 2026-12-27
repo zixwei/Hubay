@@ -328,6 +328,36 @@ class SharedGateBypassTest(unittest.TestCase):
         if exc is not None:
             self.assertNotIn("疑似含有密钥", str(exc))
 
+    def test_parity_embedded_secret_rejected(self):
+        # wuse B-SHARED-PARITY pins: even AND odd binary prefix,
+        # utf-16 secret with a pad byte (either end).
+        payload = f'api_key = "{self.SECRET}"\n'
+        cases = (
+            ("even.bin", b"\x89PNG\x00\xff\x01" + payload.encode()),
+            ("odd.bin", b"\x89PNG\x00\xff" + payload.encode()),
+            ("pad-end.env", payload.encode("utf-16") + b"\x00"),
+            ("pad-start.env", b"\x00" + payload.encode("utf-16")),
+            ("pad32.env", payload.encode("utf-32") + b"\x00"),
+        )
+        for name, data in cases:
+            exc, temp = self._finalize(
+                name, "application/octet-stream", data)
+            self.assertIsNotNone(exc, name)
+            self.assertIn("疑似含有密钥", str(exc), name)
+            self.assertNotIn(self.SECRET, str(exc), name)
+            self.assertFalse(temp.exists(), name)
+
+    def test_read_error_fails_closed(self):
+        from app import shared_files
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        missing = Path(tmp.name) / "gone.tmp"
+        with self.assertRaises(shared_files.FileLibraryError):
+            shared_files.finalize_upload(
+                {"tenant_id": "t-gate", "auth_kind": "tenant"},
+                "notes.env", "application/octet-stream",
+                missing, 10, "0" * 64)
+
     def test_utf16_and_binary_embedded_secret_rejected(self):
         payload = f'api_key = "{self.SECRET}"\n'
         for name, data in (

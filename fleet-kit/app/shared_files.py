@@ -257,24 +257,37 @@ def finalize_upload(auth, name, content_type, temp_path, size, sha256,
         with open(temp_path, "rb") as fh:
             raw = fh.read(config.FILE_MAX_BYTES + 1)
     except OSError:
-        raw = b""
-    text = None
-    for encoding in ("utf-8", "utf-16", "utf-32"):
-        try:
-            text = raw.decode(encoding)
-            break
-        except (UnicodeDecodeError, UnicodeError):
-            continue
-    if text is None and raw:
-        # True binary: still scan the latin-1 view so an ASCII
-        # secret appended to / embedded in binary bytes is caught;
-        # random binary does not form assignment shapes.
-        text = "".join(
-            chr(b) if 32 <= b < 127 or b in (9, 10, 13) else " "
-            for b in raw)
-    if text is not None:
+        # Fail closed (wuse B-SHARED-PARITY): an unreadable temp
+        # must not scan clean and proceed to insert/rename.
+        Path(temp_path).unlink(missing_ok=True)
+        raise FileLibraryError(500, "文件保存失败, 请重试") from None
+    # Scan the UNION of all views unconditionally (wuse
+    # B-SHARED-PARITY): picking the first successful decode let
+    # UTF-16 gibberish hide an ASCII secret in even-length
+    # binary. ASCII view always runs; utf-16/32 views run at
+    # every byte offset so a pad byte cannot hide a wide-char
+    # secret either. Reject on any hit.
+    views = ["".join(
+        chr(b) if 32 <= b < 127 or b in (9, 10, 13) else " "
+        for b in raw)]
+    try:
+        views.append(raw.decode("utf-8"))
+    except (UnicodeDecodeError, UnicodeError):
+        pass
+    for encoding, width in (("utf-16-le", 2), ("utf-16-be", 2),
+                            ("utf-32-le", 4), ("utf-32-be", 4)):
+        for offset in range(width):
+            chunk = raw[offset:]
+            chunk = chunk[:len(chunk) // width * width]
+            if not chunk:
+                continue
+            try:
+                views.append(chunk.decode(encoding))
+            except (UnicodeDecodeError, UnicodeError):
+                continue
+    if raw:
         from app.secret_scan import scan_text
-        hits = scan_text(text)
+        hits = [h for view in views for h in scan_text(view)]
         if hits:
             Path(temp_path).unlink(missing_ok=True)
             kinds = ", ".join(sorted({h[0] for h in hits}))
