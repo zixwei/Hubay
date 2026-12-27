@@ -7,7 +7,7 @@ OAuth, 公测用户自带账号, 不共享密钥, 不以任何单个用户账号
 
 实现口径 (与已落地的连接器目录机制一致, 第一批实现线为
 PR #317 的 Flutter 目录条目, 本文件只作官方出处与护栏记录,
-不另设凭据通道): 密钥只存用户本机安全存储
+不另设凭据通道): 本文件五家密钥只存用户本机安全存储 (例外: A类四家 Google Workspace/Gmail/YouTube/Notion 走 Hub 后端, 见 docs/oauth-plan.md)
 (flutter_secure_storage, Windows 上走 DPAPI), 不发 Hub,
 不进 agent 运行环境,
 不进日志, 不回显。同一连接器可加第二个账号, 每账号独立条目、
