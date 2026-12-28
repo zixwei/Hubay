@@ -486,3 +486,117 @@ def test_non_retryable_never_retries():
     assert result["errors"][0]["code"] == "fcm_auth_error"
     assert "retry_scheduled" not in result["errors"][0]
     assert delays == []
+
+
+def test_token_exchange_transient_retryable_then_succeeds():
+    """B-TOKEN-EXCHANGE-RETRY: token_uri 429/5xx is fcm_retryable,
+    dispatcher schedules a retry that then succeeds."""
+    _register_device()
+    for status in (429, 503):
+        opener = FakeOpener([(status, {"error": "temporarily"})])
+        with pytest.raises(push_sender.PushProviderError) as exc:
+            make_sender(opener).send(
+                DEVICE_TOKEN, PAYLOAD, tenant_id="tenant-a")
+        assert exc.value.code == "fcm_retryable"
+    opener = FakeOpener([(503, {"error": "temporarily"}),
+                         token_ok(), (200, {"name": "x"})])
+    now = [1000.0]
+    dispatcher = push_sender.PushDispatcher(
+        sender=make_sender(opener), clock=lambda: now[0],
+        timer_factory=FakeTimer([]))
+    result = dispatcher.notify("tenant-a", "owner", "message")
+    assert result["errors"][0]["code"] == "fcm_retryable"
+    assert result["errors"][0]["retry_scheduled"] is True
+    now[0] += 61
+    assert dispatcher.flush_due()[0]["sent"] == 1
+
+
+def test_token_exchange_400_never_retries():
+    _register_device()
+    opener = FakeOpener([(400, {"error": "invalid_grant"})])
+    delays = []
+    dispatcher = push_sender.PushDispatcher(
+        sender=make_sender(opener), timer_factory=FakeTimer(delays))
+    result = dispatcher.notify("tenant-a", "owner", "message")
+    assert result["errors"][0]["code"] == "fcm_auth_error"
+    assert "retry_scheduled" not in result["errors"][0]
+    assert delays == []
+    assert dispatcher._retries == {}
+
+
+def test_retry_queue_dedupe_newer_supersedes_older():
+    """B-RETRY-QUEUE-DEDUPE-STALE: repeated notify while a retry
+    chain is pending keeps one chain; the newer payload wins."""
+    _register_device()
+    opener = FakeOpener([token_ok(),
+                         fcm_error(503, "UNAVAILABLE"),
+                         fcm_error(503, "UNAVAILABLE"),
+                         (200, {"name": "x"})])
+    now = [1000.0]
+    dispatcher = push_sender.PushDispatcher(
+        sender=make_sender(opener), clock=lambda: now[0],
+        timer_factory=FakeTimer([]))
+    dispatcher.notify("tenant-a", "owner", "message", task_id="t-1")
+    assert len(dispatcher._retries) == 1
+    # Past the 60s coalesce window, retry due but not yet flushed:
+    # a second notify fails again and supersedes, not overlaps.
+    now[0] += 61
+    dispatcher.notify("tenant-a", "owner", "message", task_id="t-2")
+    assert len(dispatcher._retries) == 1
+    queued = next(iter(dispatcher._retries.values()))
+    assert queued["payload"]["task_id"] == "t-2"
+    now[0] += 61
+    results = dispatcher.flush_due()
+    assert len(results) == 1
+    assert results[0]["sent"] == 1
+    assert results[0]["payload"]["task_id"] == "t-2"
+    assert dispatcher._retries == {}
+
+
+def test_retry_disabled_at_due_and_stale_dropped(monkeypatch):
+    _register_device()
+    opener = FakeOpener([token_ok(),
+                         fcm_error(503, "UNAVAILABLE")])
+    now = [1000.0]
+    dispatcher = push_sender.PushDispatcher(
+        sender=make_sender(opener), clock=lambda: now[0],
+        timer_factory=FakeTimer([]))
+    dispatcher.notify("tenant-a", "owner", "message")
+    assert len(dispatcher._retries) == 1
+    # Disabled at due time: dropped, not sent stale on re-enable.
+    monkeypatch.setattr(config, "PUSH_PLUGIN_ENABLED", False)
+    now[0] += 61
+    assert dispatcher.flush_due() == []
+    assert dispatcher._retries == {}
+    monkeypatch.setattr(config, "PUSH_PLUGIN_ENABLED", True)
+    assert dispatcher.flush_due() == []
+    assert len(opener.requests) == 2
+
+    # Stale bound: queued longer than RETRY_STALE_SECONDS drops.
+    opener = FakeOpener([token_ok(),
+                         fcm_error(503, "UNAVAILABLE")])
+    dispatcher = push_sender.PushDispatcher(
+        sender=make_sender(opener), clock=lambda: now[0],
+        timer_factory=FakeTimer([]))
+    now[0] += 3600
+    dispatcher.notify("tenant-a", "owner", "message")
+    assert len(dispatcher._retries) == 1
+    now[0] += push_sender.RETRY_STALE_SECONDS + 1
+    assert dispatcher.flush_due() == []
+    assert dispatcher._retries == {}
+    assert len(opener.requests) == 2
+
+
+def test_retry_queue_capped_oldest_evicted(monkeypatch):
+    monkeypatch.setattr(push_sender, "RETRY_QUEUE_MAX", 2)
+    now = [1000.0]
+    dispatcher = push_sender.PushDispatcher(
+        sender=push_sender.MockPushSender(), clock=lambda: now[0],
+        timer_factory=FakeTimer([]))
+    for device in ("dev-1", "dev-2", "dev-3"):
+        now[0] += 1
+        dispatcher._schedule_retry(
+            "tenant-a", "owner", device, "tok",
+            {"reason": "message", "count": "1"}, 0)
+    assert len(dispatcher._retries) == 2
+    assert ("tenant-a", "owner", "dev-1") not in dispatcher._retries

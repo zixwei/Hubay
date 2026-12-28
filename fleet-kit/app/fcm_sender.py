@@ -263,6 +263,11 @@ class FcmPushSender:
         if status != 200 or not isinstance(token, str) or not token:
             logger.warning("FCM token exchange failed tenant=%s "
                            "status=%s", tenant_id, status)
+            # B-TOKEN-EXCHANGE-RETRY: transient 429/5xx from the
+            # token endpoint is retryable like a messages:send
+            # 429/5xx; 400 invalid_grant etc stay auth errors.
+            if status == 429 or status >= 500:
+                raise PushProviderError("fcm_retryable")
             raise PushProviderError("fcm_auth_error")
         expires_in = parsed.get("expires_in")
         if isinstance(expires_in, bool) \

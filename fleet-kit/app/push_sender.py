@@ -41,13 +41,18 @@ Caliber (design hubay-firebase-plugin-design-20261228.md sections
   task/message path. Invalid reason/ids are programmer errors and
   do raise ValueError before any state changes.
 - Retry (pre-review decision 3, wuse B-TTL-COLLAPSE-RETRY):
-  transient provider failures (fcm_retryable 429/5xx,
-  fcm_network_error) retry per device, max 2 retries after 60s
-  then 300s, non-blocking: the retry is queued and a daemon
-  Timer (or an explicit flush_due()) fires it. Config/auth/
-  dead-token errors never retry. A retry re-checks the token row
-  still exists with the same token; UNREGISTERED on a retry
-  still deletes the row.
+  transient provider failures (fcm_retryable 429/5xx incl.
+  token-exchange 429/5xx, fcm_network_error) retry per device,
+  max 2 retries after 60s then 300s, non-blocking: the retry is
+  queued and a daemon Timer (or an explicit flush_due()) fires
+  it. Config/auth/dead-token errors never retry. A retry
+  re-checks the token row still exists with the same token;
+  UNREGISTERED on a retry still deletes the row. One queued
+  retry per (tenant, user, device): a newer payload supersedes
+  the older chain without resetting the attempt bound, retries
+  older than RETRY_STALE_SECONDS or queued while the plugin is
+  disabled at due time are dropped, and the queue is capped at
+  RETRY_QUEUE_MAX (oldest evicted).
 """
 from __future__ import annotations
 
@@ -82,6 +87,14 @@ DEAD_TOKEN_CODES = frozenset({"UNREGISTERED", "INVALID_ARGUMENT"})
 # 429/5xx and network failures. Everything else is final.
 RETRYABLE_CODES = frozenset({"fcm_retryable", "fcm_network_error"})
 RETRY_DELAYS_SECONDS = (60, 300)  # retry 1 after 60s, retry 2 after 300s
+# B-RETRY-QUEUE-DEDUPE-STALE: one queued retry per
+# (tenant, user, device); a newer payload supersedes the older
+# queued one (attempt never resets below the superseded chain's
+# attempt, so the max-2 bound holds). Retries older than the
+# stale bound are dropped instead of sent with a fresh TTL, and
+# the queue is capped (oldest queued evicted first).
+RETRY_STALE_SECONDS = 900
+RETRY_QUEUE_MAX = 1000
 
 _MAX_DEVICE_ID = 128
 _MAX_TOKEN = 4096
@@ -400,9 +413,12 @@ class PushDispatcher:
         self._lock = threading.Lock()
         self._last_sent: dict[tuple, float] = {}
         self._pending: dict[tuple, dict] = {}
-        # Queued transient-failure retries (decision 3): dicts with
-        # tenant/user/device/token/payload/attempt/due.
-        self._retries: list[dict] = []
+        # Queued transient-failure retries (decision 3), keyed by
+        # (tenant, user, device) so a newer payload supersedes an
+        # older queued chain for the same device instead of
+        # overlapping it: values carry token/payload/attempt/due/
+        # queued_at.
+        self._retries: dict[tuple, dict] = {}
 
     @staticmethod
     def _daemon_timer(delay, fn):
@@ -485,6 +501,10 @@ class PushDispatcher:
     def flush_due(self) -> list[dict]:
         """Send due coalesced dispatches and due retries."""
         if not enabled():
+            # Disabled at due time: queued retries are dropped,
+            # not held indefinitely and sent stale on re-enable.
+            with self._lock:
+                self._retries.clear()
             return []
         now = self._clock()
         due = []
@@ -495,9 +515,15 @@ class PushDispatcher:
                     due.append((key, payload))
                     del self._pending[key]
                     self._last_sent[key] = now
-            retries = [r for r in self._retries if r["due"] <= now]
-            self._retries = [r for r in self._retries
-                             if r["due"] > now]
+            # Stale bound checked at due time: an old retry is
+            # dropped, never sent with a fresh 1h TTL.
+            retries = []
+            for key, retry in list(self._retries.items()):
+                if now - retry["queued_at"] > RETRY_STALE_SECONDS:
+                    del self._retries[key]
+                elif retry["due"] <= now:
+                    retries.append(retry)
+                    del self._retries[key]
         results = [self._dispatch(tenant_id, user_id, payload)
                    for (tenant_id, user_id), payload in due]
         for retry in retries:
@@ -509,26 +535,45 @@ class PushDispatcher:
         return results
 
     def _schedule_retry(self, tenant_id, user_id, device_id, token,
-                        payload, attempt) -> bool:
-        """Queue retry attempt+1 (max len(RETRY_DELAYS)); False when
-        retries are exhausted. Non-blocking: a daemon Timer fires
-        flush_due after the backoff; flush_due() also picks it up.
+                        payload, attempt) -> int | bool:
+        """Queue the next retry (max len(RETRY_DELAYS)); returns
+        the scheduled attempt number, False when retries are
+        exhausted. Non-blocking: a daemon Timer fires flush_due
+        after the backoff; flush_due() also picks it up.
         """
         if attempt >= len(RETRY_DELAYS_SECONDS):
             return False
-        delay = RETRY_DELAYS_SECONDS[attempt]
+        scheduled = attempt + 1
+        now = self._clock()
+        key = (tenant_id, user_id, device_id)
         with self._lock:
-            self._retries.append({
+            existing = self._retries.get(key)
+            if existing is not None:
+                # Newer payload supersedes the older queued chain
+                # (single chain per device); attempt keeps the
+                # higher of the two so superseding cannot reset
+                # the max-2 retry bound.
+                scheduled = max(scheduled, existing["attempt"])
+                if scheduled > len(RETRY_DELAYS_SECONDS):
+                    del self._retries[key]
+                    return False
+            elif len(self._retries) >= RETRY_QUEUE_MAX:
+                oldest = min(self._retries,
+                             key=lambda k: self._retries[k]
+                             ["queued_at"])
+                del self._retries[oldest]
+            delay = RETRY_DELAYS_SECONDS[scheduled - 1]
+            self._retries[key] = {
                 "tenant_id": tenant_id, "user_id": user_id,
                 "device_id": device_id, "token": token,
-                "payload": dict(payload), "attempt": attempt + 1,
-                "due": self._clock() + delay})
+                "payload": dict(payload), "attempt": scheduled,
+                "due": now + delay, "queued_at": now}
         try:
             self._timer_factory(delay, self.flush_due).start()
         except Exception:  # noqa: BLE001 -- flush_due still picks up
             logger.exception("push retry timer failed tenant=%s",
                              tenant_id)
-        return True
+        return scheduled
 
     def _dispatch(self, tenant_id: str, user_id: str,
                   payload: dict, *, only_device: str | None = None,
@@ -558,20 +603,25 @@ class PushDispatcher:
                 else:
                     self.sender.send(token, payload)
                 sent += 1
+                # A newer successful dispatch supersedes any older
+                # queued retry for this device.
+                with self._lock:
+                    self._retries.pop(
+                        (tenant_id, user_id, device_id), None)
             except PushProviderError as exc:
                 if handle_provider_feedback(tenant_id, device_id,
                                             exc.code, token=token):
                     errors.append({"device_id": device_id,
                                    "code": exc.code,
                                    "token_deleted": True})
-                elif exc.code in RETRYABLE_CODES and \
-                        self._schedule_retry(
+                elif exc.code in RETRYABLE_CODES and (
+                        scheduled := self._schedule_retry(
                             tenant_id, user_id, device_id, token,
-                            payload, attempt):
+                            payload, attempt)):
                     errors.append({"device_id": device_id,
                                    "code": exc.code,
                                    "retry_scheduled": True,
-                                   "attempt": attempt + 1})
+                                   "attempt": scheduled})
                 else:
                     errors.append({"device_id": device_id,
                                    "code": exc.code})
