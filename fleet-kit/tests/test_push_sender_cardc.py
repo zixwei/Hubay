@@ -312,11 +312,11 @@ def test_notify_after_window_merges_pending_without_flush(enabled):
     # Past the window, notify arrives before flush_due(): the
     # coalesced pending must merge into this dispatch, not vanish.
     clock[0] += 41
-    result = dispatcher.notify("tenant-a", "owner", "approval",
+    result = dispatcher.notify("tenant-a", "owner", "fleet_urgent",
                                task_id="t4")
     assert result["status"] == "sent" and result["sent"] == 1
     assert len(dispatcher.sender.sent) == 2
     payload = dispatcher.sender.sent[1]["payload"]
-    assert payload == {"reason": "approval", "count": "4",
+    assert payload == {"reason": "fleet_urgent", "count": "4",
                        "task_id": "t4"}
     assert dispatcher.flush_due() == []
