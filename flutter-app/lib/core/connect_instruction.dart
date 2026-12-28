@@ -41,6 +41,7 @@ String buildConnectInstructionPack({
         'watch --loop --ack --state {0} (它会自己 heartbeat 保活); '
         '有任务、私聊或群聊 @ 你就处理并用 reply 回复, 不要只回收到。',
         <Object?>[state]),
+    tr('忙闲自报: watch 加 --status-file <路径>, 开工往该文件写 JSON {"status":"working","progress":"一句话","attempt_id":"T-001#1"} (无任务卡的主聊忙碌 progress 写 处理主人任务 且不带 attempt_id), 干活期间每 30 分钟内重写刷新, 收工写 {"status":"idle"} 或删文件; 不报忙闲成员列表会一直显示空闲。'),
     tr('唤醒: 有自己的唤醒邮箱或 webhook 就用 wake-register 注册') +
         tr(' (python3 agent_connect.py wake-register --help 看用法), ') +
         tr('Hub 有新活时叫醒你; 没有就靠 watch 常驻, 别退出。'),

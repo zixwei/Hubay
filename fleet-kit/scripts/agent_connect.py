@@ -59,6 +59,7 @@ Commands:
   ledger <task_id> [--fleet]         one task ledger chain (dispatch ->
                                      claim -> deliver -> accept/rework + ack)
   watch [--wait 25] [--since CURSOR] [--ack] [--loop]
+        [--status-file PATH] [--status-max-age SECONDS]
                                      long-poll: hang one connection until
                                      my next deliveries land (urgent +
                                      normal merged) or wait times out
@@ -407,7 +408,8 @@ def cmd_redeem(args) -> int:
         try:
             return cmd_watch(argparse.Namespace(
                 wait=25, since=0, limit=50, ack=True,
-                mark_working=False, loop=True, state=args.state))
+                mark_working=False, loop=True, state=args.state,
+                status_file=None, status_max_age=1800))
         except KeyboardInterrupt:
             print("watch stopped; 你仍是 Active, 之后跑 watch/inbox 即可")
             return 0
@@ -659,6 +661,68 @@ def _watch_sleep(seconds: float) -> None:
     time.sleep(seconds * random.uniform(0.5, 1.0))
 
 
+_STATUS_FILE_STATUSES = frozenset({"working", "blocked", "idle", "done"})
+
+
+def _read_status_file(path, max_age_seconds, now=None):
+    """Busy/idle self-report from a session-written JSON file.
+
+    {"status": "working", "progress": "one line",
+     "attempt_id": "T-001#1", "updated_at": <epoch|ISO8601>}
+    Returns a heartbeat payload dict, or None for missing / bad JSON /
+    invalid status / expired. Expiry: updated_at when present, else
+    file mtime; older than max_age_seconds (default 1800) is stale --
+    a crashed session must not keep reporting working forever, so the
+    session rewrites/touches the file while it works. Never raises:
+    keepalive must survive a broken status file.
+    """
+    from datetime import datetime
+    if not path:
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        mtime = os.path.getmtime(path)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    status = data.get("status")
+    # Normalization layer: non-str (list/dict/int/bool/null) must not
+    # reach the frozenset membership test (unhashable -> TypeError
+    # would kill the watch loop and keepalive with it).
+    if not isinstance(status, str) or status not in _STATUS_FILE_STATUSES:
+        return None
+    stamp = data.get("updated_at")
+    ts = None
+    if isinstance(stamp, (int, float)) and not isinstance(stamp, bool):
+        ts = float(stamp)
+    elif isinstance(stamp, str) and stamp.strip():
+        try:
+            ts = datetime.fromisoformat(
+                stamp.strip().replace("Z", "+00:00")).timestamp()
+        except (ValueError, OverflowError, OSError):
+            ts = None
+    current = time.time() if now is None else now
+    # Non-finite (NaN/Infinity) or far-future updated_at must not
+    # defeat expiry: fall back to file mtime, which then decides.
+    # Small clock skew (5 min) is tolerated.
+    import math
+    if ts is None or not math.isfinite(ts) or ts > current + 300:
+        ts = mtime
+    if max_age_seconds and max_age_seconds > 0 \
+            and current - ts > max_age_seconds:
+        return None
+    progress = data.get("progress")
+    payload = {"status": status,
+               "progress": progress[:500] if isinstance(progress, str) else ""}
+    attempt = data.get("attempt_id")
+    if isinstance(attempt, str) and re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}#[0-9]{1,6}", attempt):
+        payload["attempt_id"] = attempt
+    return payload
+
+
 def cmd_watch(args) -> int:
     """One long-poll hang (or --loop forever): the Hub holds the request
     until deliveries land or `wait` seconds pass empty, so an idle agent
@@ -681,6 +745,22 @@ def cmd_watch(args) -> int:
     # is still unacked must not overwrite (lose) the first episode.
     pending_recoveries = []
     disconnected_since = None
+    # Last busy status actually sent from --status-file; when the file
+    # vanishes/expires after working|blocked, send idle once so the
+    # member flips back promptly instead of waiting out freshness.
+    last_status_sent = [None]
+
+    def status_payload():
+        payload = _read_status_file(
+            getattr(args, "status_file", None),
+            getattr(args, "status_max_age", 1800))
+        if payload is not None:
+            last_status_sent[0] = payload["status"]
+            return payload
+        if last_status_sent[0] in ("working", "blocked"):
+            last_status_sent[0] = "idle"
+            return {"status": "idle", "progress": ""}
+        return {}
 
     def flush_heartbeats():
         """Best-effort heartbeat; pending recoveries first, in order.
@@ -691,12 +771,26 @@ def cmd_watch(args) -> int:
         """
         q_aid = urllib.parse.quote(AGENT_ID, safe="")
         if not pending_recoveries:
-            request("POST", f"/agents/{q_aid}/heartbeat", {})
+            payload = status_payload()
+            hb_status, _ = request(
+                "POST", f"/agents/{q_aid}/heartbeat", payload)
+            if payload.get("status") and hb_status in (400, 404, 409):
+                # A rejected status (e.g. expired attempt) must never
+                # couple into keepalive: retry bare once.
+                request("POST", f"/agents/{q_aid}/heartbeat", {})
             return
         while pending_recoveries:
+            merged = {**pending_recoveries[0], **status_payload()}
             hb_status, _ = request(
-                "POST", f"/agents/{q_aid}/heartbeat",
-                pending_recoveries[0])
+                "POST", f"/agents/{q_aid}/heartbeat", merged)
+            if merged.get("status") and hb_status in (400, 404, 409):
+                # Status rejected: retry the recovery ack without it
+                # so pending/batched wakes are not blocked behind a
+                # stale status file.
+                hb_status, _ = request(
+                    "POST", f"/agents/{q_aid}/heartbeat",
+                    {k: v for k, v in pending_recoveries[0].items()
+                     if k not in ("status", "progress", "attempt_id")})
             if 200 <= hb_status < 300:
                 pending_recoveries.pop(0)
             else:
@@ -1827,6 +1921,14 @@ def main(argv=None) -> int:
                    help="transition newly delivered submitted tasks to working immediately")
     p.add_argument("--loop", action="store_true",
                    help="re-hang forever, one JSON batch per line")
+    p.add_argument("--status-file", default=None,
+                   help="JSON file the session writes {status, progress, "
+                        "attempt_id, updated_at}; each keepalive reports "
+                        "it so the member shows working/blocked/idle "
+                        "truthfully (missing/bad/expired = keepalive only)")
+    p.add_argument("--status-max-age", type=float, default=1800,
+                   help="status-file expiry seconds (default 1800; "
+                        "session rewrites/touches while working)")
     p.set_defaults(fn=cmd_watch)
     p = sub.add_parser("messages", parents=[common],
                        help="read one task's messages")
