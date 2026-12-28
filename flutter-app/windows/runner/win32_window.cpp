@@ -383,3 +383,135 @@ void Win32Window::ApplyFrameTheme() {
   DwmSetWindowAttribute(window_handle_, DWMWA_CAPTION_COLOR, &border_color,
                         sizeof(border_color));
 }
+
+void Win32Window::SetFullScreen(bool fullscreen) {
+  fullscreen_ = fullscreen;
+}
+
+namespace {
+
+// Work area + full monitor rect for the monitor nearest |point| (or the
+// window when |point| is null). Returns false when monitor info is
+// unavailable, in which case clamping stands down.
+bool MonitorRects(HWND window, const POINT* point, RECT* work,
+                  RECT* monitor) {
+  HMONITOR handle =
+      point != nullptr
+          ? MonitorFromPoint(*point, MONITOR_DEFAULTTONEAREST)
+          : MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+  if (handle == nullptr) {
+    return false;
+  }
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  if (!GetMonitorInfo(handle, &info)) {
+    return false;
+  }
+  *work = info.rcWork;
+  *monitor = info.rcMonitor;
+  return true;
+}
+
+}  // namespace
+
+bool Win32Window::HandleWorkAreaMessage(HWND window, UINT message,
+                                        WPARAM wparam, LPARAM lparam,
+                                        LRESULT* result) {
+  if (fullscreen_) {
+    return false;
+  }
+  if (message == WM_GETMINMAXINFO) {
+    RECT work{};
+    RECT monitor{};
+    if (!MonitorRects(window, nullptr, &work, &monitor)) {
+      return false;
+    }
+    auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
+    const LONG work_width = work.right - work.left;
+    const LONG work_height = work.bottom - work.top;
+    // Maximize stops at the work area on every taskbar side: rcWork is
+    // already inset on whichever edge holds the taskbar.
+    info->ptMaxPosition = {work.left - monitor.left,
+                           work.top - monitor.top};
+    info->ptMaxSize = {work_width, work_height};
+    info->ptMaxTrackSize = {work_width, work_height};
+    // Intercepting before the plugins means preserving the Dart
+    // minimumSize (1120x630 logical) ourselves, in physical pixels,
+    // and never above the work area on small/high-DPI screens.
+    const UINT dpi = GetDpiForWindow(window);
+    const LONG min_width = static_cast<LONG>(1120.0 * dpi / 96.0 + 0.5);
+    const LONG min_height = static_cast<LONG>(630.0 * dpi / 96.0 + 0.5);
+    info->ptMinTrackSize = {min_width < work_width ? min_width : work_width,
+                            min_height < work_height ? min_height
+                                                      : work_height};
+    *result = 0;
+    return true;
+  }
+  if (message == WM_MOVING || message == WM_SIZING) {
+    auto* rect = reinterpret_cast<RECT*>(lparam);
+    const POINT center = {(rect->left + rect->right) / 2,
+                          (rect->top + rect->bottom) / 2};
+    RECT work{};
+    RECT monitor{};
+    if (!MonitorRects(window, &center, &work, &monitor)) {
+      return false;
+    }
+    // Clamp only the taskbar edge(s): an edge is a taskbar edge when
+    // the work area is inset from the monitor there. Other edges stay
+    // free so the window can still straddle monitors. Auto-hide
+    // taskbars report rcWork covering the strip, so no clamp applies
+    // there this round (known limitation, UNKNOWN on real hardware).
+    const bool taskbar_bottom = work.bottom < monitor.bottom;
+    const bool taskbar_top = work.top > monitor.top;
+    const bool taskbar_left = work.left > monitor.left;
+    const bool taskbar_right = work.right < monitor.right;
+    if (message == WM_MOVING) {
+      const LONG width = rect->right - rect->left;
+      const LONG height = rect->bottom - rect->top;
+      if (taskbar_bottom && rect->bottom > work.bottom) {
+        rect->bottom = work.bottom;
+        rect->top = rect->bottom - height;
+      }
+      if (taskbar_top && rect->top < work.top) {
+        rect->top = work.top;
+        rect->bottom = rect->top + height;
+      }
+      if (taskbar_left && rect->left < work.left) {
+        rect->left = work.left;
+        rect->right = rect->left + width;
+      }
+      if (taskbar_right && rect->right > work.right) {
+        rect->right = work.right;
+        rect->left = rect->right - width;
+      }
+    } else {
+      const bool sizing_bottom = wparam == WMSZ_BOTTOM ||
+                                 wparam == WMSZ_BOTTOMLEFT ||
+                                 wparam == WMSZ_BOTTOMRIGHT;
+      const bool sizing_top = wparam == WMSZ_TOP ||
+                              wparam == WMSZ_TOPLEFT ||
+                              wparam == WMSZ_TOPRIGHT;
+      const bool sizing_left = wparam == WMSZ_LEFT ||
+                               wparam == WMSZ_TOPLEFT ||
+                               wparam == WMSZ_BOTTOMLEFT;
+      const bool sizing_right = wparam == WMSZ_RIGHT ||
+                                wparam == WMSZ_TOPRIGHT ||
+                                wparam == WMSZ_BOTTOMRIGHT;
+      if (taskbar_bottom && sizing_bottom && rect->bottom > work.bottom) {
+        rect->bottom = work.bottom;
+      }
+      if (taskbar_top && sizing_top && rect->top < work.top) {
+        rect->top = work.top;
+      }
+      if (taskbar_left && sizing_left && rect->left < work.left) {
+        rect->left = work.left;
+      }
+      if (taskbar_right && sizing_right && rect->right > work.right) {
+        rect->right = work.right;
+      }
+    }
+    *result = TRUE;
+    return true;
+  }
+  return false;
+}

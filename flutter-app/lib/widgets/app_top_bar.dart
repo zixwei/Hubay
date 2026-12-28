@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../theme/app_theme.dart';
@@ -301,7 +302,13 @@ class _WindowToggleButtonsState extends State<_WindowToggleButtons> {
 
   Future<void> _toggleFull() async {
     try {
-      await windowManager.setFullScreen(!await windowManager.isFullScreen());
+      final bool next = !await windowManager.isFullScreen();
+      // Tell the native work-area clamp before toggling (#zw471a).
+      try {
+        await const MethodChannel('octopus/window_frame')
+            .invokeMethod<void>('setFullScreen', next);
+      } catch (_) {}
+      await windowManager.setFullScreen(next);
     } catch (_) {}
     await _sync();
   }

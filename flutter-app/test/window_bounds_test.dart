@@ -121,6 +121,16 @@ void main() {
       );
     });
 
+    // #zw471a 验收 3: 存档底边压进任务栏 (全高 1080) 重启钳回工作区。
+    test('超大 bounds 底边超工作区重启钳回任务栏上方', () {
+      const WindowBounds bounds =
+          WindowBounds(rect: Rect.fromLTWH(0, 0, 1920, 1080));
+      final WindowBounds? clamped =
+          bounds.clampToVisibleAreas(<Rect>[primary]);
+      expect(clamped?.rect, primary);
+      expect(clamped!.rect.bottom, lessThanOrEqualTo(primary.bottom));
+    });
+
     test('拿不到显示器信息回退 null (默认居中), 不冒屏外险', () {
       const WindowBounds bounds =
           WindowBounds(rect: Rect.fromLTWH(2100, 100, 1280, 720));

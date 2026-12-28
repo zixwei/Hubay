@@ -2075,8 +2075,14 @@ class _MainShellState extends ConsumerState<MainShell> {
             control: true, shift: true): () => _cycleNav(-1),
         const SingleActivator(LogicalKeyboardKey.f11): () async {
           try {
-            await windowManager
-                .setFullScreen(!await windowManager.isFullScreen());
+            final bool next = !await windowManager.isFullScreen();
+            // Tell the native clamp before toggling so fullscreen is
+            // never clamped to the work area (#zw471a).
+            try {
+              await _windowFrameChannel.invokeMethod<void>(
+                  'setFullScreen', next);
+            } catch (_) {}
+            await windowManager.setFullScreen(next);
           } catch (_) {}
         },
       },

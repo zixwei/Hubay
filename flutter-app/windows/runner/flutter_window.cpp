@@ -37,6 +37,10 @@ bool FlutterWindow::OnCreate() {
           const bool* dark = std::get_if<bool>(call.arguments());
           SetDarkFrame(dark == nullptr || *dark);
           result->Success();
+        } else if (call.method_name() == "setFullScreen") {
+          const bool* fullscreen = std::get_if<bool>(call.arguments());
+          SetFullScreen(fullscreen != nullptr && *fullscreen);
+          result->Success();
         } else {
           result->NotImplemented();
         }
@@ -68,6 +72,18 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // Work-area clamp runs before the plugin delegates: a plugin
+  // consuming WM_GETMINMAXINFO/WM_MOVING/WM_SIZING would otherwise
+  // make the clamp dead code (#zw471a, white-border lesson).
+  if (message == WM_GETMINMAXINFO || message == WM_MOVING ||
+      message == WM_SIZING) {
+    LRESULT clamp_result = 0;
+    if (HandleWorkAreaMessage(hwnd, message, wparam, lparam,
+                              &clamp_result)) {
+      return clamp_result;
+    }
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
