@@ -21,6 +21,17 @@ Real sender behind the card C seam (app/push_sender.py). Caliber:
 - Data-only message: {"message": {"token": ..., "data": {...}}}
   with data restricted to reason/count/task_id/group_id string
   values (card C payload). No notification title/body ever.
+  Pre-review decision 3: TTL 1h and collapse_key=reason+task_id on
+  every platform block (android ttl/collapse_key, apns
+  expiration/collapse-id, webpush TTL header), so a stale push
+  expires instead of landing weeks later (FCM default TTL).
+  Transient 429/5xx/network retry (max 2, 60s/300s) lives in the
+  dispatcher (app/push_sender.py), non-blocking.
+- The FCM endpoint must be https (wuse B-ENDPOINT-HTTP): it is
+  env-overridable and check_outbound_url allows http on a public
+  host, which would send the OAuth Bearer token in cleartext.
+  Non-https (or userinfo-bearing) endpoint -> refused before any
+  network I/O, fail-closed, non-retryable.
 - Every outbound URL (token_uri and the FCM endpoint) passes
   app/outbound.check_outbound_url (strict) and is opened through
   open_no_redirect, so a 3xx never forwards the Authorization
@@ -42,7 +53,9 @@ from __future__ import annotations
 
 import base64
 import json
+import hashlib
 import logging
+import re
 import threading
 import time
 import urllib.error
@@ -60,6 +73,8 @@ FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 _DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
 _DATA_KEYS = frozenset({"reason", "count", "task_id", "group_id"})
 _MAX_RESPONSE_BYTES = 64 * 1024
+TTL_SECONDS = 3600
+_PROJECT_ID_RE = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
 
 
 def _b64url(raw: bytes) -> str:
@@ -100,8 +115,8 @@ def load_service_account(tenant_id: str | None) -> dict | None:
         return None
     if not isinstance(key, str) or "PRIVATE KEY" not in key:
         return None
-    if not isinstance(project, str) or not project.strip() \
-            or any(c.isspace() or c in "/?#" for c in project):
+    if not isinstance(project, str) \
+            or not _PROJECT_ID_RE.match(project.strip()):
         return None
     token_uri = data.get("token_uri") or _DEFAULT_TOKEN_URI
     if not isinstance(token_uri, str) \
@@ -174,6 +189,19 @@ class FcmPushSender:
         with self._lock:
             self._tokens.clear()
 
+    @staticmethod
+    def _require_https(url: str) -> None:
+        """B-ENDPOINT-HTTP: Bearer/JWT only ever over https.
+
+        Scheme compared case-insensitively after strip; userinfo
+        refused (credential-in-URL confusion). Raises the
+        non-retryable fail-closed code before any network I/O.
+        """
+        parts = urllib.parse.urlsplit(url.strip())
+        if parts.scheme.lower() != "https" or not parts.netloc \
+                or parts.username or parts.password:
+            raise PushProviderError("fcm_endpoint_not_https")
+
     # -- HTTP plumbing -------------------------------------------------
     def _post(self, url: str, body: bytes, headers: dict) -> tuple:
         """POST via the no-redirect opener; returns (status, json).
@@ -182,6 +210,7 @@ class FcmPushSender:
         Network failures raise PushProviderError("fcm_network_error").
         The response body is parsed but never logged.
         """
+        self._require_https(url)
         try:
             check_outbound_url(url, purpose="push_fcm",
                                resolver=self._resolver)
@@ -240,6 +269,7 @@ class FcmPushSender:
                 or not isinstance(expires_in, (int, float)) \
                 or expires_in <= 0:
             expires_in = 3600
+        expires_in = min(float(expires_in), 3600.0)
         with self._lock:
             self._tokens[tenant_id] = (
                 token, now + float(expires_in), account["project_id"])
@@ -257,14 +287,17 @@ class FcmPushSender:
             # Programmer error upstream; refuse rather than let a
             # body/title field ride along to Google.
             raise PushProviderError("fcm_payload_rejected")
+        # B-ENDPOINT-HTTP: refuse before credential load / token
+        # exchange / any network, so the Bearer can never ride http.
+        self._require_https(self.endpoint)
         account = self._loader(tenant_id) if tenant_id else None
         if account is None:
             # Fail-closed, zero network I/O (card D caliber).
             raise PushProviderError("fcm_credential_missing")
         url = (f"{self.endpoint}/v1/projects/"
                f"{account['project_id']}/messages:send")
-        body = json.dumps({"message": {
-            "token": token, "data": dict(payload)}}).encode("utf-8")
+        body = json.dumps({"message": self._message(
+            token, payload)}).encode("utf-8")
         for attempt in (0, 1):
             access = self._access_token(
                 tenant_id, account, force_refresh=attempt == 1)
@@ -288,6 +321,31 @@ class FcmPushSender:
                            token_tail_hash(token), status, code)
             raise PushProviderError(code)
         raise PushProviderError("fcm_auth_error")  # unreachable
+
+    def _message(self, token: str, payload: dict) -> dict:
+        """Data-only message + decision-3 TTL/collapse per platform.
+
+        collapse_key = reason+task_id (reason alone without a task);
+        apns-collapse-id caps at 64 bytes, so an over-long key is
+        hashed (identity preserved, length bounded) for all blocks.
+        """
+        collapse = payload.get("reason", "")
+        if payload.get("task_id"):
+            collapse = f"{collapse}:{payload['task_id']}"
+        if len(collapse.encode("utf-8")) > 64:
+            collapse = hashlib.sha256(
+                collapse.encode("utf-8")).hexdigest()[:64]
+        return {
+            "token": token,
+            "data": dict(payload),
+            "android": {"ttl": f"{TTL_SECONDS}s",
+                        "collapse_key": collapse},
+            "apns": {"headers": {
+                "apns-expiration": str(
+                    int(self._clock()) + TTL_SECONDS),
+                "apns-collapse-id": collapse}},
+            "webpush": {"headers": {"TTL": str(TTL_SECONDS)}},
+        }
 
     @staticmethod
     def _error_code(status: int, parsed: dict) -> str:

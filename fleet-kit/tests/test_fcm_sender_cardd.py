@@ -199,8 +199,17 @@ def test_send_data_only_and_token_cache(caplog):
         "hubay-349b5/messages:send")
     assert first.headers["Authorization"] == "Bearer ya29.test"
     body = json.loads(first.data)
-    assert body == {"message": {"token": DEVICE_TOKEN,
-                                "data": PAYLOAD}}
+    message = body["message"]
+    assert message["token"] == DEVICE_TOKEN
+    assert message["data"] == PAYLOAD
+    # Decision 3: TTL 1h + collapse reason:task_id, every platform.
+    assert message["android"] == {
+        "ttl": "3600s", "collapse_key": "message:t-1"}
+    assert message["webpush"] == {"headers": {"TTL": "3600"}}
+    apns = message["apns"]["headers"]
+    assert apns["apns-collapse-id"] == "message:t-1"
+    assert abs(int(apns["apns-expiration"])
+               - (__import__("time").time() + 3600)) < 120
     assert "notification" not in json.dumps(body)
     # Token / credential / access token never logged or returned.
     assert DEVICE_TOKEN not in caplog.text
@@ -348,3 +357,132 @@ def test_status_endpoint_honest_no_credential():
     assert body["sender"] == "fcm"
     assert body["credential_configured"] is False
     assert "private_key" not in json.dumps(body)
+
+
+# -- wuse FAIL blockers ------------------------------------------------
+
+def test_http_endpoint_refused_zero_network():
+    """B-ENDPOINT-HTTP: http public endpoint must never carry the
+    OAuth Bearer; refused before token exchange, zero network."""
+    opener = FakeOpener([])
+    sender = fcm_sender.FcmPushSender(
+        endpoint="http://fcm.googleapis.com",
+        opener=opener, resolver=public_resolver,
+        credential_loader=lambda tenant_id: ACCOUNT)
+    with pytest.raises(push_sender.PushProviderError) as exc:
+        sender.send(DEVICE_TOKEN, PAYLOAD, tenant_id="tenant-a")
+    assert exc.value.code == "fcm_endpoint_not_https"
+    assert opener.requests == []
+    # Userinfo / scheme tricks refused the same way.
+    for bad in ("https://user:pass@fcm.googleapis.com",
+                "//fcm.googleapis.com", "ftp://fcm.googleapis.com"):
+        sender = fcm_sender.FcmPushSender(
+            endpoint=bad, opener=opener, resolver=public_resolver,
+            credential_loader=lambda tenant_id: ACCOUNT)
+        with pytest.raises(push_sender.PushProviderError) as exc:
+            sender.send(DEVICE_TOKEN, PAYLOAD, tenant_id="tenant-a")
+        assert exc.value.code == "fcm_endpoint_not_https"
+    assert opener.requests == []
+
+
+def test_collapse_without_task_and_long_task_hashed():
+    opener = FakeOpener([token_ok(), (200, {"name": "x"}),
+                         (200, {"name": "x"})])
+    sender = make_sender(opener)
+    sender.send(DEVICE_TOKEN, {"reason": "message", "count": "1"},
+                tenant_id="tenant-a")
+    body = json.loads(opener.requests[1].data)
+    assert body["message"]["android"]["collapse_key"] == "message"
+    sender.send(DEVICE_TOKEN,
+                {"reason": "message", "count": "1",
+                 "task_id": "t" * 200}, tenant_id="tenant-a")
+    body = json.loads(opener.requests[2].data)
+    collapse = body["message"]["apns"]["headers"]["apns-collapse-id"]
+    assert len(collapse.encode()) <= 64
+    assert body["message"]["android"]["collapse_key"] == collapse
+
+
+class FakeTimer:
+    def __init__(self, delays):
+        self.delays = delays
+
+    def __call__(self, delay, fn):
+        self.delays.append(delay)
+        return self
+
+    def start(self):
+        pass
+
+
+def test_retryable_retries_twice_then_drops():
+    """B-TTL-COLLAPSE-RETRY: 429/5xx retry max 2, 60s/300s,
+    non-blocking queue; third failure drops, row kept."""
+    _register_device()
+    opener = FakeOpener([token_ok(),
+                         fcm_error(503, "UNAVAILABLE"),
+                         fcm_error(429, "QUOTA_EXCEEDED"),
+                         fcm_error(503, "UNAVAILABLE")])
+    now = [1000.0]
+    delays = []
+    dispatcher = push_sender.PushDispatcher(
+        sender=make_sender(opener), clock=lambda: now[0],
+        timer_factory=FakeTimer(delays))
+    result = dispatcher.notify("tenant-a", "owner", "message")
+    assert result["errors"][0]["retry_scheduled"] is True
+    assert delays == [60]
+    # Not due yet: flush sends nothing.
+    assert dispatcher.flush_due() == []
+    now[0] += 61
+    result = dispatcher.flush_due()[0]
+    assert result["errors"][0]["retry_scheduled"] is True
+    assert result["errors"][0]["attempt"] == 2
+    assert delays == [60, 300]
+    now[0] += 301
+    result = dispatcher.flush_due()[0]
+    assert result["sent"] == 0
+    assert "retry_scheduled" not in result["errors"][0]
+    assert dispatcher.flush_due() == []
+    # Row kept throughout; 1 token exchange + 3 attempts.
+    assert len(push_sender.list_devices("tenant-a", "owner")) == 1
+    assert len(opener.requests) == 4
+
+
+def test_retry_success_and_unregistered_on_retry_deletes():
+    _register_device()
+    opener = FakeOpener([token_ok(),
+                         fcm_error(503, "UNAVAILABLE"),
+                         (200, {"name": "x"})])
+    now = [1000.0]
+    dispatcher = push_sender.PushDispatcher(
+        sender=make_sender(opener), clock=lambda: now[0],
+        timer_factory=FakeTimer([]))
+    dispatcher.notify("tenant-a", "owner", "message")
+    now[0] += 61
+    assert dispatcher.flush_due()[0]["sent"] == 1
+
+    opener = FakeOpener([token_ok(),
+                         fcm_error(503, "UNAVAILABLE"),
+                         fcm_error(404, "UNREGISTERED")])
+    dispatcher = push_sender.PushDispatcher(
+        sender=make_sender(opener), clock=lambda: now[0],
+        timer_factory=FakeTimer([]))
+    # Bypass the 60s coalesce window for the second notify.
+    now[0] += 3600
+    dispatcher.notify("tenant-a", "owner", "message")
+    now[0] += 61
+    result = dispatcher.flush_due()[0]
+    assert result["errors"][0]["token_deleted"] is True
+    assert push_sender.list_devices("tenant-a", "owner") == []
+
+
+def test_non_retryable_never_retries():
+    _register_device()
+    opener = FakeOpener([token_ok(),
+                         fcm_error(403, "PERMISSION_DENIED")])
+    delays = []
+    dispatcher = push_sender.PushDispatcher(
+        sender=make_sender(opener), timer_factory=FakeTimer(delays))
+    result = dispatcher.notify("tenant-a", "owner", "message")
+    assert result["errors"][0]["code"] == "fcm_auth_error"
+    assert "retry_scheduled" not in result["errors"][0]
+    assert delays == []

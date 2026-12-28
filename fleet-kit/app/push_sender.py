@@ -40,6 +40,14 @@ Caliber (design hubay-firebase-plugin-design-20261228.md sections
   send errors into its result dict and never raises into a
   task/message path. Invalid reason/ids are programmer errors and
   do raise ValueError before any state changes.
+- Retry (pre-review decision 3, wuse B-TTL-COLLAPSE-RETRY):
+  transient provider failures (fcm_retryable 429/5xx,
+  fcm_network_error) retry per device, max 2 retries after 60s
+  then 300s, non-blocking: the retry is queued and a daemon
+  Timer (or an explicit flush_due()) fires it. Config/auth/
+  dead-token errors never retry. A retry re-checks the token row
+  still exists with the same token; UNREGISTERED on a retry
+  still deletes the row.
 """
 from __future__ import annotations
 
@@ -69,6 +77,11 @@ PLATFORMS = frozenset({"android", "ios", "macos", "web"})
 # Provider error codes that mean the token is dead (FCM HTTP v1
 # UNREGISTERED / INVALID_ARGUMENT); the row is deleted, not retried.
 DEAD_TOKEN_CODES = frozenset({"UNREGISTERED", "INVALID_ARGUMENT"})
+
+# Transient codes worth a bounded retry (decision 3): provider
+# 429/5xx and network failures. Everything else is final.
+RETRYABLE_CODES = frozenset({"fcm_retryable", "fcm_network_error"})
+RETRY_DELAYS_SECONDS = (60, 300)  # retry 1 after 60s, retry 2 after 300s
 
 _MAX_DEVICE_ID = 128
 _MAX_TOKEN = 4096
@@ -373,16 +386,29 @@ class PushDispatcher:
     seam synchronous and testable).
     """
 
-    def __init__(self, sender=None, *, clock=time.monotonic):
+    def __init__(self, sender=None, *, clock=time.monotonic,
+                 timer_factory=None):
         # Card D default (sender=None): real FCM sender, fail-closed
         # when the vault holds no service account. Resolved lazily
         # on first use: fcm_sender imports this module, and the
         # process-wide dispatcher below is built at import time.
         self._sender = sender
         self._clock = clock
+        # timer_factory(delay, fn) -> handle with start(); tests
+        # inject a fake so no real 60s/300s waits happen.
+        self._timer_factory = timer_factory or self._daemon_timer
         self._lock = threading.Lock()
         self._last_sent: dict[tuple, float] = {}
         self._pending: dict[tuple, dict] = {}
+        # Queued transient-failure retries (decision 3): dicts with
+        # tenant/user/device/token/payload/attempt/due.
+        self._retries: list[dict] = []
+
+    @staticmethod
+    def _daemon_timer(delay, fn):
+        timer = threading.Timer(delay, fn)
+        timer.daemon = True
+        return timer
 
     @property
     def sender(self):
@@ -403,6 +429,7 @@ class PushDispatcher:
         with self._lock:
             self._last_sent.clear()
             self._pending.clear()
+            self._retries.clear()
         if isinstance(self.sender, MockPushSender):
             self.sender.sent.clear()
         reset = getattr(self.sender, "reset_for_tests", None)
@@ -456,7 +483,7 @@ class PushDispatcher:
         return self._dispatch(tenant_id, user_id, payload)
 
     def flush_due(self) -> list[dict]:
-        """Send every pending dispatch whose window has ended."""
+        """Send due coalesced dispatches and due retries."""
         if not enabled():
             return []
         now = self._clock()
@@ -468,17 +495,57 @@ class PushDispatcher:
                     due.append((key, payload))
                     del self._pending[key]
                     self._last_sent[key] = now
-        return [self._dispatch(tenant_id, user_id, payload)
-                for (tenant_id, user_id), payload in due]
+            retries = [r for r in self._retries if r["due"] <= now]
+            self._retries = [r for r in self._retries
+                             if r["due"] > now]
+        results = [self._dispatch(tenant_id, user_id, payload)
+                   for (tenant_id, user_id), payload in due]
+        for retry in retries:
+            results.append(self._dispatch(
+                retry["tenant_id"], retry["user_id"],
+                retry["payload"], only_device=retry["device_id"],
+                expect_token=retry["token"],
+                attempt=retry["attempt"]))
+        return results
+
+    def _schedule_retry(self, tenant_id, user_id, device_id, token,
+                        payload, attempt) -> bool:
+        """Queue retry attempt+1 (max len(RETRY_DELAYS)); False when
+        retries are exhausted. Non-blocking: a daemon Timer fires
+        flush_due after the backoff; flush_due() also picks it up.
+        """
+        if attempt >= len(RETRY_DELAYS_SECONDS):
+            return False
+        delay = RETRY_DELAYS_SECONDS[attempt]
+        with self._lock:
+            self._retries.append({
+                "tenant_id": tenant_id, "user_id": user_id,
+                "device_id": device_id, "token": token,
+                "payload": dict(payload), "attempt": attempt + 1,
+                "due": self._clock() + delay})
+        try:
+            self._timer_factory(delay, self.flush_due).start()
+        except Exception:  # noqa: BLE001 -- flush_due still picks up
+            logger.exception("push retry timer failed tenant=%s",
+                             tenant_id)
+        return True
 
     def _dispatch(self, tenant_id: str, user_id: str,
-                  payload: dict) -> dict:
+                  payload: dict, *, only_device: str | None = None,
+                  expect_token: str | None = None,
+                  attempt: int = 0) -> dict:
         cleanup_expired(tenant_id=tenant_id)
         with db.connect() as conn:
             rows = conn.execute(
                 "SELECT device_id, token FROM push_device_tokens "
                 "WHERE tenant_id = ? AND user_id = ?",
                 (tenant_id, user_id)).fetchall()
+        if only_device is not None:
+            # Retry: only that device, and only if its row still
+            # holds the token that failed (refreshed/deleted rows
+            # are not retried against a stale token).
+            rows = [(d, t) for d, t in rows
+                    if d == only_device and t == expect_token]
         if not rows:
             return {"status": "no_devices", "sent": 0}
         sent = 0
@@ -497,6 +564,14 @@ class PushDispatcher:
                     errors.append({"device_id": device_id,
                                    "code": exc.code,
                                    "token_deleted": True})
+                elif exc.code in RETRYABLE_CODES and \
+                        self._schedule_retry(
+                            tenant_id, user_id, device_id, token,
+                            payload, attempt):
+                    errors.append({"device_id": device_id,
+                                   "code": exc.code,
+                                   "retry_scheduled": True,
+                                   "attempt": attempt + 1})
                 else:
                     errors.append({"device_id": device_id,
                                    "code": exc.code})
