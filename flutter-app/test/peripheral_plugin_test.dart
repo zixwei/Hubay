@@ -173,7 +173,6 @@ void main() {
       prefs[pluginConsentPrefKey(PeripheralKind.push)] = false;
       expect(state(), PluginState.disabled);
     });
-  });
 
     test('B-ENABLED-LIE: 无厂商实现时三级全开也不能已启用', () {
       for (final String platform in <String>['android', 'ios', 'macos']) {
