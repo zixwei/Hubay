@@ -123,6 +123,12 @@ class AppLayout {
   /// 气泡写死 560 只占 48% 大片空): 放宽到 720, 窄栏时仍受
   /// 栏宽约束不溢出。1:1 与群聊共用同一 token 防漂移。
   static const double bubbleMaxWidth = 720;
+
+  /// Single-column page content cap (owner screenshot 2026-12-28:
+  /// 1918-wide secrets page, cards/search stretched ~1740px, sort
+  /// dropdown on the right edge). 1100 keeps one readable column
+  /// centered; wide boards/tables do not use this token.
+  static const double contentMaxWidth = 1100;
 }
 
 /// 数字展示统一使用 tabular-nums, 避免数字跳动。

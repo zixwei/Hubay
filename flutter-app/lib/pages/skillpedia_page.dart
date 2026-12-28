@@ -8,6 +8,7 @@ import '../core/api_client.dart';
 import '../core/models.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_top_bar.dart';
+import '../widgets/content_column.dart';
 import '../widgets/markdown_view.dart';
 import '../core/l10n.dart';
 
@@ -330,7 +331,7 @@ class _SkillpediaPageState extends ConsumerState<SkillpediaPage> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    return Padding(
+    return ContentColumn(
       padding: PageHeader.pagePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

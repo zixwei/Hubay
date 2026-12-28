@@ -11,6 +11,7 @@ import '../core/event_stream_fallback.dart';
 import '../core/models.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_top_bar.dart';
+import '../widgets/content_column.dart';
 import 'third_party_connectors_section.dart';
 import '../core/l10n.dart';
 
@@ -283,42 +284,44 @@ class _ConnectorsPageState extends ConsumerState<ConnectorsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.lg, AppSpacing.lg, AppSpacing.lg, AppSpacing.md),
-              child: PageHeader(
-                title: tr('连接器'),
-                titleTrailing: _fallbackPolling
-                    ? Text(tr('离线-轮询中'),
-                        style: Theme.of(context).textTheme.labelMedium)
-                    : null,
-              ),
-            ),
-            if (_errorMessage != null && _connectors.isNotEmpty)
+        child: ContentColumn(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        _errorMessage!,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context).colorScheme.error,
-                            ),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () => _fetchConnectors(showLoading: true),
-                      child: Text(tr('重试')),
-                    ),
-                  ],
+                padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg, AppSpacing.lg, AppSpacing.lg, AppSpacing.md),
+                child: PageHeader(
+                  title: tr('连接器'),
+                  titleTrailing: _fallbackPolling
+                      ? Text(tr('离线-轮询中'),
+                          style: Theme.of(context).textTheme.labelMedium)
+                      : null,
                 ),
               ),
-            Expanded(child: _buildBody(context)),
-          ],
+              if (_errorMessage != null && _connectors.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          _errorMessage!,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => _fetchConnectors(showLoading: true),
+                        child: Text(tr('重试')),
+                      ),
+                    ],
+                  ),
+                ),
+              Expanded(child: _buildBody(context)),
+            ],
+          ),
         ),
       ),
     );

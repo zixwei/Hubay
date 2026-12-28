@@ -16,6 +16,7 @@ import '../core/tunnel.dart';
 import 'agents_page.dart' show kSeedAgentIds;
 import '../theme/app_theme.dart';
 import '../widgets/app_top_bar.dart';
+import '../widgets/content_column.dart';
 import '../core/l10n.dart';
 import '../core/app_log.dart';
 
@@ -1703,7 +1704,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
       // 整页单滚动: 顶部验收卡/始终允许卡条数无界, 原 Column +
       // Expanded 列表会被挤到只露一条边 (卡片展开被遮挡)。
       // 全部进同一 ListView, 卡多长都滚得到, 不互相遮挡。
-      body: Padding(
+      body: ContentColumn(
         padding: PageHeader.pagePadding,
         child: ListView(
           key: const Key('approvals-scroll'),

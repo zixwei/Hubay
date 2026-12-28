@@ -10,6 +10,7 @@ import '../core/models.dart';
 import '../core/vendor_logos.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_top_bar.dart';
+import '../widgets/content_column.dart';
 import '../widgets/password_field.dart';
 import '../core/l10n.dart';
 import '../core/app_log.dart';
@@ -184,7 +185,7 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     return Scaffold(
-      body: Padding(
+      body: ContentColumn(
         padding: PageHeader.pagePadding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
