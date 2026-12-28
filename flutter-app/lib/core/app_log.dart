@@ -141,7 +141,8 @@ String _redactSensitiveKeys(
   return s;
 }
 
-@visibleForTesting
+/// 脱敏入口: app_log 内部与外围插件崩溃 context 共用同一管线
+/// (peripheral_plugin.sanitizeCrashContext), 故为生产可见.
 String sanitizeLogText(Object e) {
   String s = e.toString().replaceAll(RegExp(r'\s+'), ' ');
   // 1. 多层反转义
