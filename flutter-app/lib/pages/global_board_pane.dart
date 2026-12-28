@@ -1374,17 +1374,6 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
                   ),
                 ),
               ),
-              DropdownButton<String>(
-                key: const Key('consensus-sort'),
-                value: _consensusSort,
-                items: <DropdownMenuItem<String>>[
-                  DropdownMenuItem(value: 'newest', child: Text(tr('最新优先'))),
-                  DropdownMenuItem(value: 'oldest', child: Text(tr('最旧优先'))),
-                  DropdownMenuItem(value: 'pinned', child: Text(tr('置顶优先'))),
-                ],
-                onChanged: (String? v) =>
-                    setState(() => _consensusSort = v ?? 'newest'),
-              ),
             ],
           ),
         ],
