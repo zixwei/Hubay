@@ -57,6 +57,21 @@ class Win32Window {
   // dark UI, and following a light system theme left white side borders.
   void SetDarkFrame(bool dark);
 
+  // Dart syncs fullscreen state over the window_frame channel so the
+  // work-area clamp below can stand down in fullscreen (F11), where the
+  // window is supposed to cover the whole monitor including the
+  // taskbar strip.
+  void SetFullScreen(bool fullscreen);
+
+  // Clamp maximize / drag / resize to the monitor work area so the
+  // window never slides under the taskbar (#zw471a). Called from
+  // FlutterWindow::MessageHandler BEFORE the plugin delegates, because
+  // a plugin consuming the same message would make this dead code
+  // (the white-border lesson). Returns true when the message was
+  // handled and |result| is the value to return.
+  bool HandleWorkAreaMessage(HWND window, UINT message, WPARAM wparam,
+                             LPARAM lparam, LRESULT* result);
+
   // Return a RECT representing the bounds of the current client area.
   RECT GetClientArea();
 
@@ -100,6 +115,9 @@ class Win32Window {
   // App theme is dark by default; Dart updates this via method channel
   // when the user picks a light/system theme in settings.
   bool dark_frame_ = true;
+
+  // True while Dart reports fullscreen; work-area clamping is off.
+  bool fullscreen_ = false;
 
   // window handle for top level window.
   HWND window_handle_ = nullptr;
