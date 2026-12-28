@@ -401,7 +401,7 @@ Future<PeripheralPlugins> initPeripheralPlugins({
   CrashPort? crashPortOverride,
   bool? crashPlatformSupportedOverride,
   bool? crashOwnerEnabledOverride,
-) async {
+}) async {
   final int generationAtStart = _consentChangeGeneration;
   // 装配本身异步: 让出事件循环, 期间到达的同意变更先记 pending,
   // 收尾时按最新偏好收敛 (B-STOP-INFLIGHT), 不被旧快照覆盖。
