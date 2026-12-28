@@ -121,9 +121,16 @@ class AuthStore {
       return _embedded!.credentials?.hubUrl ?? '';
     }
     final String? value = await _storage.read(key: _keyHubUrl);
-    return (value == null || value.trim().isEmpty)
-        ? AppConfig.defaultHubUrl
-        : value;
+    if (value == null || value.trim().isEmpty) {
+      return AppConfig.defaultHubUrl;
+    }
+    final String migrated = AppConfig.migrateLegacyHubUrl(value) ?? value;
+    if (migrated != value) {
+      // 云端 Hub 搬家: 存量旧址一次迁移落盘, 密钥/租户不变。
+      try { await _storage.write(key: _keyHubUrl, value: migrated); }
+      catch (_swE, _swSt) { logSwallowed('auth_store.dart', _swE, _swSt); }
+    }
+    return migrated;
   }
 
   Future<HubConnectionSnapshot?> _readMirror() async {
@@ -154,7 +161,8 @@ class AuthStore {
     String? url; String? tenantId;
     if (mode == HubMode.remote) {
       try {
-        url = await _storage.read(key: _keyHubUrl);
+        url = AppConfig.migrateLegacyHubUrl(
+            await _storage.read(key: _keyHubUrl));
         tenantId = await _storage.read(key: _keyTenantId);
       } catch (_swE, _swSt) { logSwallowed('auth_store.dart', _swE, _swSt); /* keep nulls; mode alone still proves remote */ }
     }
@@ -270,7 +278,9 @@ class AuthStore {
     } catch (_swE, _swSt) { logSwallowed('auth_store.dart', _swE, _swSt); /* mirror only */ }
     if (snap == null || !snap.isRemote) return false;
     if (snap.hubUrl != null && snap.hubUrl!.isNotEmpty) {
-      await _storage.write(key: _keyHubUrl, value: snap.hubUrl);
+      await _storage.write(
+          key: _keyHubUrl,
+          value: AppConfig.migrateLegacyHubUrl(snap.hubUrl) ?? snap.hubUrl!);
     }
     if (snap.tenantId != null && snap.tenantId!.isNotEmpty) {
       await _storage.write(key: _keyTenantId, value: snap.tenantId);
@@ -294,7 +304,8 @@ class AuthStore {
   Future<({String? key, String? url, String? tenantId})>
       readRawRemoteCredentials() async => (
             key: await _storage.read(key: _keyTenantKey),
-            url: await _storage.read(key: _keyHubUrl),
+            url: AppConfig.migrateLegacyHubUrl(
+                await _storage.read(key: _keyHubUrl)),
             tenantId: await _storage.read(key: _keyTenantId),
           );
 
@@ -304,15 +315,17 @@ class AuthStore {
     required String hubUrl,
     String? tenantId,
   }) async {
+    final String effectiveUrl =
+        AppConfig.migrateLegacyHubUrl(hubUrl) ?? hubUrl;
     await _storage.write(key: _keyTenantKey, value: tenantKey);
-    await _storage.write(key: _keyHubUrl, value: hubUrl);
+    await _storage.write(key: _keyHubUrl, value: effectiveUrl);
     if (tenantId != null && tenantId.isNotEmpty) {
       await _storage.write(key: _keyTenantId, value: tenantId);
     } else {
       await _storage.delete(key: _keyTenantId);
     }
     await _writeSnapshot(HubConnectionSnapshot(
-      mode: HubMode.remote, hubUrl: hubUrl, tenantId: tenantId,
+      mode: HubMode.remote, hubUrl: effectiveUrl, tenantId: tenantId,
       savedAt: DateTime.now().toUtc().toIso8601String(),
     ));
   }
