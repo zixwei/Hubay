@@ -540,7 +540,7 @@
     approvals = approvals || approvalsCache;
     nowMs = nowMs || Date.now();
     const status = String(a.status || "").toLowerCase();
-    if (status === "suspended") return "offline";
+    if (status === "suspended" || status === "unconnected") return "offline";
     const hasPendingApproval = approvals.some(
       (ap) => ap.status === "pending" && ap.target === a.agent_id);
     if (status === "pending" || hasPendingApproval) return "waiting";

@@ -7330,6 +7330,110 @@ def disconnect_agent(tenant_id, agent_id, now_iso):
     return {"previous_status": previous, "revoked_keys": revoked}
 
 
+
+def cancel_pending_connection(tenant_id, agent_id, now_iso, decided_by):
+    """#j7xnag: cancel a mid-connection (Pending) member atomically.
+
+    Only Pending is cancellable; Unconnected is the idempotent result of
+    an earlier cancel and still clears any code/approval issued since.
+    Active/Suspended return ``not_connecting`` untouched, so this can
+    never become a back-door disconnect/delete for a connected member.
+
+    In one transaction: revoke unspent connect codes and issued keys,
+    deny pending/needs-info ``agent.admit`` approvals (with the same
+    approval.decided events as a normal decision), consume granted but
+    unused ``agent.admit`` confirmations, mark runners offline, and
+    reset the retained profile to Unconnected. A fresh owner-issued
+    code may reconnect that profile; every pre-cancel code stays
+    revoked. Returns (outcome, counts-or-None), outcome in
+    {ok, already_unconnected, not_connecting, not_found}.
+    """
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT status FROM agents WHERE agent_id=? AND tenant_id=?",
+            (agent_id, tenant_id)).fetchone()
+        if row is None:
+            conn.rollback()
+            return "not_found", None
+        previous = row["status"]
+        if previous not in ("Pending", "Unconnected"):
+            conn.rollback()
+            return "not_connecting", {"previous_status": previous}
+
+        revoked_codes = _revoke_unused_connect_codes(
+            conn, tenant_id, agent_id, now_iso)
+        cur = conn.execute(
+            "UPDATE issued_agent_keys SET revoked_at=? WHERE tenant_id=?"
+            " AND agent_id=? AND revoked_at IS NULL",
+            (now_iso, tenant_id, agent_id))
+        revoked_keys = cur.rowcount
+
+        pending_rows = conn.execute(
+            "UPDATE approvals SET status='denied', decided_by=?,"
+            " decided_at=?, decision_reason='connection_cancelled',"
+            " updated_at=? WHERE tenant_id=? AND operation='agent.admit'"
+            " AND target=? AND status IN ('pending','needs_info')"
+            " RETURNING approval_id, operation, target, requested_by, reason",
+            (decided_by, now_iso, now_iso, tenant_id, agent_id)).fetchall()
+        if pending_rows:
+            from app.messaging import build_envelope
+            for approval in pending_rows:
+                envelope = build_envelope(
+                    tenant_id=tenant_id,
+                    sender_agent_id=decided_by,
+                    recipient_agent_id="console",
+                    task_id=approval["approval_id"],
+                    event_type="approval.decided",
+                    payload={
+                        "approval_id": approval["approval_id"],
+                        "decision": "denied",
+                        "reason": approval["reason"],
+                        "decided_by": decided_by,
+                    },
+                )
+                insert_hub_event(
+                    conn, tenant_id=tenant_id,
+                    task_id=approval["approval_id"],
+                    event_type="approval.decided", envelope=envelope)
+        cur = conn.execute(
+            "UPDATE approvals SET used=1 WHERE tenant_id=?"
+            " AND operation='agent.admit' AND target=?"
+            " AND status='granted' AND used=0",
+            (tenant_id, agent_id))
+        consumed_confirmations = cur.rowcount
+
+        conn.execute(
+            "UPDATE agents SET status='Unconnected', last_seen_at=NULL,"
+            " disconnected_at=? WHERE agent_id=? AND tenant_id=?",
+            (now_iso, agent_id, tenant_id))
+        conn.execute(
+            "UPDATE agent_runners SET status='offline', is_active=0,"
+            " updated_at=? WHERE tenant_id=? AND agent_id=?",
+            (now_iso, tenant_id, agent_id))
+        if previous != "Unconnected":
+            from app.messaging import build_envelope
+            envelope = build_envelope(
+                tenant_id=tenant_id, sender_agent_id="console",
+                recipient_agent_id="console", task_id=agent_id,
+                event_type="agent.status.changed",
+                payload={"agent_id": agent_id, "from": previous,
+                         "to": "Unconnected",
+                         "reason": "connection_cancelled"})
+            insert_hub_event(
+                conn, tenant_id=tenant_id, task_id=agent_id,
+                event_type="agent.status.changed", envelope=envelope)
+        conn.commit()
+    outcome = "already_unconnected" if previous == "Unconnected" else "ok"
+    return outcome, {
+        "previous_status": previous,
+        "revoked_codes": revoked_codes,
+        "revoked_keys": revoked_keys,
+        "denied_approvals": len(pending_rows),
+        "consumed_confirmations": consumed_confirmations,
+    }
+
+
 def revoke_issued_agent_keys(tenant_id, agent_id, revoked_at) -> int:
     with connect() as conn:
         cur = conn.execute(
@@ -7454,11 +7558,13 @@ def redeem_connect_code(code_hash, agent_key_hash, now_iso, now_dt,
         ).fetchone()
         if (existing is not None and not self_derived
                 and existing["tenant_id"] == tenant_id
-                and existing["status"] != "Active"):
+                and existing["status"] not in ("Active", "Unconnected")):
             # A connect code is not an owner re-approval. Consume its
             # validity without revealing whether the prefilled member is
             # Pending/Suspended; a fresh owner approval and a new code are
-            # required before an existing member can reconnect.
+            # required before such a member can reconnect. Unconnected
+            # (owner-cancelled Pending) is handled above and may use a
+            # fresh owner-issued code directly.
             _revoke_unused_connect_codes(conn, tenant_id, agent_id, now_iso)
             conn.commit()
             return "invalid", None

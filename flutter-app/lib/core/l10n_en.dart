@@ -3001,4 +3001,9 @@ const Map<String, String> kEnglishStrings = <String, String>{
   '(2) 连接码交给 Gemini CLI/运行': '(2) Giving a connect code to the Gemini CLI/runtime ',
   '连接码, 就是拿通用成员冒充 Gemini 本体。详细判定见 ': 'connect code would pass a generic member off as the Gemini body. See the detailed assessment in ',
   'docs/gemini-antigravity-connect.md。': 'docs/gemini-antigravity-connect.md.',
+  '取消连接': 'Cancel connection',
+  '取消连接 {0}?': 'Cancel connecting {0}?',
+  '取消后, 已发出的连接码和待批准记录都会失效, 这张卡回到未连接; 之后点「去连接」可重新连接。': 'After cancelling, issued connect codes and pending approval records become invalid and this card returns to not connected; tap Connect to reconnect later.',
+  '已取消连接 {0}': 'Cancelled connecting {0}',
+  '取消连接失败: {0}': 'Failed to cancel connection: {0}',
 };

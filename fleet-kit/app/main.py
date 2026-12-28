@@ -8,6 +8,9 @@ Endpoints (all except /health require X-API-Key; /ops/* take the operator key):
   POST /agents/{id}/disconnect owner disconnects a connected agent
                             (keys revoked, offline now, audited; re-approval
                             required before a fresh code can reconnect)
+  POST /agents/{id}/connect/cancel owner cancels a Pending connection
+                            (old codes/pending admission invalidated, profile
+                            reset to Unconnected; Active is refused)
   POST /agents/{id}/subscription        attach/update a subscription declaration (tenant admin)
   POST /agents/{id}/subscription/verify verify a subscription declaration (tenant admin)
   POST /agents/{id}/subscription/revoke revoke a subscription; suspends the member if Active
@@ -765,7 +768,8 @@ def _assert_member_can_accept(tenant_id, agent_id):
     row = db.get_agent(agent_id, tenant_id=tenant_id)
     if row is None:
         return
-    reason = {"Suspended": "成员已停用", "Pending": "成员待批准"}.get(
+    reason = {"Suspended": "成员已停用", "Pending": "成员待批准",
+              "Unconnected": "成员未连接"}.get(
         row.get("status"))
     if reason:
         raise HTTPException(
@@ -1808,6 +1812,40 @@ def disconnect_agent(agent_id: str, auth=Depends(require_tenant_auth)):
     agent = registry.get_agent(agent_id, tenant_id)
     agent["disconnected"] = True
     agent["revoked_keys"] = outcome["revoked_keys"]
+    return agent
+
+
+
+@app.post("/agents/{agent_id}/connect/cancel")
+def cancel_pending_connection(agent_id: str,
+                              auth=Depends(require_tenant_auth)):
+    """#j7xnag: cancel a connecting / pending-approval member.
+
+    Pending only (Unconnected idempotent): old connect codes and the
+    pending agent.admit record are invalidated in the storage
+    transaction and the retained profile returns to Unconnected, from
+    which a fresh owner-issued code can reconnect. Active/Suspended
+    members are refused untouched -- disconnect/delete of an
+    already-connected member is a different, existing action.
+    """
+    tenant_id = auth["tenant_id"]
+    now = datetime.now(timezone.utc).isoformat()
+    outcome, counts = db.cancel_pending_connection(
+        tenant_id, agent_id, now, tenant_id)
+    if outcome == "not_found":
+        raise HTTPException(status_code=404, detail="agent not found")
+    if outcome == "not_connecting":
+        raise HTTPException(status_code=409,
+                            detail="agent_not_connecting")
+    audit.record(tenant_id, "agent.connect_cancel", agent_id, {
+        "agent_id": agent_id,
+        "cancelled_at": now,
+        **counts,
+        "principal": audit.principal(auth),
+    })
+    agent = registry.get_agent(agent_id, tenant_id)
+    agent["connection_cancelled"] = True
+    agent.update(counts)
     return agent
 
 

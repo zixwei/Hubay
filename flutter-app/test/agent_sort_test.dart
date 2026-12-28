@@ -337,12 +337,23 @@ void main() {
       expect(find.byKey(const Key('member-drag-handle')), findsNothing);
     });
 
-    testWidgets('断开入口可见可点 (#j7xnag)', (WidgetTester tester) async {
+    test('取消连接只给 Pending, Active/Unconnected/Suspended 不给 (#j7xnag)',
+        () {
+      Agent withStatus(String status) =>
+          Agent(agentId: 'a', name: 'a', status: status);
+      expect(canCancelAgentConnection(withStatus('Pending')), isTrue);
+      expect(canCancelAgentConnection(withStatus('pending')), isTrue);
+      expect(canCancelAgentConnection(withStatus('Active')), isFalse);
+      expect(canCancelAgentConnection(withStatus('Unconnected')), isFalse);
+      expect(canCancelAgentConnection(withStatus('Suspended')), isFalse);
+    });
+
+    testWidgets('取消连接入口可见可点 (#j7xnag)', (WidgetTester tester) async {
       int taps = 0;
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: MemberDisconnectButton(
+            body: MemberCancelConnectionButton(
               agentId: 'a',
               onPressed: () => taps++,
             ),
@@ -351,9 +362,41 @@ void main() {
       );
       expect(find.byIcon(Icons.link_off), findsOneWidget);
       expect(find.byIcon(Icons.drag_indicator), findsNothing);
-      await tester.tap(find.byKey(const Key('member-disconnect-a')));
+      await tester.tap(find.byKey(const Key('member-cancel-connect-a')));
       await tester.pump();
       expect(taps, 1);
+    });
+
+    testWidgets('整卡 hover grab 光标, 非可拖不 grab (B-GRAB-CURSOR)',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: MemberDragCursor(
+              draggable: true,
+              child: SizedBox(width: 120, height: 48, child: Text('card')),
+            ),
+          ),
+        ),
+      );
+      MouseRegion region = tester.widget<MouseRegion>(
+          find.byKey(const Key('member-drag-cursor')));
+      expect(region.cursor, SystemMouseCursors.grab);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: MemberDragCursor(
+              draggable: false,
+              child: SizedBox(width: 120, height: 48, child: Text('card')),
+            ),
+          ),
+        ),
+      );
+      region = tester.widget<MouseRegion>(
+          find.byKey(const Key('member-drag-cursor')));
+      expect(region.cursor, MouseCursor.defer);
+      expect(region.cursor, isNot(SystemMouseCursors.grab));
     });
 
     testWidgets('整卡直接拖触发 reorder (不等长按)', (WidgetTester tester) async {
