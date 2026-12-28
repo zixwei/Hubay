@@ -1,6 +1,6 @@
 # ChatGPT + Google 登录设计 (docs 对照, 未实现)
 
-状态: 设计待实现. wuse 预审 PASS C1-C8 (帖 #p3zt9y),
+状态: 后端核心已实现 (app/login_identity.py + /auth/login/*), 未注册 client, 未配置时 start 503. 注: 表名 login_identity_bindings (identity_bindings 已被订阅绑定占用). wuse 预审 PASS C1-C8 (帖 #p3zt9y),
 本文件按**预审原编号**逐条落对照 (r1 编号错位已按
 review 6530160441 修正). **本 PR 只写文档: 不写代码,
 不注册 OAuth client, 不申请 scope, 不改现有登录/

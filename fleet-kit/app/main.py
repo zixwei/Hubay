@@ -1506,6 +1506,72 @@ def revoke_all_browser_sessions(auth=Depends(require_tenant_auth)):
     return {"revoked": n}
 
 
+# --- Google + ChatGPT login identity (login-identity-design C1-C8) --
+@app.get("/auth/login/providers")
+def login_providers():
+    from app import login_identity as _li
+    return {"providers": [_li.provider_status(p) for p in _li.PROVIDERS]}
+
+
+@app.post("/auth/login/{provider}/start")
+def login_start(provider: str, request: Request, body: dict = Body(...)):
+    from app import login_identity as _li
+    from app.identity import _session_auth
+    sess = _session_auth(request)
+    try:
+        url, cookie = _li.start(
+            provider, body.get("intent", "login"),
+            body.get("desktop_pubkey", ""), body.get("challenge", ""),
+            body.get("signature", ""),
+            session_tenant=(sess or {}).get("tenant_id"))
+    except _li.LoginError as e:
+        raise HTTPException(status_code=e.status, detail=e.code)
+    resp = JSONResponse({"authorize_url": url})
+    resp.headers["set-cookie"] = (
+        f"{_li.COOKIE_NAME}={cookie}; HttpOnly; Secure; "
+        "SameSite=Lax; Path=/auth/login")
+    resp.headers["cache-control"] = "no-store"
+    return resp
+
+
+@app.get("/auth/login/{provider}/callback")
+def login_callback(provider: str, request: Request, code: str = "",
+                   state: str = ""):
+    from app import login_identity as _li
+    cookie = request.cookies.get(_li.COOKIE_NAME, "")
+    try:
+        out = _li.callback(provider, code, state, cookie)
+    except _li.LoginError as e:
+        raise HTTPException(status_code=e.status, detail=e.code)
+    resp = JSONResponse(out)
+    resp.headers["cache-control"] = "no-store"
+    resp.headers["referrer-policy"] = "no-referrer"
+    return resp
+
+
+@app.post("/auth/login/exchange")
+def login_exchange(body: dict = Body(...)):
+    from app import login_identity as _li
+    try:
+        return _li.exchange(
+            body.get("exchange_code", ""), body.get("desktop_pubkey", ""),
+            body.get("challenge", ""), body.get("signature", ""))
+    except _li.LoginError as e:
+        raise HTTPException(status_code=e.status, detail=e.code)
+
+
+@app.post("/auth/login/approve")
+def login_approve(body: dict = Body(...),
+                  auth=Depends(require_tenant_auth)):
+    from app import login_identity as _li
+    try:
+        return _li.approve(body.get("account_ref_hash", ""),
+                           auth["tenant_id"],
+                           body.get("role", "tenant_admin"))
+    except _li.LoginError as e:
+        raise HTTPException(status_code=e.status, detail=e.code)
+
+
 @app.post("/import")
 def import_thin_client_package(body: dict = Body(...),
                                auth=Depends(require_tenant_auth)):
