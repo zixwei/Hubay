@@ -80,7 +80,11 @@ AgentState deriveAgentState(
   DateTime? now,
 }) {
   final String status = agent.status.toLowerCase();
-  if (status == 'suspended') return AgentState.offline;
+  // #j7xnag: owner cancelled a Pending connection; profile retained as
+  // Unconnected (go-connect can reconnect), never waiting/online.
+  if (status == 'suspended' || status == 'unconnected') {
+    return AgentState.offline;
+  }
   final bool hasPendingApproval = approvals.any(
     (Approval a) => a.status == 'pending' && a.target == agent.agentId,
   );

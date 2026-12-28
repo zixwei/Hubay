@@ -113,6 +113,20 @@ void main() {
         status: 'Pending',
         presenceState: 'online');
     expect(deriveAgentState(pend, const [], const []), AgentState.waiting);
+    // #j7xnag: cancelled Pending profile is Unconnected -> offline,
+    // never waiting even if an unrelated approval still pends.
+    const unconnected = Agent(
+        agentId: 'wuse',
+        name: 'wuse',
+        status: 'Unconnected',
+        presenceState: 'online');
+    const approval = Approval(
+        approvalId: 'ap1',
+        operation: 'agent.admit',
+        target: 'wuse',
+        status: 'pending');
+    expect(deriveAgentState(unconnected, const [], const [approval]),
+        AgentState.offline);
   });
 
   test('heartbeat fail-closed: null/future/unparseable never running (B1)', () {

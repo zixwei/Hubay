@@ -237,56 +237,58 @@ class AgentSortSelector extends StatelessWidget {
   }
 }
 
-/// 成员拖动手柄 (主人 2026-12-26: 原 16px 小图标认不出是拖动)。
-/// 热区 32x40, 图标 22px, hover 抓取光标+底色, tooltip 保留。
-/// 主人 2026-12-27: 整卡可拖 (itemBuilder 的
-/// ReorderableDragStartListener 包整卡, 不只手柄/长按), 手柄只作
-/// 视觉提示不再单独起拖 (防嵌套 listener 双触发); 点击仍选中,
-/// 编辑按钮点击不受影响 (拖动需越过手势阈值)。
-class MemberDragHandle extends StatefulWidget {
-  const MemberDragHandle({super.key, required this.index});
+/// 是否可取消连接 (#j7xnag): 只限连接中/待批准的 Pending 卡。
+/// Active 已连接成员不显示取消入口 (断开/删除不在本卡范围,
+/// 右键菜单既有断开保留); Unconnected 已是取消后的未连接态,
+/// 只留「去连接」重连; Suspended 同样不显示。
+bool canCancelAgentConnection(Agent agent) =>
+    agent.status.toLowerCase() == 'pending';
 
-  final int index;
+/// agent 卡右侧「取消连接」入口 (#j7xnag: 删六个点拖动手柄,
+/// 整卡仍可拖排序)。只给 Pending 卡; 点击走
+/// _cancelConnectionMember 二次确认, 后端作废旧码/待批准记录。
+class MemberCancelConnectionButton extends StatelessWidget {
+  const MemberCancelConnectionButton({
+    super.key,
+    required this.agentId,
+    required this.onPressed,
+  });
 
-  static const double hitWidth = 32;
-  static const double hitHeight = 40;
-
-  @override
-  State<MemberDragHandle> createState() => _MemberDragHandleState();
-}
-
-class _MemberDragHandleState extends State<MemberDragHandle> {
-  bool _hover = false;
+  final String agentId;
+  final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
+    return IconButton(
+      key: Key('member-cancel-connect-$agentId'),
+      tooltip: tr('取消连接'),
+      icon: const Icon(Icons.link_off, size: 15),
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+      onPressed: onPressed,
+    );
+  }
+}
+
+/// 整卡 hover 抓取光标 (#j7xnag B-GRAB-CURSOR): 六个点手柄删除后
+/// grab 光标移到整张可拖卡; 非可拖/批量模式不显示 grab。
+class MemberDragCursor extends StatelessWidget {
+  const MemberDragCursor({
+    super.key,
+    required this.draggable,
+    required this.child,
+  });
+
+  final bool draggable;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
     return MouseRegion(
-      cursor: SystemMouseCursors.grab,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: Tooltip(
-        message: tr('拖动排序'),
-        child: Container(
-          key: const Key('member-drag-handle'),
-          width: MemberDragHandle.hitWidth,
-          height: MemberDragHandle.hitHeight,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: _hover
-                ? AppColors.accentMuted.withValues(alpha: 0.55)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppRadius.small),
-          ),
-          child: Icon(
-            Icons.drag_indicator,
-            size: 22,
-            color: _hover
-                ? theme.colorScheme.onSurface
-                : theme.textTheme.labelMedium?.color,
-          ),
-        ),
-      ),
+      key: const Key('member-drag-cursor'),
+      cursor: draggable ? SystemMouseCursors.grab : MouseCursor.defer,
+      child: child,
     );
   }
 }
@@ -1315,6 +1317,9 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
       case AgentState.offline:
         final String hbLabel = lastHeartbeatLabel(agent);
         final String hbSuffix = hbLabel.isEmpty ? '' : ' · $hbLabel';
+        if (agent.status.toLowerCase() == 'unconnected') {
+          return tr('未连接');
+        }
         if (agent.isDisconnected) return tr('已断开') + hbSuffix;
         if (agent.status.toLowerCase() == 'suspended') {
           return tr('已暂停') + hbSuffix;
@@ -1539,6 +1544,8 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
 
   /// 非 active 重连: 先试 approve, 被拦改走连接码弹窗。
   Future<void> _reconnectNonActive(Agent agent) async {
+    // #j7xnag: Unconnected 是取消连接后保留的档案, 不走 approve,
+    // 直接生成新连接码重连 (旧码已在取消时作废)。
     if (agent.status.toLowerCase() == 'pending') {
       try {
         await ref.read(apiClientProvider).reconnectAgent(agent.agentId);
@@ -1764,6 +1771,10 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
               value: 'reconnect', child: Text(tr('去连接 / 重连'))),
         PopupMenuItem<String>(value: 'code', child: Text(tr('重发连接码'))),
         PopupMenuItem<String>(value: 'nudge', child: Text(tr('催办'))),
+        // #j7xnag: 连接中/待批准可取消连接 (后端作废旧码/待批准)。
+        if (canCancelAgentConnection(agent))
+          PopupMenuItem<String>(
+              value: 'cancel-connect', child: Text(tr('取消连接'))),
         // #jwwcpv: 已连接成员可断开 (二次确认在 _disconnectMember)。
         if (agent.status.toLowerCase() == 'active')
           PopupMenuItem<String>(value: 'disconnect', child: Text(tr('断开连接'))),
@@ -1777,6 +1788,9 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
         PopupMenuItem<String>(value: 'delete', child: Text(tr('删除成员'))),
       ],
     );
+    if (choice == 'cancel-connect' && mounted) {
+      await _cancelConnectionMember(agent);
+    }
     if (choice == 'disconnect' && mounted) await _disconnectMember(agent);
     if (choice == 'pin' && mounted) await _togglePinMember(agent);
     if (choice == 'reconnect' && mounted) {
@@ -1870,6 +1884,28 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                 email: email, webhookUrl: webhookUrl, webhookSecret: secret),
       ),
     );
+  }
+
+  /// #j7xnag: 取消连接中/待批准成员。二次确认防误点; Hub 作废
+  /// 旧连接码与待批准记录, 档案回未连接, 之后可重新去连接。
+  Future<void> _cancelConnectionMember(Agent agent) async {
+    if (!await _confirm(
+      trf('取消连接 {0}?', <Object?>[agent.displayName]),
+      tr('取消后, 已发出的连接码和待批准记录都会失效, '
+          '这张卡回到未连接; 之后点「去连接」可重新连接。'),
+      tr('取消连接'),
+    )) {
+      return;
+    }
+    try {
+      await ref.read(apiClientProvider).cancelAgentConnection(agent.agentId);
+      if (!mounted) return;
+      _snack(trf('已取消连接 {0}', <Object?>[agent.displayName]));
+      await _refresh();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _snack(trf('取消连接失败: {0}', <Object?>[e.message]));
+    }
   }
 
   /// #jwwcpv: 断开已连接成员。二次确认防误点; 断开后立即离线且
@@ -2374,6 +2410,10 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                 ? () => _openRegister(initialName: _mainSlotId)
                 : () => _openAgent(slot.agentId),
             onEdit: slot == null ? null : () => _openEditMember(slot),
+            onCancelConnection:
+                slot != null && canCancelAgentConnection(slot)
+                    ? () => _cancelConnectionMember(slot)
+                    : null,
             // #bs6lfl: 主聊卡片右键与下方 agent 卡片一致, 同走成员菜单。
             onSecondaryTapDown: slot == null
                 ? null
@@ -2735,7 +2775,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                       ),
                     // 拖动排序 (#yta086): 只有手动模式可拖; 搜索过滤
                     // 时是子集不给拖 (落位语义不清), 状态/连接时间
-                    // 模式禁拖; 手柄独立于行内编辑按钮, 不误触。
+                    // 模式禁拖; 整卡拖, 无六个点手柄 (#j7xnag)。
                     if (!_batchMode &&
                         _pinnedIds.isEmpty &&
                         _statusFilter == null &&
@@ -2784,9 +2824,12 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                             highPriority: _highPriorityOf(a.agentId),
                             selected: a.agentId == _openAgentId,
                             compact: compact,
-                            dragIndex: index,
                             onTap: () => _openAgent(a.agentId),
                             onEdit: () => _openEditMember(a),
+                            onCancelConnection: canCancelAgentConnection(a)
+                                ? () => _cancelConnectionMember(a)
+                                : null,
+                            draggable: true,
                                 pinned: _pinnedIds.contains(a.agentId),
                                 archived: _archivedIds.contains(a.agentId),
                                 batchMode: _batchMode,
@@ -2822,6 +2865,9 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                           compact: compact,
                           onTap: () => _openAgent(a.agentId),
                           onEdit: () => _openEditMember(a),
+                          onCancelConnection: canCancelAgentConnection(a)
+                              ? () => _cancelConnectionMember(a)
+                              : null,
                           pinned: _pinnedIds.contains(a.agentId),
                           archived: _archivedIds.contains(a.agentId),
                           batchMode: _batchMode,
@@ -2982,11 +3028,16 @@ class _MainSlot extends StatelessWidget {
     this.selected = false,
     required this.onTap,
     this.onEdit,
+    this.onCancelConnection,
     this.onSecondaryTapDown,
   });
 
   final Agent? agent;
   final VoidCallback? onEdit;
+
+  /// 连接中/待批准 (Pending) 时主聊卡的取消连接入口 (#j7xnag);
+  /// Active 不显示, 已连接断开不在本卡范围。
+  final VoidCallback? onCancelConnection;
   final GestureTapDownCallback? onSecondaryTapDown;
 
   /// 是否已有真实成员: 没有时只说"未连接", 不突出假槽位名字。
@@ -3080,6 +3131,11 @@ class _MainSlot extends StatelessWidget {
                                 minWidth: 24, minHeight: 24),
                             onPressed: onEdit,
                           ),
+                        if (onCancelConnection != null && agent != null)
+                          MemberCancelConnectionButton(
+                            agentId: agent!.agentId,
+                            onPressed: onCancelConnection!,
+                          ),
                       ],
                     ),
                     if (sub.isNotEmpty)
@@ -3115,7 +3171,8 @@ class _MemberRow extends StatelessWidget {
     required this.onTap,
     required this.onSecondaryTapDown,
     this.onEdit,
-    this.dragIndex,
+    this.onCancelConnection,
+    this.draggable = false,
     this.pinned = false,
     this.archived = false,
     this.batchMode = false,
@@ -3127,9 +3184,13 @@ class _MemberRow extends StatelessWidget {
   final Agent agent;
   final VoidCallback? onEdit;
 
-  /// 非空时行尾显示拖动手柄提示 (#yta086); 整卡可拖, 行内编辑
-  /// 按钮与整行点击不受影响。
-  final int? dragIndex;
+  /// 连接中/待批准 (Pending) 时行尾显示取消连接入口 (#j7xnag);
+  /// Active/Unconnected/Suspended 为 null 不显示。整卡仍可拖排序。
+  final VoidCallback? onCancelConnection;
+
+  /// 整卡可拖排序时 hover 显示 grab 光标; 批量/非手动模式为
+  /// false, 不显示 grab (B-GRAB-CURSOR)。
+  final bool draggable;
   final String? vendor;
   final String role;
   final AgentState state;
@@ -3156,7 +3217,9 @@ class _MemberRow extends StatelessWidget {
     final String name = agent.name.isEmpty ? agent.agentId : agent.name;
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-      child: PressScale(
+      child: MemberDragCursor(
+        draggable: draggable && !batchMode,
+        child: PressScale(
         onTap: batchMode ? onBatchToggle : onTap,
         onSecondaryTapDown: onSecondaryTapDown,
         child: Container(
@@ -3266,8 +3329,11 @@ class _MemberRow extends StatelessWidget {
                                 minWidth: 24, minHeight: 24),
                             onPressed: onEdit,
                           ),
-                        if (dragIndex != null)
-                          MemberDragHandle(index: dragIndex!),
+                        if (onCancelConnection != null && !batchMode)
+                          MemberCancelConnectionButton(
+                            agentId: agent.agentId,
+                            onPressed: onCancelConnection!,
+                          ),
                       ],
                     ),
                     Tooltip(
@@ -3306,6 +3372,7 @@ class _MemberRow extends StatelessWidget {
               ),
             ],
           ),
+        ),
         ),
       ),
     );

@@ -444,6 +444,7 @@ COOKIE_WRITE_MATRIX = frozenset({
     ("PUT", "/agents/{agent_id}/adapter"),
     ("POST", "/agents/{agent_id}/approve"),
     ("POST", "/agents/{agent_id}/card"),
+    ("POST", "/agents/{agent_id}/connect/cancel"),
     ("POST", "/agents/{agent_id}/connect/revoke"),
     ("POST", "/agents/{agent_id}/digest/collect"),
     ("POST", "/agents/{agent_id}/disconnect"),

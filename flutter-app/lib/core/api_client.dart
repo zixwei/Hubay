@@ -785,6 +785,18 @@ class ApiClient {
     }
   }
 
+  /// POST /agents/{id}/connect/cancel (#j7xnag): 取消连接中/待批准
+  /// (Pending) 成员。Hub 同事务作废旧连接码与待批准 agent.admit
+  /// 记录, 档案回 Unconnected 可重新去连接; Active/Suspended 返回
+  /// 409, 不触碰已连接成员的断开/删除。
+  Future<Agent> cancelAgentConnection(String agentId) async {
+    final Map<String, dynamic> data = await post(
+      '/agents/${_enc(agentId)}/connect/cancel',
+      data: <String, dynamic>{},
+    );
+    return Agent.fromJson(data);
+  }
+
   Future<Agent> suspendAgent(String agentId) async {
     final Map<String, dynamic> data = await post(
       '/agents/${_enc(agentId)}/suspend',

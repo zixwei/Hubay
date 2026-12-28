@@ -35,8 +35,13 @@ SHA-256 校验才进安装包 (`flutter-app/windows/build_hub_payload.ps1`)。
 - 自报名不能接管已有成员: 只有主人发码时预填了 agent_id, 且该
   成员仍为 Active, 兑换才可重连 (更新名字/产品并轮换旧钥匙)。
   Pending/Suspended 成员不能靠连接码自动复活; 未知/已用/过期/已撤销
-  或对应非 Active 成员的码统一返回 `invalid_connect_code`。主人必须先走
-  正常批准流程，再为 Active 成员发新码。留空的码靠自报名
+  或对应 Pending/Suspended 成员的码统一返回 `invalid_connect_code`。
+  主人必须先走正常批准流程，再为 Active 成员发新码。唯一例外是
+  `Unconnected`: 它只由主人取消一个 Pending 连接
+  (`POST /agents/{id}/connect/cancel`, 同事务作废旧码与待批准的
+  `agent.admit` 记录) 产生, 档案保留为未连接; 之后主人新发的连接码
+  可直接重连, 取消前的旧码仍已作废。Active/Suspended 调取消接口
+  返回 409 且不触碰成员, 已连接成员的断开/删除不在此范围。留空的码靠自报名
   派生 id, 与已有成员撞名 (含已停用成员, 含同名显示) 一律 409
   `agent_id_taken` 拒绝, 不触碰已有成员与它的钥匙, 也不花掉连接码,
   换个名字可在过期前重试; 要让已有 agent 重连, 主人预填它的
@@ -48,7 +53,8 @@ SHA-256 校验才进安装包 (`flutter-app/windows/build_hub_payload.ps1`)。
   自有订阅行 (plan_label「自有 agent (连接码)」, verified_by
   `owner-connect-code`), 让订阅状态与派任务门禁口径一致, 不冒充真实
   厂商订阅。已有 Pending/Suspended agent 必须先走正常批准流程, 之后
-  才能用新码连接。
+  才能用新码连接; 主人取消 Pending 连接后保留的 Unconnected 档案
+  例外, 新码即主人明确的重连动作。
 
 ## 主人使用步骤 (大白话)
 
