@@ -301,7 +301,6 @@ void main() {
               child: Row(
                 children: <Widget>[
                   Expanded(child: Text(names[i])),
-                  if (manual) MemberDragHandle(index: i),
                 ],
               ),
             ),
@@ -327,20 +326,34 @@ void main() {
       );
     }
 
-    testWidgets('手柄热区 32x40, 图标放大', (WidgetTester tester) async {
+    testWidgets('无六个点手柄 (#j7xnag), 手动模式也不显示',
+        (WidgetTester tester) async {
       await tester.pumpWidget(harness(
         manual: true,
         onReorder: (_, __) {},
         onTap: (_) {},
       ));
-      expect(
-        tester.getSize(find.byKey(const Key('member-drag-handle')).first),
-        const Size(32, 40),
+      expect(find.byIcon(Icons.drag_indicator), findsNothing);
+      expect(find.byKey(const Key('member-drag-handle')), findsNothing);
+    });
+
+    testWidgets('断开入口可见可点 (#j7xnag)', (WidgetTester tester) async {
+      int taps = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MemberDisconnectButton(
+              agentId: 'a',
+              onPressed: () => taps++,
+            ),
+          ),
+        ),
       );
-      final Icon icon = tester.widget(
-        find.byIcon(Icons.drag_indicator).first,
-      );
-      expect(icon.size, greaterThanOrEqualTo(22));
+      expect(find.byIcon(Icons.link_off), findsOneWidget);
+      expect(find.byIcon(Icons.drag_indicator), findsNothing);
+      await tester.tap(find.byKey(const Key('member-disconnect-a')));
+      await tester.pump();
+      expect(taps, 1);
     });
 
     testWidgets('整卡直接拖触发 reorder (不等长按)', (WidgetTester tester) async {
@@ -374,7 +387,7 @@ void main() {
       expect(moves, isEmpty);
     });
 
-    testWidgets('非手动模式无手柄, 拖不 reorder', (WidgetTester tester) async {
+    testWidgets('非手动模式无六个点, 拖不 reorder', (WidgetTester tester) async {
       final List<List<int>> moves = <List<int>>[];
       await tester.pumpWidget(harness(
         manual: false,

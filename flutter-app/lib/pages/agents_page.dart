@@ -237,56 +237,29 @@ class AgentSortSelector extends StatelessWidget {
   }
 }
 
-/// 成员拖动手柄 (主人 2026-12-26: 原 16px 小图标认不出是拖动)。
-/// 热区 32x40, 图标 22px, hover 抓取光标+底色, tooltip 保留。
-/// 主人 2026-12-27: 整卡可拖 (itemBuilder 的
-/// ReorderableDragStartListener 包整卡, 不只手柄/长按), 手柄只作
-/// 视觉提示不再单独起拖 (防嵌套 listener 双触发); 点击仍选中,
-/// 编辑按钮点击不受影响 (拖动需越过手势阈值)。
-class MemberDragHandle extends StatefulWidget {
-  const MemberDragHandle({super.key, required this.index});
+/// agent 卡右侧「断开连接」入口 (#j7xnag: 删六个点拖动手柄,
+/// 整卡仍可拖排序; 断开不再只藏右键菜单)。点击走
+/// _disconnectMember 二次确认, 不直接断。
+class MemberDisconnectButton extends StatelessWidget {
+  const MemberDisconnectButton({
+    super.key,
+    required this.agentId,
+    required this.onPressed,
+  });
 
-  final int index;
-
-  static const double hitWidth = 32;
-  static const double hitHeight = 40;
-
-  @override
-  State<MemberDragHandle> createState() => _MemberDragHandleState();
-}
-
-class _MemberDragHandleState extends State<MemberDragHandle> {
-  bool _hover = false;
+  final String agentId;
+  final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    return MouseRegion(
-      cursor: SystemMouseCursors.grab,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: Tooltip(
-        message: tr('拖动排序'),
-        child: Container(
-          key: const Key('member-drag-handle'),
-          width: MemberDragHandle.hitWidth,
-          height: MemberDragHandle.hitHeight,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: _hover
-                ? AppColors.accentMuted.withValues(alpha: 0.55)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppRadius.small),
-          ),
-          child: Icon(
-            Icons.drag_indicator,
-            size: 22,
-            color: _hover
-                ? theme.colorScheme.onSurface
-                : theme.textTheme.labelMedium?.color,
-          ),
-        ),
-      ),
+    return IconButton(
+      key: Key('member-disconnect-$agentId'),
+      tooltip: tr('断开连接'),
+      icon: const Icon(Icons.link_off, size: 15),
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+      onPressed: onPressed,
     );
   }
 }
@@ -2374,6 +2347,10 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                 ? () => _openRegister(initialName: _mainSlotId)
                 : () => _openAgent(slot.agentId),
             onEdit: slot == null ? null : () => _openEditMember(slot),
+            onDisconnect: slot != null &&
+                    slot.status.toLowerCase() == 'active'
+                ? () => _disconnectMember(slot)
+                : null,
             // #bs6lfl: 主聊卡片右键与下方 agent 卡片一致, 同走成员菜单。
             onSecondaryTapDown: slot == null
                 ? null
@@ -2735,7 +2712,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                       ),
                     // 拖动排序 (#yta086): 只有手动模式可拖; 搜索过滤
                     // 时是子集不给拖 (落位语义不清), 状态/连接时间
-                    // 模式禁拖; 手柄独立于行内编辑按钮, 不误触。
+                    // 模式禁拖; 整卡拖, 无六个点手柄 (#j7xnag)。
                     if (!_batchMode &&
                         _pinnedIds.isEmpty &&
                         _statusFilter == null &&
@@ -2784,9 +2761,12 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                             highPriority: _highPriorityOf(a.agentId),
                             selected: a.agentId == _openAgentId,
                             compact: compact,
-                            dragIndex: index,
                             onTap: () => _openAgent(a.agentId),
                             onEdit: () => _openEditMember(a),
+                            onDisconnect:
+                                a.status.toLowerCase() == 'active'
+                                    ? () => _disconnectMember(a)
+                                    : null,
                                 pinned: _pinnedIds.contains(a.agentId),
                                 archived: _archivedIds.contains(a.agentId),
                                 batchMode: _batchMode,
@@ -2822,6 +2802,10 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                           compact: compact,
                           onTap: () => _openAgent(a.agentId),
                           onEdit: () => _openEditMember(a),
+                          onDisconnect:
+                              a.status.toLowerCase() == 'active'
+                                  ? () => _disconnectMember(a)
+                                  : null,
                           pinned: _pinnedIds.contains(a.agentId),
                           archived: _archivedIds.contains(a.agentId),
                           batchMode: _batchMode,
@@ -2982,11 +2966,13 @@ class _MainSlot extends StatelessWidget {
     this.selected = false,
     required this.onTap,
     this.onEdit,
+    this.onDisconnect,
     this.onSecondaryTapDown,
   });
 
   final Agent? agent;
   final VoidCallback? onEdit;
+  final VoidCallback? onDisconnect;
   final GestureTapDownCallback? onSecondaryTapDown;
 
   /// 是否已有真实成员: 没有时只说"未连接", 不突出假槽位名字。
@@ -3080,6 +3066,11 @@ class _MainSlot extends StatelessWidget {
                                 minWidth: 24, minHeight: 24),
                             onPressed: onEdit,
                           ),
+                        if (onDisconnect != null && agent != null)
+                          MemberDisconnectButton(
+                            agentId: agent!.agentId,
+                            onPressed: onDisconnect!,
+                          ),
                       ],
                     ),
                     if (sub.isNotEmpty)
@@ -3115,7 +3106,7 @@ class _MemberRow extends StatelessWidget {
     required this.onTap,
     required this.onSecondaryTapDown,
     this.onEdit,
-    this.dragIndex,
+    this.onDisconnect,
     this.pinned = false,
     this.archived = false,
     this.batchMode = false,
@@ -3127,9 +3118,9 @@ class _MemberRow extends StatelessWidget {
   final Agent agent;
   final VoidCallback? onEdit;
 
-  /// 非空时行尾显示拖动手柄提示 (#yta086); 整卡可拖, 行内编辑
-  /// 按钮与整行点击不受影响。
-  final int? dragIndex;
+  /// 已连接 (active) 时行尾显示断开入口 (#j7xnag); 非 active
+  /// 为 null 不显示, 那时行内是「去连接」。整卡仍可拖排序。
+  final VoidCallback? onDisconnect;
   final String? vendor;
   final String role;
   final AgentState state;
@@ -3266,8 +3257,11 @@ class _MemberRow extends StatelessWidget {
                                 minWidth: 24, minHeight: 24),
                             onPressed: onEdit,
                           ),
-                        if (dragIndex != null)
-                          MemberDragHandle(index: dragIndex!),
+                        if (onDisconnect != null && !batchMode)
+                          MemberDisconnectButton(
+                            agentId: agent.agentId,
+                            onPressed: onDisconnect!,
+                          ),
                       ],
                     ),
                     Tooltip(
