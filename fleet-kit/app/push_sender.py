@@ -120,7 +120,7 @@ def _clean(value, field: str, max_len: int) -> str:
 def _validate_registration(device_id, platform, token, app_version):
     device_id = _clean(device_id, "device_id", _MAX_DEVICE_ID)
     token = _clean(token, "token", _MAX_TOKEN)
-    if platform not in PLATFORMS:
+    if not isinstance(platform, str) or platform not in PLATFORMS:
         raise PushError(400, "unsupported_platform")
     if app_version is None:
         app_version = ""
@@ -406,7 +406,19 @@ class PushDispatcher:
                         "pending_count": int(
                             self._pending[key]["count"])}
             self._last_sent[key] = now
-            self._pending.pop(key, None)
+            pending = self._pending.pop(key, None)
+            if pending is not None:
+                # Window ended before flush_due() ran: merge the
+                # coalesced pending into this dispatch instead of
+                # discarding it (count summed, latest reason/ids).
+                merged = dict(pending)
+                merged["count"] = str(
+                    int(pending["count"]) + int(payload["count"]))
+                merged["reason"] = payload["reason"]
+                for id_key in ("task_id", "group_id"):
+                    if id_key in payload:
+                        merged[id_key] = payload[id_key]
+                payload = merged
         return self._dispatch(tenant_id, user_id, payload)
 
     def flush_due(self) -> list[dict]:

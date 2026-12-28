@@ -149,6 +149,8 @@ def test_tenant_isolation_and_user_from_credential(enabled):
 def test_register_validation(enabled):
     with TestClient(app) as client:
         assert register(client, platform="windows").status_code == 400
+        for bad in ([], {}, 1, True, None):
+            assert register(client, platform=bad).status_code == 400
         assert register(client, token="").status_code == 400
         assert register(client, device="has space").status_code == 400
         assert rows() == []
@@ -287,3 +289,34 @@ def test_dispatch_unregistered_sender_deletes_token(enabled):
     assert result["sent"] == 0
     assert result["errors"][0]["token_deleted"] is True
     assert rows() == []
+
+
+def test_notify_after_window_merges_pending_without_flush(enabled):
+    push_sender.register_token("tenant-a", "owner", "dev-1",
+                               "android", TOKEN)
+    clock = [2000.0]
+    sender = push_sender.MockPushSender(
+        resolver=lambda host: ["142.250.72.14"])
+    dispatcher = push_sender.PushDispatcher(
+        sender=sender, clock=lambda: clock[0])
+    first = dispatcher.notify("tenant-a", "owner", "task_assigned",
+                              task_id="t1")
+    assert first["status"] == "sent"
+    clock[0] += 10
+    dispatcher.notify("tenant-a", "owner", "message",
+                      task_id="t2", count=2)
+    clock[0] += 10
+    merged = dispatcher.notify("tenant-a", "owner", "message",
+                               task_id="t3")
+    assert merged["pending_count"] == 3
+    # Past the window, notify arrives before flush_due(): the
+    # coalesced pending must merge into this dispatch, not vanish.
+    clock[0] += 41
+    result = dispatcher.notify("tenant-a", "owner", "approval",
+                               task_id="t4")
+    assert result["status"] == "sent" and result["sent"] == 1
+    assert len(dispatcher.sender.sent) == 2
+    payload = dispatcher.sender.sent[1]["payload"]
+    assert payload == {"reason": "approval", "count": "4",
+                       "task_id": "t4"}
+    assert dispatcher.flush_due() == []
