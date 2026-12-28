@@ -110,7 +110,12 @@ VALIDITY_KEEP = object()
 # agent. The wake-email SMTP account lives here as one JSON value --
 # not in .env, not in any external vault.
 WAKE_SMTP_SECRET_NAME = "octopus-wake-smtp"
-HUB_ONLY_SECRETS = frozenset({WAKE_SMTP_SECRET_NAME})
+# Firebase service-account JSON for FCM push (card D,
+# app/fcm_sender.py): same Hub-only caliber -- owner-written in the
+# app, read only by Hub code at send time, never grantable.
+FCM_SERVICE_ACCOUNT_SECRET_NAME = "hubay-fcm-service-account"
+HUB_ONLY_SECRETS = frozenset({
+    WAKE_SMTP_SECRET_NAME, FCM_SERVICE_ACCOUNT_SECRET_NAME})
 
 # Connector cloud-sync names (#342): connector.<esc cid>.<esc aid>
 # is the credential, connector-tombstone.<...> the disconnect

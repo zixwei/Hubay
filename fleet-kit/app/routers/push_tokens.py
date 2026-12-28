@@ -38,7 +38,13 @@ def _call(fn, *args, **kwargs):
 
 @router.get("/push/status")
 def push_status(auth=Depends(require_api_key)):
-    return {"enabled": push_sender.enabled(), "sender": "mock",
+    # Card D: real FCM sender, fail-closed without a vault service
+    # account. Only the configured boolean is exposed, never any
+    # credential material.
+    from app import fcm_sender
+    return {"enabled": push_sender.enabled(), "sender": "fcm",
+            "credential_configured": fcm_sender.credential_configured(
+                auth["tenant_id"]),
             "platforms": sorted(push_sender.PLATFORMS)}
 
 
