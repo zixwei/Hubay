@@ -295,3 +295,16 @@ PR465 r3 blocker -> fix -> test (wuse r3):
 | B-WIRE | signIn poll on binding version/updated_at/counts_as_connected change; same-tenant reauth bumps token_version | flutter 'Hub flow signIn returns on same-account reauth version change'; flutter 'Hub flow signIn returns on counts_as_connected transition'; test_b_wire_r3_same_account_reauth_bumps_version |
 | B-C1 | per-provider secret required in both CI scans (explicit failure, no vacuous pass); UTF16 offset 0+1 LE+BE both scans | test_b_c1_r3_per_provider_secret_required_utf16_alignments |
 | B-C3 | consumed PK/lookup scoped tenant+provider+account, legacy PK migrated | test_b_c3_r3_consumed_scoped_no_cross_tenant_poison; test_b_c3_r3_consumed_legacy_pk_migrated |
+
+## 与登录身份的平面分界 (docs/login-identity-design.md)
+
+本文是平面2 连接器授权 (Hub 代表用户读数据,
+oauth_bindings envelope). 平面1 登录身份 (操作者是谁)
+见 docs/login-identity-design.md, 后端已实现
+(fleet-kit/app/login_identity.py, PR #486): identity
+callback 只建 login_identity_bindings/session, 永不创建
+connector binding; connector callback 只建
+oauth_bindings, 永不签发 identity session. google_identity
+是独立 client, 不复用本文 A 类连接器 client; 登录
+session 不能取连接器 token, 连接器 token 不能建
+session. 两平面撤销互不连坐.

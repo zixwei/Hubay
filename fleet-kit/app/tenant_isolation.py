@@ -493,4 +493,18 @@ ROUTES_WITHOUT_AUTH_DEPENDENCY = frozenset({
     # no auth dependency. Start/paste/refresh/disconnect/bindings
     # carry require_tenant_auth Depends and are not listed.
     ("GET", "/oauth/{provider}/callback"),
+    # Login identity (docs/login-identity-design.md C1-C8):
+    # providers is public status only; challenge/start/exchange
+    # authenticate by Hub-issued one-time challenge + desktop
+    # signature (+ one-time exchange code); callback by txn
+    # cookie + one-time state; pending/approve check the
+    # tenant_admin session in-handler (_login_owner), so none
+    # carry an auth dependency.
+    ("GET", "/auth/login/providers"),
+    ("POST", "/auth/login/challenge"),
+    ("POST", "/auth/login/{provider}/start"),
+    ("GET", "/auth/login/{provider}/callback"),
+    ("POST", "/auth/login/exchange"),
+    ("GET", "/auth/login/pending"),
+    ("POST", "/auth/login/approve"),
 })

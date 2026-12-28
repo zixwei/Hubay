@@ -38,3 +38,13 @@ Hub protocol changes are additive only: new heartbeat fields are
 optional, old clients keep working, and existing members stay
 connected. Cloud slimming (cutting the local layer) triggers only
 after the fleet has moved into Hubay.
+
+## Login identity is not a connection
+
+Operator login identity (Google/ChatGPT sign-in, plane 1 in
+docs/login-identity-design.md) is neither a member nor a
+tool connection: it proves who the operator is, holds no
+data grant, and is excluded from every "connected" count
+and from the member/tool lists above. Connecting Gmail or
+a ChatGPT member never implies the operator logged in with
+that account, and vice versa.

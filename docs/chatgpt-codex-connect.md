@@ -218,6 +218,10 @@ Codex 产品 runner。
 ## 与 ChatGPT 登录的区别
 
 本文是 ChatGPT/Codex 作为成员接入 (平面3), 不是主人用
-ChatGPT 账号登录 Hubay (平面1). 登录设计见
-docs/login-identity-design.md; 成员 Active 不等于主人已
-以 ChatGPT 账号登录, agent key/MCP token 不能登录成 owner.
+ChatGPT 账号登录 Hubay (平面1). 登录设计与后端实现见
+docs/login-identity-design.md (PR #486, 未注册 client,
+未配置时 start 503): 成员 Active 不等于主人已以 ChatGPT
+账号登录, agent key/MCP token 不能登录成 owner, 也不能
+批准登录身份 (approve 只认 tenant_admin session).
+ChatGPT 登录身份与 Google 身份是两个独立 provider 行,
+同 sub 不互认, ChatGPT 不能认领 Google legacy 行.

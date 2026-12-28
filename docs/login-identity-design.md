@@ -1,11 +1,14 @@
-# ChatGPT + Google 登录设计 (docs 对照, 未实现)
+# ChatGPT + Google 登录设计 (后端核心已实现, 未注册 client)
 
-状态: 后端核心已实现 (app/login_identity.py + /auth/login/*), 未注册 client, 未配置时 start 503. 注: 表名 login_identity_bindings (identity_bindings 已被订阅绑定占用). wuse 预审 PASS C1-C8 (帖 #p3zt9y),
-本文件按**预审原编号**逐条落对照 (r1 编号错位已按
-review 6530160441 修正). **本 PR 只写文档: 不写代码,
-不注册 OAuth client, 不申请 scope, 不改现有登录/
-连接器行为.** 实现 PR 须对照本文件验收, 真机登录
-一律 UNKNOWN 直到真实账号实测.
+状态: 后端核心已实现 (fleet-kit/app/login_identity.py +
+/auth/login/* 路由, PR #486), 未注册任何 OAuth client,
+未配置时 start 503 login_provider_unconfigured. 注: 表名
+login_identity_bindings (identity_bindings 已被订阅绑定
+占用). wuse 预审 PASS C1-C8 (帖 #p3zt9y), 本文件按
+**预审原编号**逐条落对照 (r1 编号错位已按 review
+6530160441 修正). 不注册 OAuth client, 不申请 scope,
+不改现有连接器行为. 真机登录一律 UNKNOWN 直到真实
+账号实测.
 
 适用: 用 ChatGPT (OpenAI) 账号或 Google 账号登录 Hubay
 确认"你是谁". 不适用: 连接器数据授权 (Gmail/Drive/
@@ -27,14 +30,14 @@ Notion 等读数据), ChatGPT/Codex 作为成员接入, 订阅/
 
 | 平面 | 回答的问题 | 凭据/表 | 不是什么 |
 |---|---|---|---|
-| 1 登录身份 | 操作者是谁 (owner/admin/member) | IdP id_token 验后即弃; `identity_bindings` 只存 hash; Hub 自发 session | 不是数据授权 |
+| 1 登录身份 | 操作者是谁 (owner/admin/member) | IdP id_token 验后即弃; `login_identity_bindings` 只存 hash; Hub 自发 session | 不是数据授权 |
 | 2 连接器授权 | Hub 能代表谁读哪家数据 | `oauth_bindings` envelope (docs/oauth-plan.md) | 不是登录, 绑 Gmail 不等于以该 Google 账号登录/owner |
 | 3 成员接入 | 哪个 agent 在干活 | agent key / MCP OAuth token (docs/chatgpt-codex-connect.md) | 不是主人登录, ChatGPT 成员 Active 不等于主人以 ChatGPT 登录 |
 
 - 三平面凭据不互换: session 不能调连接器 get_token,
   连接器 access_token 不能建 session, agent key 不能
   登录成 owner. **身份不复用 oauth_bindings**: 登录
-  只落 `identity_bindings`, 不读不写 connector
+  只落 `login_identity_bindings`, 不读不写 connector
   envelope, 两表主密钥/撤销路径分离.
 - 三平面撤销互不连坐, 只可联动提示: 退出登录只销
   session; 断连接器只删该 binding; 断成员只销 agent
@@ -247,7 +250,7 @@ offline_access/plan scope. 新增 scope 先补本表并
 
 ## C8 负例矩阵 / 文档对照
 
-### 负例 pin 矩阵 (实现 PR 落测试, 本 PR 无代码)
+### 负例 pin 矩阵 (已落 tests/test_login_identity.py, 命名逐字)
 
 | # | 负例 | 未来测试名 |
 |---|---|---|
@@ -283,6 +286,51 @@ offline_access/plan scope. 新增 scope 先补本表并
 | docs/oauth-plan.md | 平面2/平面1 分界 + identity 不复用 oauth_bindings 互链 |
 | docs/connection-taxonomy.md | 登录身份归类与"已连接"计数排除登录 |
 | 客户端文案 | 登录/连接按钮与未配置文案按 C1/C6 |
+
+## 实现对照 (PR #486, wuse review 6530394895 八阻断)
+
+- 桌面证明: POST /auth/login/challenge 下发一次性
+  challenge (TTL 120s, 只存 hash, 绑 purpose/provider/
+  intent, start 另绑 tenant, exchange 另绑 exchange
+  code hash); start/exchange 验签后原子消费, 重放/
+  过期/跨 purpose/provider/intent/tenant 一律拒.
+- 批准: POST /auth/login/approve 与 GET
+  /auth/login/pending 只认 tenant_admin session
+  (auth_kind=session), tenant/agent key 与 member
+  session 403; approve 只批未分配或本 tenant 的
+  pending, role 只许 tenant_admin/tenant_member,
+  跨 tenant pending 不可见不可批.
+- link/exchange: exchange code 钉事务 tenant; link
+  exchange 不发 session (linked/pending); login
+  exchange 多 tenant approved 且未钉 tenant 拒
+  ambiguous, 钉了选该 tenant, role 为空拒不默认
+  admin. link 回调只动 session tenant 行, 别 tenant
+  approved 行不动, 本 tenant 无行则新建 pending.
+- legacy rekey: 只 google_identity, 单行才原子
+  rekey 保 tenant/role, 多行/冲突转 pending 不合并,
+  tombstone 先查, 窗口 env
+  OCTOPUS_LOGIN_LEGACY_REKEY_UNTIL (epoch, 未设/过期
+  不 rekey), ChatGPT 同 sub 不能认领 Google legacy.
+- redirect_uri 逐字: https 稳定域名, 拒 IP literal/
+  localhost/userinfo/fragment/query/非 443 端口,
+  path 必须恰 /auth/login/{provider}/callback.
+- 接线: emergency-stop 拒 challenge/start/callback/
+  exchange/approve; /auth/login/* 全部响应 (含错误/
+  中间件拒绝) 带 Cache-Control no-store +
+  Referrer-Policy no-referrer, callback 结束清事务
+  cookie; start 时 stale session 在 login intent
+  忽略, link intent 拒. 审计走 observability,
+  只记 provider/result/ref 前缀, 审计失败不挡主流程.
+- 边界类型: 非字符串字段/非对象 claims/header/JWK
+  变体一律 4xx 拒绝不 500; exp/iat 必填数值,
+  JWKS 缓存 TTL 3600s.
+- link/approve/pending 的 cookie 写走现有 session
+  CSRF triple (Origin/Host + CSRF header), 不另开例外.
+- 客户端文案: 现有 flutter 登录页是旧本机 Google
+  流程, 尚无客户端代码调用 /auth/login/*, 故本 PR
+  不改客户端文案; 客户端接入 PR 须按 C1/C6 分开
+  "使用 Google/ChatGPT 登录" 与连接器/成员按钮,
+  未配置 provider 灰显并明示未配置.
 
 ## UNKNOWN
 

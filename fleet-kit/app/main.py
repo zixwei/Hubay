@@ -448,6 +448,11 @@ _EMERGENCY_STOP_CREDENTIAL_MINTS = frozenset({
     ("POST", "/auth/session"),
     ("POST", "/auth/session/exchange"),
     ("POST", "/auth/session/rotate"),
+    # Login identity (C1-C8): challenge/start/callback/exchange/
+    # approve are credential mints; pending list stays readable.
+    ("POST", "/auth/login/challenge"),
+    ("POST", "/auth/login/exchange"),
+    ("POST", "/auth/login/approve"),
 })
 
 
@@ -468,8 +473,10 @@ class _EmergencyStopMiddleware:
         method = (scope.get("method") or "").upper()
         path = (scope.get("path") or "/").rstrip("/") or "/"
         if (scope.get("type") == "http" and method == "GET"
-                and path.startswith("/oauth/")
-                and path.endswith("/callback")
+                and ((path.startswith("/oauth/")
+                      and path.endswith("/callback"))
+                     or (path.startswith("/auth/login/")
+                         and path.endswith("/callback")))
                 and mcp_policy.emergency_stop_active()):
             # Callback mints a binding; deny before the handler so
             # the one-time state is not consumed. Disconnect
@@ -490,7 +497,9 @@ class _EmergencyStopMiddleware:
             if (method, path) in _EMERGENCY_STOP_CREDENTIAL_MINTS or (
                     method == "POST" and path.startswith("/oauth/")
                     and path.rsplit("/", 1)[-1] in (
-                        "start", "paste-token", "refresh")):
+                        "start", "paste-token", "refresh")) or (
+                    method == "POST" and path.startswith("/auth/login/")
+                    and path.endswith("/start")):
                 response = JSONResponse(
                     {"detail": "emergency_stop",
                      "error": "policy_denied", "tier": mcp_policy.DENY,
@@ -661,7 +670,9 @@ class _OAuthHeadersMiddleware:
     async def __call__(self, scope, receive, send):
         path = scope.get("path") or ""
         if scope.get("type") != "http" or not (
-                path == "/oauth" or path.startswith("/oauth/")):
+                path == "/oauth" or path.startswith("/oauth/")
+                or path == "/auth/login"
+                or path.startswith("/auth/login/")):
             await self.app(scope, receive, send)
             return
         started = False
@@ -1507,30 +1518,107 @@ def revoke_all_browser_sessions(auth=Depends(require_tenant_auth)):
 
 
 # --- Google + ChatGPT login identity (login-identity-design C1-C8) --
+# Every login response (success or error) carries no-store +
+# no-referrer; errors are JSONResponse, never raised, so no
+# error branch can drop the headers. The headers middleware
+# covers middleware refusals/500s on /auth/login/* too.
+_LOGIN_HEADERS = {"Cache-Control": "no-store",
+                  "Referrer-Policy": "no-referrer"}
+
+
+def _login_error(code, status):
+    return JSONResponse({"detail": code}, status_code=status,
+                        headers=_LOGIN_HEADERS)
+
+
+def _login_body(body):
+    return body if isinstance(body, dict) else None
+
+
+def _login_session(request, intent):
+    """Session for login routes. intent=login: a stale/invalid
+    session is ignored (treated as none, first login must not
+    deadlock); intent=link: it refuses. Returns (sess, error)."""
+    from app.identity import _session_auth
+    try:
+        return _session_auth(request), None
+    except Exception:
+        if intent == "link":
+            return None, _login_error("login_link_requires_session", 403)
+        return None, None
+
+
+def _login_owner(request):
+    """Approve/pending are owner-only: live session with
+    role=tenant_admin (auth_kind=session). Tenant/agent keys and
+    member sessions get 403."""
+    from app.identity import _session_auth
+    try:
+        sess = _session_auth(request)
+    except Exception:
+        sess = None
+    if not sess or sess.get("auth_kind") != "session" or \
+            sess.get("role") != "tenant_admin":
+        return None
+    return sess
+
+
 @app.get("/auth/login/providers")
 def login_providers():
     from app import login_identity as _li
-    return {"providers": [_li.provider_status(p) for p in _li.PROVIDERS]}
+    return JSONResponse(
+        {"providers": [_li.provider_status(p) for p in _li.PROVIDERS]},
+        headers=_LOGIN_HEADERS)
+
+
+@app.post("/auth/login/challenge")
+def login_challenge(request: Request, body=Body(...)):
+    from app import login_identity as _li
+    body = _login_body(body)
+    if body is None:
+        return _login_error("login_field_invalid", 400)
+    intent = body.get("intent")
+    sess, err = _login_session(request, intent)
+    if err is not None:
+        return err
+    tenant_id = body.get("tenant_id")
+    if intent == "link":
+        # Link challenges pin the session tenant, never a
+        # client-asserted one.
+        tenant_id = (sess or {}).get("tenant_id")
+    try:
+        out = _li.issue_challenge(
+            body.get("purpose"), body.get("provider"), intent,
+            tenant_id=tenant_id,
+            exchange_code=body.get("exchange_code"))
+    except _li.LoginError as e:
+        return _login_error(e.code, e.status)
+    return JSONResponse(out, headers=_LOGIN_HEADERS)
 
 
 @app.post("/auth/login/{provider}/start")
-def login_start(provider: str, request: Request, body: dict = Body(...)):
+def login_start(provider: str, request: Request, body=Body(...)):
     from app import login_identity as _li
-    from app.identity import _session_auth
-    sess = _session_auth(request)
+    body = _login_body(body)
+    if body is None:
+        return _login_error("login_field_invalid", 400)
+    intent = body.get("intent", "login")
+    sess, err = _login_session(request, intent)
+    if err is not None:
+        return err
     try:
         url, cookie = _li.start(
-            provider, body.get("intent", "login"),
-            body.get("desktop_pubkey", ""), body.get("challenge", ""),
-            body.get("signature", ""),
+            provider, intent,
+            body.get("desktop_pubkey"), body.get("challenge"),
+            body.get("signature"),
+            tenant_id=body.get("tenant_id"),
             session_tenant=(sess or {}).get("tenant_id"))
     except _li.LoginError as e:
-        raise HTTPException(status_code=e.status, detail=e.code)
-    resp = JSONResponse({"authorize_url": url})
+        return _login_error(e.code, e.status)
+    resp = JSONResponse({"authorize_url": url}, headers=_LOGIN_HEADERS)
     resp.headers["set-cookie"] = (
         f"{_li.COOKIE_NAME}={cookie}; HttpOnly; Secure; "
         "SameSite=Lax; Path=/auth/login")
-    resp.headers["cache-control"] = "no-store"
     return resp
 
 
@@ -1541,35 +1629,59 @@ def login_callback(provider: str, request: Request, code: str = "",
     cookie = request.cookies.get(_li.COOKIE_NAME, "")
     try:
         out = _li.callback(provider, code, state, cookie)
+        resp = JSONResponse(out, headers=_LOGIN_HEADERS)
     except _li.LoginError as e:
-        raise HTTPException(status_code=e.status, detail=e.code)
-    resp = JSONResponse(out)
-    resp.headers["cache-control"] = "no-store"
-    resp.headers["referrer-policy"] = "no-referrer"
+        resp = _login_error(e.code, e.status)
+    # Transaction cookie dies with the callback, success or error.
+    resp.headers["set-cookie"] = (
+        f"{_li.COOKIE_NAME}=; HttpOnly; Secure; SameSite=Lax; "
+        "Path=/auth/login; Max-Age=0")
     return resp
 
 
 @app.post("/auth/login/exchange")
-def login_exchange(body: dict = Body(...)):
+def login_exchange(body=Body(...)):
     from app import login_identity as _li
+    body = _login_body(body)
+    if body is None:
+        return _login_error("login_field_invalid", 400)
     try:
-        return _li.exchange(
-            body.get("exchange_code", ""), body.get("desktop_pubkey", ""),
-            body.get("challenge", ""), body.get("signature", ""))
+        out = _li.exchange(
+            body.get("exchange_code"), body.get("desktop_pubkey"),
+            body.get("challenge"), body.get("signature"))
     except _li.LoginError as e:
-        raise HTTPException(status_code=e.status, detail=e.code)
+        return _login_error(e.code, e.status)
+    return JSONResponse(out, headers=_LOGIN_HEADERS)
+
+
+@app.get("/auth/login/pending")
+def login_pending(request: Request):
+    from app import login_identity as _li
+    sess = _login_owner(request)
+    if sess is None:
+        return _login_error("login_owner_session_required", 403)
+    return JSONResponse(
+        {"pending": _li.list_pending(sess["tenant_id"])},
+        headers=_LOGIN_HEADERS)
 
 
 @app.post("/auth/login/approve")
-def login_approve(body: dict = Body(...),
-                  auth=Depends(require_tenant_auth)):
+def login_approve(request: Request, body=Body(...)):
     from app import login_identity as _li
+    sess = _login_owner(request)
+    if sess is None:
+        return _login_error("login_owner_session_required", 403)
+    body = _login_body(body)
+    if body is None:
+        return _login_error("login_field_invalid", 400)
     try:
-        return _li.approve(body.get("account_ref_hash", ""),
-                           auth["tenant_id"],
-                           body.get("role", "tenant_admin"))
+        out = _li.approve(body.get("account_ref_hash"),
+                          sess["tenant_id"],
+                          body.get("role", "tenant_admin"))
     except _li.LoginError as e:
-        raise HTTPException(status_code=e.status, detail=e.code)
+        return _login_error(e.code, e.status)
+    return JSONResponse(out, headers=_LOGIN_HEADERS)
+
 
 
 @app.post("/import")
