@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'app_log.dart';
+import 'l10n.dart';
 
 /// 外围插件接口与门控 (卡 A, 设计稿 hubay-firebase-plugin-design-20261228
 /// 第 3 节): 推送 / 崩溃统计是可选外围插件, 不进核心, 可关可拆.
@@ -32,11 +33,11 @@ enum PluginState {
   unavailable,
 }
 
-/// 三态中文文案 (设置页经 tr() 翻译, 测试钉住原文).
+/// 三态文案 (经 tr() 翻译, 中文原文为字典键, 测试钉住).
 String pluginStateLabel(PluginState state) => switch (state) {
-      PluginState.disabled => '未启用',
-      PluginState.enabled => '已启用',
-      PluginState.unavailable => '不可用 (平台不支持)',
+      PluginState.disabled => tr('未启用'),
+      PluginState.enabled => tr('已启用'),
+      PluginState.unavailable => tr('不可用 (平台不支持)'),
     };
 
 /// 构建开关: 发行包是否带厂商插件实现. 默认关 = 厂商 SDK 不进包.

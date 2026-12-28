@@ -3735,12 +3735,12 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
       _peripheralConsentSwitch(
         tr('推送通知 (外围插件)'),
         PeripheralKind.push,
-        'Windows 不支持厂商推送, 现用实时连接 + 本地通知 + 邮件提醒。',
+        tr('Windows 不支持厂商推送, 现用实时连接 + 本地通知 + 邮件提醒。'),
       ),
       _peripheralConsentSwitch(
         tr('崩溃统计 (外围插件)'),
         PeripheralKind.crash,
-        'Windows 不支持厂商崩溃统计, 本地诊断日志为后续方案。',
+        tr('Windows 不支持厂商崩溃统计, 本地诊断日志为后续方案。'),
       ),
     ]);
   }
@@ -3748,12 +3748,12 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
   Widget _peripheralConsentSwitch(
       String label, PeripheralKind kind, String unavailableNote) {
     final PluginGate gate = PluginGate.fromPrefs(kind, appPrefs.value);
-    final String stateText = tr(pluginStateLabel(gate.state));
+    final String stateText = pluginStateLabel(gate.state);
     return SwitchListTile(
       contentPadding: EdgeInsets.zero,
       title: Text(label),
       subtitle: Text(gate.state == PluginState.unavailable
-          ? '$stateText: ${tr(unavailableNote)}'
+          ? '$stateText: $unavailableNote'
           : stateText),
       value: appPrefs.value[pluginConsentPrefKey(kind)] == true,
       onChanged: (bool v) async {
