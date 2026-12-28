@@ -14,7 +14,7 @@ echoed back, only a truncated hash.
 from fastapi import APIRouter, Body, Depends, HTTPException
 
 from app import observability as audit
-from app import push_sender
+from app import config, push_sender
 from app.identity import require_api_key
 
 router = APIRouter()
@@ -34,6 +34,16 @@ def _call(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except push_sender.PushError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message)
+
+
+@router.get("/crash/status")
+def crash_status(auth=Depends(require_api_key)):
+    """Owner gate for crash reporting (card E): Hub-sourced
+    crash_plugin_enabled, default false. The client must treat
+    any fetch failure as disabled (fail-closed)."""
+    return {"enabled": bool(getattr(config, "CRASH_PLUGIN_ENABLED",
+                                     False)),
+            "reporter": "sentry"}
 
 
 @router.get("/push/status")

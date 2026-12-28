@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'app_log.dart';
+import 'peripheral_plugin.dart';
 
 /// 本地崩溃诊断日志 (卡 B, 设计稿第 3/6 节): Windows 不做
 /// Crashlytics, 本地环形缓冲 JSONL 先行。
@@ -373,15 +374,57 @@ class CrashLocalLog {
   }
 }
 
+/// 卡 E Sentry 适配共用同一套净化口径 (不另写一份, 防漂移):
+/// 堆栈只留符号 / 异常只留类型名 / 代码标签校验。
+List<String> crashStackSymbols(StackTrace? stack) =>
+    CrashLocalLog._stackSymbols(stack);
+
+String crashSafeTypeName(String value) =>
+    CrashLocalLog._safeTypeName(value);
+
+String crashSafeLabel(String value, String fallback) =>
+    CrashLocalLog._safeLabel(value, fallback);
+
 /// 安装全局未处理异常捕获, 与现有错误处理衔接:
 /// - FlutterError.onError: 先记本地日志, 再链式调用原 handler
 ///   (无原 handler 时走默认 presentError), 不吞错不改变呈现行为。
 /// - PlatformDispatcher.onError: 先记本地日志, 再链式调用原 handler;
 ///   无原 handler 时返回 false 表示未处理, 保持默认行为 (不吞错)。
+/// - 卡 E 接线 (wuse B-WIRING): [crashPortProvider] 给出已装配的
+///   崩溃上报端口时, 同一异常异步 captureException; 端口内部
+///   门控 (DSN/主人/同意) 关时恒零上报, handler 不另判。provider
+///   为 null 或返回 null (未配置) 时只有本地日志, 行为不变。
 /// 同意关闭时 [CrashLocalLog.record] 零写入, handler 本身无副作用。
 bool _handlersInstalled = false;
+bool _capturing = false;
 
-void installCrashLocalLogHandlers(CrashLocalLog log) {
+void _captureToPort(
+  CrashPort? Function()? crashPortProvider,
+  Object error,
+  StackTrace? stack,
+) {
+  if (crashPortProvider == null || _capturing) return;
+  _capturing = true;
+  try {
+    final CrashPort? port = crashPortProvider();
+    if (port != null) {
+      // best-effort 不阻塞崩溃处理; 端口失败只记脱敏日志不上抛。
+      port.captureException(error, stack).catchError((Object e,
+          StackTrace st) {
+        logSwallowed('crash_handler.capture', e, st);
+      });
+    }
+  } catch (e, st) {
+    logSwallowed('crash_handler.capture', e, st);
+  } finally {
+    _capturing = false;
+  }
+}
+
+void installCrashLocalLogHandlers(
+  CrashLocalLog log, {
+  CrashPort? Function()? crashPortProvider,
+}) {
   // 幂等: 重复安装不叠层, 防一条崩溃记多遍 (AMD 评审)。
   if (_handlersInstalled) return;
   _handlersInstalled = true;
@@ -393,6 +436,7 @@ void installCrashLocalLogHandlers(CrashLocalLog log) {
       details.exception,
       details.stack,
     );
+    _captureToPort(crashPortProvider, details.exception, details.stack);
     if (previousFlutter != null) {
       previousFlutter(details);
     } else {
@@ -403,6 +447,7 @@ void installCrashLocalLogHandlers(CrashLocalLog log) {
       PlatformDispatcher.instance.onError;
   PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
     log.record('platform', 'PlatformDispatcher.onError', error, stack);
+    _captureToPort(crashPortProvider, error, stack);
     if (previousPlatform != null) return previousPlatform(error, stack);
     return false;
   };
