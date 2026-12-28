@@ -7,6 +7,7 @@ import '../core/api_client.dart';
 import '../core/models.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_top_bar.dart';
+import '../widgets/content_column.dart';
 import 'files_page.dart';
 import 'group_chat_pane.dart';
 import 'task_detail_page.dart';
@@ -156,7 +157,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    return Padding(
+    return ContentColumn(
       padding: PageHeader.pagePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
