@@ -198,7 +198,7 @@ class _VendorAvatarState extends State<VendorAvatar> {
 
   @override
   Widget build(BuildContext context) {
-    final String? key = vendorKey(widget.vendor);
+    final String? key = vendorKey(widget.vendor) ?? vendorKey(widget.name);
     final String? asset = key == null ? null : VENDOR_LOGOS[key];
     if (asset == null || _failed) return _letters();
     return ClipOval(
