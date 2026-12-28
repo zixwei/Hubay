@@ -3015,4 +3015,10 @@ const Map<String, String> kEnglishStrings = <String, String>{
   '取消后, 已发出的连接码和待批准记录都会失效, 这张卡回到未连接; 之后点「去连接」可重新连接。': 'After cancelling, issued connect codes and pending approval records become invalid and this card returns to not connected; tap Connect to reconnect later.',
   '已取消连接 {0}': 'Cancelled connecting {0}',
   '取消连接失败: {0}': 'Failed to cancel connection: {0}',
+  '诊断日志': 'Diagnostic log',
+  '本地崩溃诊断日志 (默认关): 打开后未处理异常只记类型与堆栈符号到本机, 不含消息正文与密钥, 不自动发送。关闭即停写并删除本地日志。': 'Local crash diagnostic log (off by default): when on, unhandled errors record only the type and stack symbols on this device, with no message content or secrets, and nothing is sent automatically. Turning it off stops recording and deletes the local log.',
+  '记录本地崩溃诊断日志': 'Record local crash diagnostic log',
+  '导出诊断包': 'Export diagnostic bundle',
+  '诊断包已导出: {0}': 'Diagnostic bundle exported: {0}',
+  '导出诊断包失败': 'Failed to export diagnostic bundle',
 };

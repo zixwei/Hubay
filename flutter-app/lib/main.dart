@@ -47,6 +47,7 @@ import 'widgets/window_controls.dart';
 import 'core/l10n.dart';
 import 'core/app_log.dart';
 import 'core/peripheral_plugin.dart';
+import 'core/crash_local_log.dart';
 
 final GlobalKey<ScaffoldMessengerState> rootScaffoldMessengerKey =
     GlobalKey<ScaffoldMessengerState>();
@@ -344,6 +345,14 @@ class _RememberWindowBounds with WindowListener {
 final ValueNotifier<Map<String, dynamic>> appPrefs =
     ValueNotifier<Map<String, dynamic>>(Map<String, dynamic>.of(kDefaultPrefs));
 
+/// 诊断日志同意同步 (卡 B): permDiagnostics 开才落盘;
+/// 关 = 立即停写并删本地日志 (撤回同意)。
+void syncCrashLocalLogConsent() {
+  final bool on = appPrefs.value['permDiagnostics'] == true;
+  CrashLocalLog.instance.enabled = on;
+  if (!on) CrashLocalLog.instance.clear();
+}
+
 /// 先改内存再写存储; 写入失败时把该键恢复成旧值并抛出, 由调用方提示。
 Future<void> updatePref(String key, dynamic value) async {
   final bool hadOld = appPrefs.value.containsKey(key);
@@ -367,6 +376,7 @@ Future<void> updatePref(String key, dynamic value) async {
     }
     rethrow;
   }
+  if (key == 'permDiagnostics') syncCrashLocalLogConsent();
 }
 
 final FlutterLocalNotificationsPlugin notifications =
@@ -381,11 +391,18 @@ final LoginController loginController = sharedLoginController;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 本地崩溃诊断日志 (卡 B): 先装全局捕获 (链式调用原 handler,
+  // 不吞错), 同意偏好读到前 enabled=false 零写入; 读到
+  // permDiagnostics=true 才开启落盘, 默认关。
+  CrashLocalLog.instance.appVersion = kAppVersion;
+  installCrashLocalLogHandlers(CrashLocalLog.instance);
   await windowManager.ensureInitialized();
   // 关窗 (标题栏 ×、Alt+F4、安装器 / 系统要求关闭) 先停内置 Hub 再退出。
   await windowManager.setPreventClose(true);
   windowManager.addListener(_StopHubOnClose());
   appPrefs.value = await PrefsStore.read();
+  // 同意关时顺带清掉可能残留的旧日志文件, 不留历史数据。
+  syncCrashLocalLogConsent();
   appLanguage.value =
       appPrefs.value['language'] == 'en' ? 'en' : 'zh-CN';
   // 外围插件 (卡 A 门控骨架): best-effort 异步初始化, 不阻塞启动;
@@ -4183,6 +4200,26 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                         ),
                       ]),
                     ),
+                    _group(tr('诊断日志'), <Widget>[
+                      Text(tr('本地崩溃诊断日志 (默认关): 打开后未处理异常只记类型与堆栈符号到本机, 不含消息正文与密钥, 不自动发送。关闭即停写并删除本地日志。')),
+                      _switch(tr('记录本地崩溃诊断日志'), 'permDiagnostics'),
+                      Wrap(
+                        spacing: AppSpacing.sm,
+                        children: <Widget>[
+                          OutlinedButton(
+                            onPressed: () {
+                              final File? out = CrashLocalLog.instance
+                                  .exportDiagnosticBundleToFile();
+                              showGlobalError(out == null
+                                  ? tr('导出诊断包失败')
+                                  : trf('诊断包已导出: {0}',
+                                      <Object?>[out.path]));
+                            },
+                            child: Text(tr('导出诊断包')),
+                          ),
+                        ],
+                      ),
+                    ]),
                     if (widget.hubMode == HubMode.embedded) _remoteGroup(),
                     _advancedGroup(),
                   ],
@@ -4195,6 +4232,7 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                     onPressed: () async {
                       appPrefs.value = Map<String, dynamic>.of(kDefaultPrefs);
                       await PrefsStore.write(appPrefs.value);
+                      syncCrashLocalLogConsent();
                       _displayName.text = '';
                       if (mounted) setState(() {});
                     },
