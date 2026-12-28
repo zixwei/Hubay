@@ -1,7 +1,7 @@
 {
-  "notes": "0.1.103: scaled three-pane proportions and slim top bar (#469); wired audit section2 task/workflow operations (#470); wired audit section3 connectors/secrets/permissions (#471); fixed audit section4 half-stubs and backend-wired gaps (#472); wired backend SSRF/secret guards, dropped cost_calls, added ops backup (#473); connector cleanup crosswalk/registry/model-api/legacy (#475); wired audit section1 workspace/board/group chat/top bar/navigation actions, 21 placeholder + 37 missing (#474). Reconnect cloud Hub after update.",
-  "version": "0.1.103",
-  "windows_sha256": "8ac0f0a236b7754c95195799478eb973ad468ae105aa8a6899c01a8d87b7e764",
+  "notes": "0.1.104: agent card drag handle removed with visible disconnect entry (#478); heartbeat label now uses newer of fleet/keepalive (#480); Firebase peripheral plugin design and push/crash port skeleton added (#481 #482); Hub push token table added with mock sender default off (#483); local crash diagnostic log ring buffer with export added (#484); Google and ChatGPT login identity design and core implemented (#485 #486); FCM HTTP v1 real sender added, fail-closed without vault credential (#487); self-hosted Sentry envelope adapter added, fail-closed without DSN (#488); window work-area clamp fixed to never fall under taskbar (#489); Cue official logo fallback by name added (#490); single-column page content capped at 1100 and centered (#491); busy/idle status added to keepalive heartbeat with status-file watch (#492); Reconnect cloud Hub after update.",
+  "version": "0.1.104",
+  "windows_sha256": "970b0fbb3e3b9d15c77f54f0ed7ce2bf285194faa25cd61b3fb20c081362f0b6",
   "windows_size_mb": 52.8,
-  "windows_url": "https://github.com/zixwei/Hubay/releases/download/v0.1.103/hubay-setup-0.1.103.exe"
+  "windows_url": "https://github.com/zixwei/Hubay/releases/download/v0.1.104/hubay-setup-0.1.104.exe"
 }
