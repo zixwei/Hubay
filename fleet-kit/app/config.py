@@ -174,6 +174,13 @@ PUSH_MAX_DEVICES_PER_USER = _int_env(
     "AI_FLEET_PUSH_MAX_DEVICES_PER_USER", 10, 1)
 PUSH_FCM_ENDPOINT = os.environ.get(
     "AI_FLEET_PUSH_FCM_ENDPOINT", "https://fcm.googleapis.com")
+# Card D: real FCM HTTP v1 sender (app/fcm_sender.py). The service
+# account JSON lives in the Hub secret vault (HUB_ONLY secret
+# "hubay-fcm-service-account"), never in the environment; missing
+# credential = fail-closed zero sends. Only the send timeout is
+# configurable here.
+PUSH_FCM_TIMEOUT_SECONDS = _int_env(
+    "AI_FLEET_PUSH_FCM_TIMEOUT_SECONDS", 10, 1)
 # Shared file library (app/shared_files.py): tenant-scoped files uploaded
 # by the app (tenant key) or any Active agent (agent key). Bytes live on
 # disk under FILES_DIR (default: a "shared-files" directory next to the

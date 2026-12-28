@@ -31,10 +31,11 @@ Caliber (design hubay-firebase-plugin-design-20261228.md sections
   UNREGISTERED / INVALID_ARGUMENT deletes the row
   (``handle_provider_feedback``); the mock sender never produces it,
   the seam exists for the real FCM sender (card D).
-- Sender is a MOCK: no FCM call, no network. It still runs the
-  outbound destination check (app/outbound.py) against the
-  configured FCM endpoint so the check path is covered before the
-  real sender lands; a rejected endpoint fails the send plainly.
+- Sender: card D landed the real FCM HTTP v1 sender
+  (app/fcm_sender.py, service account from the Hub secret vault,
+  credential missing = fail-closed zero sends). The process-wide
+  dispatcher uses it by default; MockPushSender remains for tests
+  and explicit injection only, never as a silent fallback.
 - Failure never blocks the caller: ``notify`` swallows per-device
   send errors into its result dict and never raises into a
   task/message path. Invalid reason/ids are programmer errors and
@@ -328,7 +329,8 @@ class MockPushSender:
         return self._endpoint or getattr(
             config, "PUSH_FCM_ENDPOINT", "https://fcm.googleapis.com")
 
-    def send(self, token: str, payload: dict) -> dict:
+    def send(self, token: str, payload: dict,
+             tenant_id: str | None = None) -> dict:
         try:
             check_outbound_url(self.endpoint, purpose="push_fcm_mock",
                                resolver=self._resolver)
@@ -345,6 +347,20 @@ class MockPushSender:
         return record
 
 
+def _sender_takes_tenant(sender) -> bool:
+    """True when sender.send accepts tenant_id (card D seam);
+    signature inspection, never try/except around the send itself
+    (an internal TypeError must not trigger a second send)."""
+    import inspect
+    try:
+        params = inspect.signature(sender.send).parameters
+    except (TypeError, ValueError):
+        return False
+    return "tenant_id" in params or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD
+        for p in params.values())
+
+
 class PushDispatcher:
     """60s throttle + coalesce in front of a sender.
 
@@ -358,11 +374,26 @@ class PushDispatcher:
     """
 
     def __init__(self, sender=None, *, clock=time.monotonic):
-        self.sender = sender or MockPushSender()
+        # Card D default (sender=None): real FCM sender, fail-closed
+        # when the vault holds no service account. Resolved lazily
+        # on first use: fcm_sender imports this module, and the
+        # process-wide dispatcher below is built at import time.
+        self._sender = sender
         self._clock = clock
         self._lock = threading.Lock()
         self._last_sent: dict[tuple, float] = {}
         self._pending: dict[tuple, dict] = {}
+
+    @property
+    def sender(self):
+        if self._sender is None:
+            from app.fcm_sender import FcmPushSender
+            self._sender = FcmPushSender()
+        return self._sender
+
+    @sender.setter
+    def sender(self, value) -> None:
+        self._sender = value
 
     def _interval(self) -> float:
         return max(0, int(getattr(
@@ -374,6 +405,9 @@ class PushDispatcher:
             self._pending.clear()
         if isinstance(self.sender, MockPushSender):
             self.sender.sent.clear()
+        reset = getattr(self.sender, "reset_for_tests", None)
+        if callable(reset):
+            reset()
 
     def notify(self, tenant_id: str, user_id: str, reason: str, *,
                task_id: str | None = None,
@@ -451,7 +485,11 @@ class PushDispatcher:
         errors = []
         for device_id, token in rows:
             try:
-                self.sender.send(token, payload)
+                if _sender_takes_tenant(self.sender):
+                    self.sender.send(token, payload,
+                                     tenant_id=tenant_id)
+                else:
+                    self.sender.send(token, payload)
                 sent += 1
             except PushProviderError as exc:
                 if handle_provider_feedback(tenant_id, device_id,

@@ -68,7 +68,10 @@ def test_default_off_register_is_noop_and_notify_sends_nothing():
     with TestClient(app) as client:
         r = client.get("/push/status", headers=TENANT)
         assert r.json()["enabled"] is False
-        assert r.json()["sender"] == "mock"
+        # Card D: default sender is real FCM, fail-closed without a
+        # vault credential (no mock fallback).
+        assert r.json()["sender"] == "fcm"
+        assert r.json()["credential_configured"] is False
         r = register(client)
         assert r.status_code == 201, r.text
         assert r.json()["registered"] is False
@@ -79,7 +82,6 @@ def test_default_off_register_is_noop_and_notify_sends_nothing():
     result = push_sender.dispatcher.notify(
         "tenant-a", "owner", "task_assigned", task_id="t1")
     assert result == {"status": "push_plugin_disabled", "sent": 0}
-    assert push_sender.dispatcher.sender.sent == []
 
 
 def test_unregister_works_while_disabled(enabled, monkeypatch):
