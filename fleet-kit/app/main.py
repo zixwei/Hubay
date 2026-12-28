@@ -23,6 +23,12 @@ Endpoints (all except /health require X-API-Key; /ops/* take the operator key):
                                secret never returned, email_delivery honest)
   PUT  /agents/{id}/wake       register/update wake email and/or webhook (tenant
                                admin or self; null clears a field)
+  GET  /push/status            push plugin state (default off, mock sender)
+  POST /push/devices           register/refresh own device push token
+                               (no-op while push_plugin_enabled is off;
+                               token never echoed)
+  GET  /push/devices           list own push devices (metadata only)
+  DELETE /push/devices/{id}    unregister own push device
   GET  /identity/bindings               one login identity's bindings in force in this tenant (tenant admin)
   POST /tasks               create a task for an Active agent (agent keys:
                             same-tenant dispatch by default, #qsbm6z;
@@ -743,6 +749,7 @@ from app.routers import adapters as _adapters_router
 from app.routers import dispatch_score as _dispatch_score_router
 from app.routers import inbox as _inbox_router
 from app.routers import plugins as _plugins_router
+from app.routers import push_tokens as _push_tokens_router
 from app.routers import audit_s3_connectors as _s3c
 from app.routers import audit_s3_perms as _s3p
 from app.routers import audit_s3_secrets as _s3s
@@ -752,6 +759,7 @@ app.include_router(_inbox_router.router)
 app.include_router(_dispatch_score_router.router)
 app.include_router(_adapters_router.router)
 app.include_router(_plugins_router.router)
+app.include_router(_push_tokens_router.router)
 app.include_router(_s3c.router)
 app.include_router(_s3p.router)
 app.include_router(_s3s.router)

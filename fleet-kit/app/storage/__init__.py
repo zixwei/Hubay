@@ -126,6 +126,27 @@ CREATE TABLE IF NOT EXISTS agent_wake_channels (
     last_error TEXT,
     PRIMARY KEY (tenant_id, agent_id)
 );
+-- Owner-device push tokens (app/push_sender.py, Firebase peripheral
+-- plugin card C). Independent of agent_wake_channels on purpose:
+-- wake wakes agents, this reminds the owner's terminal device.
+-- token is a sensitive identifier: never echoed by the API, logs
+-- carry only a truncated hash. Dropping this table plus the
+-- push_sender module/router removes the plugin; core tables and
+-- wake/board/SSE never reference it.
+CREATE TABLE IF NOT EXISTS push_device_tokens (
+    tenant_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    token TEXT NOT NULL,
+    app_version TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, device_id)
+);
+CREATE INDEX IF NOT EXISTS idx_push_device_tokens_user
+    ON push_device_tokens(tenant_id, user_id, last_seen_at);
 CREATE TABLE IF NOT EXISTS connectors (
     connector_id TEXT PRIMARY KEY,
     tenant_id TEXT NOT NULL DEFAULT 'default',

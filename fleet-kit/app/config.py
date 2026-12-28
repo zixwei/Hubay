@@ -159,6 +159,21 @@ WAKE_BUDGET_WINDOW_SECONDS = _int_env("AI_FLEET_WAKE_BUDGET_WINDOW_SECONDS", 300
 # vault (app 密钥库 -> 唤醒发信, secret "octopus-wake-smtp"), read by
 # app/wake_notify.py at send time. No SMTP environment variables.
 LONGPOLL_MAX_WAIT_SECONDS = _int_env("AI_FLEET_LONGPOLL_MAX_WAIT_SECONDS", 55, 0)
+# Push plugin (app/push_sender.py, Firebase peripheral plugin card C):
+# owner switch push_plugin_enabled defaults OFF -- registration is a
+# no-op and nothing is sent until the owner explicitly enables it.
+# Sender is a mock in card C (no FCM call); the endpoint is only the
+# outbound-check target. Token lifecycle: 90 days unseen purged, at
+# most 10 devices per user (11th evicts the least-recently-seen),
+# 60s throttle/coalesce per (tenant, user), same caliber as wake.
+PUSH_PLUGIN_ENABLED = _bool_env("AI_FLEET_PUSH_PLUGIN_ENABLED", False)
+PUSH_MIN_INTERVAL_SECONDS = _int_env(
+    "AI_FLEET_PUSH_MIN_INTERVAL_SECONDS", 60, 0)
+PUSH_TOKEN_TTL_DAYS = _int_env("AI_FLEET_PUSH_TOKEN_TTL_DAYS", 90, 1)
+PUSH_MAX_DEVICES_PER_USER = _int_env(
+    "AI_FLEET_PUSH_MAX_DEVICES_PER_USER", 10, 1)
+PUSH_FCM_ENDPOINT = os.environ.get(
+    "AI_FLEET_PUSH_FCM_ENDPOINT", "https://fcm.googleapis.com")
 # Shared file library (app/shared_files.py): tenant-scoped files uploaded
 # by the app (tenant key) or any Active agent (agent key). Bytes live on
 # disk under FILES_DIR (default: a "shared-files" directory next to the
