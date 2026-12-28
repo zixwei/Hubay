@@ -52,12 +52,21 @@ String currentTaskLabel(Agent agent) {
 /// keepalive (lastSeenAt, /agents/{id}/heartbeat) 两者较新者。只认
 /// heartbeatAt 会把天天 keepalive 的成员报成心跳十几天前 (2026-12-28
 /// 主人截图 xuse 离线心跳12天前, 实 last_seen 刚刚)。都没有返回空串。
-String lastHeartbeatLabel(Agent agent, {DateTime? now}) {
+/// 最近一次心跳时刻: fleet 心跳 (heartbeatAt) 与 keepalive
+/// (lastSeenAt) 两者较新者, 都没有返回 null。心跳文案与队员
+/// 状态卡最近心跳行共用本函数, 不许各写一份 (wuse #480
+/// B-SIBLING-STATUS-CARD: 状态卡曾只认 heartbeatAt 优先, 陈旧
+/// fleet 值盖住新鲜 keepalive 报12天前)。
+DateTime? latestHeartbeatAt(Agent agent) {
   final DateTime? hb = agent.heartbeatAt;
   final DateTime? seen = agent.lastSeenAt;
-  final DateTime? at = hb == null
-      ? seen
-      : (seen == null || hb.isAfter(seen) ? hb : seen);
+  if (hb == null) return seen;
+  if (seen == null) return hb;
+  return hb.isAfter(seen) ? hb : seen;
+}
+
+String lastHeartbeatLabel(Agent agent, {DateTime? now}) {
+  final DateTime? at = latestHeartbeatAt(agent);
   if (at == null) return '';
   final Duration age = (now ?? DateTime.now()).toUtc().difference(at.toUtc());
   if (age < const Duration(minutes: 1)) return tr('心跳刚刚');
