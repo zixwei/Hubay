@@ -1125,7 +1125,7 @@ void main() {
         tester.getCenter(find.byKey(const Key('agent-search-field'))).dy;
     final double chipDy =
         tester.getCenter(find.byKey(const Key('only-unread-chip'))).dy;
-    expect(searchDy, greaterThan(countDy));
+    expect(searchDy, lessThan(countDy)); // search pinned top above coordinator/count
     expect((chipDy - searchDy).abs(), lessThan(24));
     expect(find.byKey(const Key('main-slot-pin')), findsOneWidget);
     expect(
