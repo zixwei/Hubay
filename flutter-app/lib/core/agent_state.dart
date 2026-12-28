@@ -48,9 +48,16 @@ String currentTaskLabel(Agent agent) {
   return agent.leaseAttemptId;
 }
 
-/// 最后心跳相对时间文案 (无心跳用 lastSeen); 都没有返回空串。
+/// 最后心跳相对时间文案: 取 fleet 心跳 (heartbeatAt, G-35 自报) 与
+/// keepalive (lastSeenAt, /agents/{id}/heartbeat) 两者较新者。只认
+/// heartbeatAt 会把天天 keepalive 的成员报成心跳十几天前 (2026-12-28
+/// 主人截图 xuse 离线心跳12天前, 实 last_seen 刚刚)。都没有返回空串。
 String lastHeartbeatLabel(Agent agent, {DateTime? now}) {
-  final DateTime? at = agent.heartbeatAt ?? agent.lastSeenAt;
+  final DateTime? hb = agent.heartbeatAt;
+  final DateTime? seen = agent.lastSeenAt;
+  final DateTime? at = hb == null
+      ? seen
+      : (seen == null || hb.isAfter(seen) ? hb : seen);
   if (at == null) return '';
   final Duration age = (now ?? DateTime.now()).toUtc().difference(at.toUtc());
   if (age < const Duration(minutes: 1)) return tr('心跳刚刚');
