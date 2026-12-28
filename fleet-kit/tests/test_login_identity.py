@@ -285,11 +285,11 @@ def test_cross_tenant_same_sub_isolated(env, desktop):
     rows = {r[2]: r for r in _bindings()}
     assert rows["tenant-a"][4] == "approved"
     assert rows["tenant-b"][4] == "pending"
-    env.approve(ref, "tenant-b", role="tenant_member")
+    env.approve(ref, "tenant-b")
     env.unlink(ref, "tenant-a")
     rows = {r[2]: r for r in _bindings() if r[2]}
     assert rows["tenant-b"][4] == "approved"
-    assert rows["tenant-b"][3] == "tenant_member"
+    assert rows["tenant-b"][3] == "tenant_admin"
 
 
 def test_identity_connector_callback_crosstalk_refused(env, desktop):
@@ -590,12 +590,12 @@ def test_approve_cross_tenant_and_bad_role_refused(env, desktop):
         env.approve("ref-b", "tenant-a")
     assert e.value.status == 403
     _seed("ref-null", tenant=None, status="pending")
-    for role in ("owner", "admin", "", "tenant_owner"):
+    for role in ("owner", "admin", "", "tenant_owner", "tenant_member"):
         with pytest.raises(env.LoginError):
             env.approve("ref-null", "tenant-a", role=role)
-    env.approve("ref-null", "tenant-a", role="tenant_member")
+    env.approve("ref-null", "tenant-a", role="tenant_admin")
     rows = {r[0]: r for r in _bindings()}
-    assert rows["ref-null"][2:] == ("tenant-a", "tenant_member",
+    assert rows["ref-null"][2:] == ("tenant-a", "tenant_admin",
                                     "approved", "", "")
     assert rows["ref-b"][4] == "pending"
 
@@ -620,7 +620,7 @@ def test_link_exchange_no_session_linked_pending(env, desktop):
                           session_tenant="tenant-b")
     res = _exchange(env, desktop, out_b["exchange_code"], intent="link")
     assert res["status"] == "pending" and res["session_token"] is None
-    env.approve(ref, "tenant-b", role="tenant_member")
+    env.approve(ref, "tenant-b")
     out_b2, *_ = _callback(env, desktop, intent="link",
                            session_tenant="tenant-b")
     res = _exchange(env, desktop, out_b2["exchange_code"], intent="link")
@@ -631,7 +631,7 @@ def test_login_exchange_ambiguous_pin_and_role_null(env, desktop):
     out, *_ = _callback(env, desktop)
     ref = _ref()
     env.approve(ref, "tenant-a")
-    _seed(ref, tenant="tenant-b", role="tenant_member",
+    _seed(ref, tenant="tenant-b", role="tenant_admin",
           status="approved")
     # No tenant pin + approved in two tenants -> ambiguous refuse.
     out2, *_ = _callback(env, desktop)
@@ -642,7 +642,7 @@ def test_login_exchange_ambiguous_pin_and_role_null(env, desktop):
     out3, *_ = _callback(env, desktop, tenant_id="tenant-b")
     res = _exchange(env, desktop, out3["exchange_code"])
     assert res["tenant_id"] == "tenant-b"
-    assert res["role"] == "tenant_member" and res["session_token"]
+    assert res["role"] == "tenant_admin" and res["session_token"]
     # Role NULL refuses, never defaults to admin.
     from app import storage as db
     with db.connect() as conn:
@@ -652,6 +652,16 @@ def test_login_exchange_ambiguous_pin_and_role_null(env, desktop):
     out4, *_ = _callback(env, desktop, tenant_id="tenant-a")
     with pytest.raises(env.LoginError) as e:
         _exchange(env, desktop, out4["exchange_code"])
+    assert e.value.code == "identity_role_missing"
+    # Pre-existing approved tenant_member row mints no session.
+    with db.connect() as conn:
+        conn.execute("UPDATE login_identity_bindings "
+                     "SET role='tenant_member' "
+                     "WHERE account_ref_hash=? AND tenant_id='tenant-a'",
+                     (ref,))
+    out5, *_ = _callback(env, desktop, tenant_id="tenant-a")
+    with pytest.raises(env.LoginError) as e:
+        _exchange(env, desktop, out5["exchange_code"])
     assert e.value.code == "identity_role_missing"
 
 
@@ -916,10 +926,18 @@ def test_route_approve_pending_owner_only(env, desktop):
     _assert_headers(r)
     assert [p["account_ref_hash"] for p in r.json()["pending"]] == [ref]
     assert r.json()["pending"][0]["email_masked"] == "a***@example.com"
+    # Member session is not admin-equivalent on tenant routes.
+    r = client.post("/agents", json={"name": "x"}, headers=member)
+    assert r.status_code == 403
     owner_a = _owner_headers(tenant="tenant-a")
+    # tenant_member is not grantable until member authz exists.
     r = client.post("/auth/login/approve",
                     json={"account_ref_hash": ref,
                           "role": "tenant_member"}, headers=owner_a)
+    assert r.status_code == 400, r.text
+    r = client.post("/auth/login/approve",
+                    json={"account_ref_hash": ref,
+                          "role": "tenant_admin"}, headers=owner_a)
     assert r.status_code == 200, r.text
     _assert_headers(r)
     r = client.get("/auth/login/pending", headers=owner_b)

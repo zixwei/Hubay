@@ -38,10 +38,12 @@ CHALLENGE_TTL_SECONDS = 120
 JWKS_CACHE_TTL_SECONDS = 3600
 SCOPES = frozenset({"openid", "email", "profile"})
 COOKIE_NAME = "__Host-hubay_login_txn"
-# Roles an owner may grant a login identity. tenant_admin is the
-# only session role elsewhere in the Hub today; tenant_member is
-# the non-admin grant. Anything else refuses, never defaults.
-ROLES = frozenset({"tenant_admin", "tenant_member"})
+# Roles an owner may grant a login identity. Only tenant_admin is
+# grantable until hub-wide member authorization exists: granting
+# tenant_member would mint a session require_tenant_auth treats as
+# admin-equivalent (B-MEMBER-ADMIN-EQUIVALENT). Anything else,
+# including tenant_member, refuses, never defaults.
+ROLES = frozenset({"tenant_admin"})
 LEGACY_REKEY_UNTIL_ENV = "OCTOPUS_LOGIN_LEGACY_REKEY_UNTIL"
 
 # Independent identity clients (C5): google_identity is NOT the

@@ -637,6 +637,12 @@ def require_tenant_auth(request: Request, x_api_key: str | None = Header(default
     auth = _resolve(request, x_api_key)
     if auth.get("agent_id") is not None:
         raise HTTPException(status_code=403, detail="tenant admin credential required")
+    # A browser session carrying a non-admin role (e.g. a legacy
+    # tenant_member) is not admin-equivalent. API-key/operator auth
+    # carries no role and is unaffected.
+    role = auth.get("role")
+    if role is not None and role != "tenant_admin":
+        raise HTTPException(status_code=403, detail="tenant admin credential required")
     return auth
 
 

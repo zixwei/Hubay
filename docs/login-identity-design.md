@@ -298,7 +298,7 @@ offline_access/plan scope. 新增 scope 先补本表并
   /auth/login/pending 只认 tenant_admin session
   (auth_kind=session), tenant/agent key 与 member
   session 403; approve 只批未分配或本 tenant 的
-  pending, role 只许 tenant_admin/tenant_member,
+  pending, role 只许 tenant_admin (tenant_member 在全 Hub member 授权落地前不可授, 否则 session 与 admin 等权 B-MEMBER-ADMIN-EQUIVALENT),
   跨 tenant pending 不可见不可批.
 - link/exchange: exchange code 钉事务 tenant; link
   exchange 不发 session (linked/pending); login
