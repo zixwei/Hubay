@@ -87,7 +87,6 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
   bool _stale = false;
   String? _materialsError;
   String _consensusKind = 'all'; // all/fact/rule/handoff_note/pinned
-  String _consensusSort = 'newest'; // newest/oldest/pinned
   String _materialSort = 'newest'; // newest/oldest/name/size
   // 后端尚无共识编辑/删除、材料改名路由 (404/405) 后禁用入口。
   bool _consensusWriteUnsupported = false;
@@ -900,21 +899,13 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
           p.content.toLowerCase().contains(q) ||
           p.author.toLowerCase().contains(q);
     }).toList();
-    int byTime(BlackboardPost a, BlackboardPost b) =>
-        (a.createdAt ?? DateTime(1970)).compareTo(
-          b.createdAt ?? DateTime(1970),
-        );
-    switch (_consensusSort) {
-      case 'oldest':
-        list.sort(byTime);
-      case 'pinned':
-        list.sort((BlackboardPost a, BlackboardPost b) {
-          if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
-          return byTime(b, a);
-        });
-      default:
-        list.sort((BlackboardPost a, BlackboardPost b) => byTime(b, a));
-    }
+    // 主人令删排序下拉 (挤压重叠), 固定最新优先.
+    list.sort(
+      (BlackboardPost a, BlackboardPost b) =>
+          (b.createdAt ?? DateTime(1970)).compareTo(
+            a.createdAt ?? DateTime(1970),
+          ),
+    );
     return list;
   }
 
@@ -1346,46 +1337,29 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
               prefixIcon: const Icon(Icons.search, size: 16),
             ),
           ),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: <Widget>[
-                      for (final (String, String) f in <(String, String)>[
-                        ('all', tr('全部类别')),
-                        ('fact', tr('只看共识')),
-                        ('rule', tr('只看规范')),
-                        ('handoff_note', tr('只看交接')),
-                        ('pinned', tr('只看置顶')),
-                      ])
-                        Padding(
-                          padding: const EdgeInsets.only(right: AppSpacing.xs),
-                          child: ChoiceChip(
-                            key: Key('consensus-filter-${f.$1}'),
-                            label: Text(f.$2),
-                            selected: _consensusKind == f.$1,
-                            onSelected: (_) =>
-                                setState(() => _consensusKind = f.$1),
-                          ),
-                        ),
-                    ],
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: <Widget>[
+                for (final (String, String) f in <(String, String)>[
+                  ('all', tr('全部类别')),
+                  ('fact', tr('只看共识')),
+                  ('rule', tr('只看规范')),
+                  ('handoff_note', tr('只看交接')),
+                  ('pinned', tr('只看置顶')),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(right: AppSpacing.xs),
+                    child: ChoiceChip(
+                      key: Key('consensus-filter-${f.$1}'),
+                      label: Text(f.$2),
+                      selected: _consensusKind == f.$1,
+                      onSelected: (_) =>
+                          setState(() => _consensusKind = f.$1),
+                    ),
                   ),
-                ),
-              ),
-              DropdownButton<String>(
-                key: const Key('consensus-sort'),
-                value: _consensusSort,
-                items: <DropdownMenuItem<String>>[
-                  DropdownMenuItem(value: 'newest', child: Text(tr('最新优先'))),
-                  DropdownMenuItem(value: 'oldest', child: Text(tr('最旧优先'))),
-                  DropdownMenuItem(value: 'pinned', child: Text(tr('置顶优先'))),
-                ],
-                onChanged: (String? v) =>
-                    setState(() => _consensusSort = v ?? 'newest'),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),
