@@ -24,6 +24,7 @@ Endpoints (all except /health require X-API-Key; /ops/* take the operator key):
   PUT  /agents/{id}/wake       register/update wake email and/or webhook (tenant
                                admin or self; null clears a field)
   GET  /push/status            push plugin state (default off, mock sender)
+  GET  /crash/status           crash owner gate crash_plugin_enabled (default off)
   POST /push/devices           register/refresh own device push token
                                (no-op while push_plugin_enabled is off;
                                token never echoed)

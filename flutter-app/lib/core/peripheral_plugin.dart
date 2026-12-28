@@ -89,11 +89,18 @@ class PluginGate {
     String? platform,
     bool implementationPresent = false,
     bool? platformSupportedOverride,
+    bool? ownerEnabledOverride,
   }) {
     return PluginGate(
       kind: kind,
       buildEnabled: buildEnabled,
-      ownerEnabled: prefs[pluginOwnerPrefKey(kind)] == true,
+      // 主人开关来源 (wuse B-PRIVACY-C2-OWNER): 崩溃卡的主人门控
+      // 由 Hub 配置 crash_plugin_enabled 下发 (GET /crash/status),
+      // 装配方以 override 注入; 本地偏好里的同名键不再是真值,
+      // 用户改本地偏好绕不过主人门控. 未注入时才读偏好 (推送卡
+      // 尚无 Hub 下发, 沿用旧口径).
+      ownerEnabled:
+          ownerEnabledOverride ?? prefs[pluginOwnerPrefKey(kind)] == true,
       userConsent: prefs[pluginConsentPrefKey(kind)] == true,
       // 卡 E: Sentry 支持 Windows, 平台判定与厂商插件不同,
       // 由装配方显式覆盖; 不传时仍按厂商口径 (Windows 不可用).
@@ -200,16 +207,41 @@ const Set<String> kCrashContextWhitelist = <String>{
   'locale',
 };
 
-/// 过滤 + 脱敏崩溃 context: 白名单外键整段丢弃,
-/// 白名单值再走 app_log 脱敏管线, 双保险.
+/// 崩溃 context 逐键值格式 (wuse B-CONTEXT-VALUE-FORMAT):
+/// 键白名单不够, 值必须是该键的形状 (版本号/平台名/系统版本/
+/// 语言标签), 散文/路径/用户名/超长/非字符串一律整段丢弃,
+/// 不做截断保留. 格式通过后再走脱敏管线双保险.
+final Map<String, RegExp> kCrashContextValueFormats =
+    <String, RegExp>{
+  'appVersion': RegExp(r'^[0-9A-Za-z][0-9A-Za-z.+\-]{0,31}$'),
+  'platform': RegExp(r'^(windows|macos|linux|android|ios|web)$'),
+  'osVersion': RegExp(r'^[0-9A-Za-z][0-9A-Za-z.+\-_]{0,31}$'),
+  'locale': RegExp(r'^[a-z]{2,3}(-[A-Za-z]{2,4})?$'),
+};
+
+/// 过滤 + 脱敏崩溃 context: 白名单外键整段丢弃, 白名单值须过
+/// 逐键格式 (非字符串丢弃), 再走 app_log 脱敏管线.
 Map<String, String> sanitizeCrashContext(Map<String, Object?> context) {
   final Map<String, String> out = <String, String>{};
   context.forEach((String key, Object? value) {
-    if (!kCrashContextWhitelist.contains(key) || value == null) return;
-    out[key] = sanitizeLogText(value.toString());
+    final RegExp? format = kCrashContextValueFormats[key];
+    if (format == null || value is! String) return;
+    if (!format.hasMatch(value)) return;
+    out[key] = sanitizeLogText(value);
   });
   return out;
 }
+
+/// 崩溃上报隐私文案 (设计 C2, wuse B-PRIVACY-C2-OWNER): 设置页
+/// 明示字段清单/去向/保留与删除边界, 不再笼统称厂商. 保留期由
+/// 自托管 Sentry 服务端配置决定, 本地开关只能停发, 已上报数据
+/// 需在 Sentry 后台按项目保留策略删除, 文案如实说明不承诺本地删.
+String get kCrashPrivacyNote => tr('崩溃聚合走自托管 Sentry: 仅上报异常类型、堆栈符号、应用版本、平台、系统版本与语言, 不上报异常消息、任务内容与用户标识。未配置 DSN 或主人开关未开时不上报; 关闭同意即停发, 已上报数据的保留与删除由 Sentry 后台的项目保留策略决定, 本地开关不删除已上报数据。本地诊断日志另行开关。');
+
+/// Hub 下发的崩溃主人开关 (crash_plugin_enabled) 当前值.
+/// 默认 false fail-closed: 启动时向 Hub 查询 (GET /crash/status)
+/// 成功才更新, 查询失败/离线保持 false, 不缓存上次 true 跨启动.
+bool crashOwnerEnabledFromHub = false;
 
 /// 崩溃统计端口抽象: 实现可换 (Crashlytics / 自托管 Sentry / 本地日志).
 /// 实现义务: 同意先于初始化; 关闭后停采; context 只收白名单
@@ -288,6 +320,12 @@ PeripheralPlugins? currentPeripheralPlugins;
 
 int _consentChangeGeneration = 0;
 
+/// init 完成前到达的同意变更 (wuse B-STOP-INFLIGHT): 装配尚未
+/// 完成时变更不能丢, 先记最新偏好, init 收尾时按最新值收敛
+/// 门控与端口状态, 不被 init 的旧偏好快照覆盖.
+final Map<PeripheralKind, Map<String, dynamic>> _pendingConsentPrefs =
+    <PeripheralKind, Map<String, dynamic>>{};
+
 /// 同意开关变更接线: 关 -> unregister/stop 立即停; 开 -> 按新偏好
 /// 重判门控, 激活才 register (无厂商实现时门控不激活, 不假装).
 /// 串行化: 代次计数丢弃过期变更, 防关->开快速切换重入.
@@ -298,9 +336,13 @@ Future<PluginGate> applyPeripheralConsentChange(
   String? platform,
   bool buildEnabled = kPeripheralPluginsBuildEnabled,
   PeripheralPlugins? plugins,
+  bool? ownerEnabledOverride,
 }) async {
   final int generation = ++_consentChangeGeneration;
   final PeripheralPlugins? assembled = plugins ?? currentPeripheralPlugins;
+  if (assembled == null) {
+    _pendingConsentPrefs[kind] = Map<String, dynamic>.of(prefs);
+  }
   final bool consent = prefs[pluginConsentPrefKey(kind)] == true;
   final PluginGate gate = PluginGate.fromPrefs(
     kind,
@@ -312,6 +354,7 @@ Future<PluginGate> applyPeripheralConsentChange(
     // 平台能力继承已装配门控 (卡 E Sentry 的 Windows 支持与厂商
     // 口径不同, 装配时已判定, 同意变更不重判平台).
     platformSupportedOverride: assembled?.gateFor(kind).platformSupported,
+    ownerEnabledOverride: ownerEnabledOverride,
   );
   if (assembled == null) return gate;
   try {
@@ -336,7 +379,8 @@ Future<PluginGate> applyPeripheralConsentChange(
         buildEnabled: buildEnabled,
         platform: platform,
         implementationPresent: gate.implementationPresent,
-        platformSupportedOverride: gate.platformSupported);
+        platformSupportedOverride: gate.platformSupported,
+        ownerEnabledOverride: ownerEnabledOverride);
   }
   return gate;
 }
@@ -356,7 +400,12 @@ Future<PeripheralPlugins> initPeripheralPlugins({
   PushPort? pushPortOverride,
   CrashPort? crashPortOverride,
   bool? crashPlatformSupportedOverride,
-}) async {
+  bool? crashOwnerEnabledOverride,
+) async {
+  final int generationAtStart = _consentChangeGeneration;
+  // 装配本身异步: 让出事件循环, 期间到达的同意变更先记 pending,
+  // 收尾时按最新偏好收敛 (B-STOP-INFLIGHT), 不被旧快照覆盖。
+  await Future<void>.value();
   final PluginGate pushGate = PluginGate.fromPrefs(
     PeripheralKind.push,
     prefs,
@@ -371,6 +420,7 @@ Future<PeripheralPlugins> initPeripheralPlugins({
     platform: platform,
     implementationPresent: crashPortOverride != null,
     platformSupportedOverride: crashPlatformSupportedOverride,
+    ownerEnabledOverride: crashOwnerEnabledOverride,
   );
   final PushPort push = pushPortOverride ?? const NoopPushPort();
   final CrashPort crash = crashPortOverride ?? const NoopCrashPort();
@@ -382,12 +432,45 @@ Future<PeripheralPlugins> initPeripheralPlugins({
       logSwallowed('peripheral_plugin.pushRegister', e, st);
     }
   }
-  final PeripheralPlugins assembled = PeripheralPlugins(
+  PeripheralPlugins assembled = PeripheralPlugins(
     push: push,
     crash: crash,
     pushGate: pushGate,
     crashGate: crashGate,
   );
   currentPeripheralPlugins = assembled;
+  // init 期间有同意变更: 按最新偏好收敛, 旧快照不覆盖新决定
+  // (wuse B-STOP-INFLIGHT). 变更在装配前到达时端口还没接线,
+  // 这里补 stop/resume/unregister 并重判门控.
+  if (_consentChangeGeneration != generationAtStart ||
+      _pendingConsentPrefs.isNotEmpty) {
+    final Map<PeripheralKind, Map<String, dynamic>> pending =
+        Map<PeripheralKind, Map<String, dynamic>>.of(
+            _pendingConsentPrefs);
+    _pendingConsentPrefs.clear();
+    for (final MapEntry<PeripheralKind, Map<String, dynamic>> entry
+        in pending.entries) {
+      final PluginGate gate = await applyPeripheralConsentChange(
+        entry.key,
+        prefs: entry.value,
+        platform: platform,
+        buildEnabled: buildEnabled,
+        plugins: assembled,
+        ownerEnabledOverride: entry.key == PeripheralKind.crash
+            ? crashOwnerEnabledOverride
+            : null,
+      );
+      assembled = PeripheralPlugins(
+        push: assembled.push,
+        crash: assembled.crash,
+        pushGate:
+            entry.key == PeripheralKind.push ? gate : assembled.pushGate,
+        crashGate: entry.key == PeripheralKind.crash
+            ? gate
+            : assembled.crashGate,
+      );
+      currentPeripheralPlugins = assembled;
+    }
+  }
   return assembled;
 }

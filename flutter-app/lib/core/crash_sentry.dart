@@ -27,7 +27,13 @@ import 'peripheral_plugin.dart';
 ///   (sanitizeCrashContext + 脱敏); 异常只报类型不报消息; 堆栈只留
 ///   符号帧 (与卡 B 同一净化); captureMessage 只许代码标签字符集,
 ///   否则记 redacted-message; 无 user/request/breadcrumbs 字段.
-/// - 关开关 stop() 立即停报并丢弃待报; resume() 恢复 (同意重开).
+/// - 关开关 stop() 立即停报: 代次失效, 尚未派发的待报丢弃;
+///   已派发到传输层的请求无法撤回 (诚实边界, 设置文案明示
+///   已上报数据删除走 Sentry 后台保留策略). resume() 恢复.
+/// - 风暴上限: 逐键去重 (同类型/标签 5s) + 全局窗口上限
+///   (60s 最多 10 条), 交替类型绕不过; 去重表本身有界.
+/// - 传输不跟随重定向 (3xx 即失败, 只记状态码), 响应体有界
+///   排空, 整体截止关闭连接, 认证头与载荷不去重定向主机.
 /// - 失败只记脱敏日志, 永不上抛; 上报异步 best-effort 带超时.
 const String kSentryDsnDefine =
     String.fromEnvironment('HUBAY_SENTRY_DSN', defaultValue: '');
@@ -95,7 +101,10 @@ typedef SentryTransport = Future<int> Function(
   List<int> body,
 );
 
-Future<int> _httpTransport(
+/// 生产传输: 不跟随重定向 (wuse B-TRANSPORT-REDIRECT: 默认
+/// 跟随会把 X-Sentry-Auth 与载荷送到重定向主机甚至降级 http),
+/// 响应体有界排空 (超限即断), 整体 5s 截止后强制关连接.
+Future<int> sentryHttpTransport(
   Uri uri,
   Map<String, String> headers,
   List<int> body,
@@ -103,13 +112,20 @@ Future<int> _httpTransport(
   final HttpClient client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 5);
   try {
-    final HttpClientRequest request = await client.postUrl(uri);
-    headers.forEach(request.headers.set);
-    request.add(body);
-    final HttpClientResponse response =
-        await request.close().timeout(const Duration(seconds: 5));
-    await response.drain<void>();
-    return response.statusCode;
+    return await () async {
+      final HttpClientRequest request = await client.postUrl(uri);
+      request.followRedirects = false;
+      headers.forEach(request.headers.set);
+      request.add(body);
+      final HttpClientResponse response = await request.close();
+      int drained = 0;
+      await for (final List<int> chunk in response) {
+        drained += chunk.length;
+        if (drained > 64 * 1024) break;
+      }
+      return response.statusCode;
+    }()
+        .timeout(const Duration(seconds: 5));
   } finally {
     client.close(force: true);
   }
@@ -126,7 +142,7 @@ class SentryCrashPort extends ResumableCrashPort {
     String Function()? eventIdFactory,
   })  : _dsn = dsn,
         _enabled = enabled,
-        _transport = transport ?? _httpTransport,
+        _transport = transport ?? sentryHttpTransport,
         _clock = clock ?? DateTime.now,
         _eventIdFactory = eventIdFactory ?? _randomEventId;
 
@@ -145,10 +161,19 @@ class SentryCrashPort extends ResumableCrashPort {
   bool _enabled;
   final Map<String, Object?> _context = <String, Object?>{};
 
-  /// 崩溃风暴去重: 同类型+标签 5s 内只报一条 (同卡 B 口径).
-  String? _lastKey;
-  DateTime? _lastAt;
+  /// 崩溃风暴控制 (wuse B-STORM-CAP): 逐键去重表 (同键 5s 内
+  /// 只报一条, 交替键绕不过) + 全局窗口上限 (60s 最多 10 条,
+  /// 超限丢新不丢已发). 去重表有界 (超 64 键清过期/最旧).
+  final Map<String, DateTime> _lastSentByKey = <String, DateTime>{};
+  final List<DateTime> _sentWindow = <DateTime>[];
   static const Duration _dedupeWindow = Duration(seconds: 5);
+  static const Duration _stormWindow = Duration(seconds: 60);
+  static const int _stormMaxPerWindow = 10;
+  static const int _dedupeKeyMax = 64;
+
+  /// stop/resume 代次: stop 使尚未派发的待报失效 (派发点 =
+  /// 调用传输层之前最后一刻复核; 已派发无法撤回, 见类注释).
+  int _generation = 0;
 
   /// DSN 是否已配置 (设置页/装配判定用, 不回显 DSN).
   bool get isConfigured => _dsn != null;
@@ -174,13 +199,15 @@ class SentryCrashPort extends ResumableCrashPort {
 
   @override
   Future<void> stop() async {
+    _generation++;
     _enabled = false;
-    _lastKey = null;
-    _lastAt = null;
+    _lastSentByKey.clear();
+    _sentWindow.clear();
   }
 
   @override
   void resume() {
+    _generation++;
     _enabled = true;
   }
 
@@ -241,15 +268,24 @@ class SentryCrashPort extends ResumableCrashPort {
   }) async {
     final SentryDsn? dsn = _dsn;
     if (!_enabled || dsn == null) return; // fail-closed 零上报
+    final int generation = _generation;
     final DateTime now = _clock();
-    final DateTime? lastAt = _lastAt;
-    if (dedupeKey == _lastKey &&
-        lastAt != null &&
-        now.difference(lastAt) < _dedupeWindow) {
+    final DateTime? lastAt = _lastSentByKey[dedupeKey];
+    if (lastAt != null && now.difference(lastAt) < _dedupeWindow) {
       return;
     }
-    _lastKey = dedupeKey;
-    _lastAt = now;
+    _sentWindow.removeWhere(
+        (DateTime t) => now.difference(t) >= _stormWindow);
+    if (_sentWindow.length >= _stormMaxPerWindow) return;
+    _lastSentByKey[dedupeKey] = now;
+    if (_lastSentByKey.length > _dedupeKeyMax) {
+      _lastSentByKey.removeWhere(
+          (String k, DateTime t) => now.difference(t) >= _dedupeWindow);
+      while (_lastSentByKey.length > _dedupeKeyMax) {
+        _lastSentByKey.remove(_lastSentByKey.keys.first);
+      }
+    }
+    _sentWindow.add(now);
     try {
       final Map<String, String> merged = sanitizeCrashContext(
         <String, Object?>{..._context, ...context},
@@ -294,6 +330,10 @@ class SentryCrashPort extends ResumableCrashPort {
         ...item,
         0x0A,
       ];
+      // 派发线性化点: 组包期间同意被撤回 (stop 代次变化) 则
+      // 丢弃不派发; 越过此点已派发的请求无法撤回.
+      await Future<void>.value();
+      if (generation != _generation || !_enabled) return;
       final int status = await _transport(
         dsn.envelopeUri,
         <String, String>{

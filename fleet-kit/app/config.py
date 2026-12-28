@@ -167,6 +167,12 @@ LONGPOLL_MAX_WAIT_SECONDS = _int_env("AI_FLEET_LONGPOLL_MAX_WAIT_SECONDS", 55, 0
 # most 10 devices per user (11th evicts the least-recently-seen),
 # 60s throttle/coalesce per (tenant, user), same caliber as wake.
 PUSH_PLUGIN_ENABLED = _bool_env("AI_FLEET_PUSH_PLUGIN_ENABLED", False)
+# Crash plugin (Firebase peripheral plugin card E, self-hosted
+# Sentry): owner switch crash_plugin_enabled defaults OFF. The
+# client reads it from GET /crash/status; a local client pref is
+# NOT the owner gate (wuse B-PRIVACY-C2-OWNER). While off, the
+# client crash port never reports even with DSN + user consent.
+CRASH_PLUGIN_ENABLED = _bool_env("AI_FLEET_CRASH_PLUGIN_ENABLED", False)
 PUSH_MIN_INTERVAL_SECONDS = _int_env(
     "AI_FLEET_PUSH_MIN_INTERVAL_SECONDS", 60, 0)
 PUSH_TOKEN_TTL_DAYS = _int_env("AI_FLEET_PUSH_TOKEN_TTL_DAYS", 90, 1)

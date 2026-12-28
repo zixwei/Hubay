@@ -396,7 +396,16 @@ Future<void> main() async {
   // 不吞错), 同意偏好读到前 enabled=false 零写入; 读到
   // permDiagnostics=true 才开启落盘, 默认关。
   CrashLocalLog.instance.appVersion = kAppVersion;
-  installCrashLocalLogHandlers(CrashLocalLog.instance);
+  // 卡 E 接线 (wuse B-WIRING): Sentry 端口先装配, 全局 handler
+  // 同一异常异步上报; DSN 未配置 provider 返回 null 只有本地
+  // 日志, 门控未激活端口内部恒零上报 (同意/主人/构建任一关)。
+  final SentryCrashPort sentryCrash = SentryCrashPort.fromEnvironment();
+  sentryCrash.setContext('appVersion', kAppVersion);
+  sentryCrash.setContext('platform', currentPlatformName);
+  installCrashLocalLogHandlers(
+    CrashLocalLog.instance,
+    crashPortProvider: () => sentryCrash.isConfigured ? sentryCrash : null,
+  );
   await windowManager.ensureInitialized();
   // 关窗 (标题栏 ×、Alt+F4、安装器 / 系统要求关闭) 先停内置 Hub 再退出。
   await windowManager.setPreventClose(true);
@@ -409,21 +418,45 @@ Future<void> main() async {
   // 外围插件 (卡 A 门控 + 卡 E Sentry): best-effort 异步初始化,
   // 不阻塞启动。Sentry DSN 未配置 (默认) 不装配实现, 恒 noop
   // 零行为变化; 配置了也须三级门控全开才上报。
-  final SentryCrashPort sentryCrash = SentryCrashPort.fromEnvironment();
-  final PluginGate crashGate = PluginGate.fromPrefs(
-    PeripheralKind.crash,
-    appPrefs.value,
-    implementationPresent: sentryCrash.isConfigured,
-    platformSupportedOverride:
-        sentryPlatformSupported(currentPlatformName),
-  );
-  if (crashGate.isActive) sentryCrash.resume();
-  unawaited(initPeripheralPlugins(
-    prefs: appPrefs.value,
-    crashPortOverride: sentryCrash.isConfigured ? sentryCrash : null,
-    crashPlatformSupportedOverride:
-        sentryPlatformSupported(currentPlatformName),
-  ));
+  sentryCrash.setContext(
+      'locale', appLanguage.value == 'en' ? 'en' : 'zh-CN');
+  // 主人门控 Hub 来源 (wuse B-PRIVACY-C2-OWNER): 启动时向 Hub
+  // 查 crash_plugin_enabled, 查到前/查失败恒 false fail-closed,
+  // 本地偏好同名键不是真值。查完按最新门控收敛端口状态。
+  unawaited(() async {
+    bool ownerEnabled = false;
+    try {
+      final Map<String, dynamic> status =
+          await ApiClient(authStore: AuthStore(embeddedHub: embeddedHub))
+              .get('/crash/status')
+              .timeout(const Duration(seconds: 5));
+      ownerEnabled = status['enabled'] == true;
+    } catch (e, st) {
+      logSwallowed('crash_owner_gate.fetch', e, st);
+      ownerEnabled = false;
+    }
+    crashOwnerEnabledFromHub = ownerEnabled;
+    final PluginGate gate = PluginGate.fromPrefs(
+      PeripheralKind.crash,
+      appPrefs.value,
+      implementationPresent: sentryCrash.isConfigured,
+      platformSupportedOverride:
+          sentryPlatformSupported(currentPlatformName),
+      ownerEnabledOverride: ownerEnabled,
+    );
+    if (gate.isActive) {
+      sentryCrash.resume();
+    } else {
+      await sentryCrash.stop();
+    }
+    await initPeripheralPlugins(
+      prefs: appPrefs.value,
+      crashPortOverride: sentryCrash.isConfigured ? sentryCrash : null,
+      crashPlatformSupportedOverride:
+          sentryPlatformSupported(currentPlatformName),
+      crashOwnerEnabledOverride: ownerEnabled,
+    );
+  }());
   // F5: 上次程序内升级安装失败的哨兵转存 last_update_error,
   // 主壳读到后显示一次再清 (takeLastUpdateError); 哨兵本身读完即删。
   final String? sentinelError = await takeUpdateErrorSentinel();
@@ -3764,7 +3797,8 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
   /// 同意开关仍可预先打开并持久化, 但门控不激活、不假装工作。
   Widget _peripheralPluginGroup() {
     return _group(tr('外围插件'), <Widget>[
-      Text(tr('推送与崩溃统计是可选外围插件, 默认关闭。打开同意后, 还需主人开关开启且平台支持才会生效; 关闭即停发并注销本地。已发送到厂商 (如 Google) 的数据不在本地开关删除范围内, 需按厂商流程申请删除。')),
+      Text(tr('推送与崩溃统计是可选外围插件, 默认关闭。打开同意后, 还需主人开关开启且平台支持才会生效; 关闭即停发并注销本地。')),
+      Text(kCrashPrivacyNote),
       _peripheralConsentSwitch(
         tr('推送通知 (外围插件)'),
         PeripheralKind.push,
@@ -3773,7 +3807,7 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
       _peripheralConsentSwitch(
         tr('崩溃统计 (外围插件)'),
         PeripheralKind.crash,
-        tr('崩溃聚合走自托管 Sentry, 未配置 DSN 时不上报; 本地诊断日志另行开关。'),
+        kCrashPrivacyNote,
       ),
     ]);
   }
@@ -3790,6 +3824,8 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                 SentryCrashPort.fromEnvironment().isConfigured,
             platformSupportedOverride:
                 sentryPlatformSupported(currentPlatformName),
+            // 主人门控以 Hub 下发值为准, 本地偏好不作数。
+            ownerEnabledOverride: crashOwnerEnabledFromHub,
           )
         : PluginGate.fromPrefs(kind, appPrefs.value);
     final String stateText = pluginStateLabel(gate.state);
@@ -3806,7 +3842,13 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
           await updatePref(pluginConsentPrefKey(kind), v);
           // 撤回/给予同意真接线: 关即 unregister/stop, 开按门控重判,
           // 不只写偏好 (wuse B-REVOKE-LIE).
-          await applyPeripheralConsentChange(kind, prefs: appPrefs.value);
+          await applyPeripheralConsentChange(
+            kind,
+            prefs: appPrefs.value,
+            ownerEnabledOverride: kind == PeripheralKind.crash
+                ? crashOwnerEnabledFromHub
+                : null,
+          );
         } catch (_swE, _swSt) { logSwallowed('main.dart', _swE, _swSt);
           showGlobalError(tr('保存设置失败, 已恢复原值'));
         }

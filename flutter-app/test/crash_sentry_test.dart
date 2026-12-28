@@ -1,6 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/foundation.dart';
+import 'package:octopus/core/crash_local_log.dart';
 import 'package:octopus/core/crash_sentry.dart';
 import 'package:octopus/core/peripheral_plugin.dart';
 
@@ -272,6 +276,216 @@ void main() {
       expect(gate.state, PluginState.enabled);
       await port.captureMessage('after-resume');
       expect(transport.calls.length, 1);
+    });
+  });
+
+  group('wuse six blockers', () {
+    test('B-CONTEXT-VALUE-FORMAT: prose/path/oversize/non-string dropped',
+        () async {
+      final FakeTransport transport = FakeTransport();
+      final SentryCrashPort port = makePort(transport);
+      await port.captureMessage('ctx-format', context: <String, Object?>{
+        'appVersion': 'my secret version prose',
+        'platform': 'C:/Users/zixwei/windows',
+        'osVersion': 'Windows 11 by zixwei',
+        'locale': 'zh-CN; user=zixwei',
+      });
+      await port.captureMessage('ctx-format-2', context: <String, Object?>{
+        'appVersion': '0.1.103+104',
+        'platform': 'windows',
+        'osVersion': '10.0.22631',
+        'locale': 'zh-CN',
+      });
+      final String bad = utf8.decode(transport.calls[0].body);
+      expect(bad.contains('zixwei'), isFalse);
+      expect(bad.contains('prose'), isFalse);
+      expect(bad.contains('Users'), isFalse);
+      final Map<String, Object?> contexts =
+          transport.eventOf(1)['contexts'] as Map<String, Object?>;
+      expect((contexts['app'] as Map)['app_version'], '0.1.103+104');
+      expect((contexts['os'] as Map)['version'], '10.0.22631');
+      // sanitizeCrashContext siblings: oversize + non-string.
+      expect(
+        sanitizeCrashContext(<String, Object?>{
+          'appVersion': '1' * 40,
+          'platform': 42,
+          'locale': true,
+          'osVersion': null,
+        }),
+        isEmpty,
+      );
+    });
+
+    test('B-STORM-CAP: alternating keys bounded by global cap', () async {
+      final FakeTransport transport = FakeTransport();
+      final SentryCrashPort port = makePort(transport);
+      for (int i = 0; i < 30; i++) {
+        await port.captureMessage('storm-$i');
+      }
+      expect(transport.calls.length, 10);
+    });
+
+    test('B-STOP-INFLIGHT: stop before dispatch drops, dispatched stays',
+        () async {
+      final FakeTransport transport = FakeTransport();
+      final SentryCrashPort port = makePort(transport);
+      final Future<void> pending = port.captureMessage('pre-dispatch');
+      await port.stop();
+      await pending;
+      expect(transport.calls, isEmpty);
+      // Already dispatched cannot be unsent: transport entered,
+      // stop during transport does not retract that one call,
+      // but nothing after it goes out.
+      final Completer<int> gate = Completer<int>();
+      int dispatched = 0;
+      final SentryCrashPort port2 = SentryCrashPort(
+        dsn: SentryDsn.parse(kDsn),
+        enabled: true,
+        transport: (uri, headers, body) {
+          dispatched++;
+          return gate.future;
+        },
+      );
+      final Future<void> inFlight = port2.captureMessage('dispatched');
+      await Future<void>.delayed(Duration.zero);
+      await port2.stop();
+      gate.complete(200);
+      await inFlight;
+      await port2.captureMessage('after-stop-2');
+      expect(dispatched, 1);
+    });
+
+    test('B-STOP-INFLIGHT: consent change during init wins', () async {
+      currentPeripheralPlugins = null;
+      final FakeTransport transport = FakeTransport();
+      final SentryCrashPort port = makePort(transport);
+      final Map<String, dynamic> prefs = <String, dynamic>{
+        'pluginCrashConsent': true,
+      };
+      final Future<PeripheralPlugins> initFuture = initPeripheralPlugins(
+        prefs: prefs,
+        platform: 'windows',
+        buildEnabled: true,
+        crashPortOverride: port,
+        crashPlatformSupportedOverride: true,
+        crashOwnerEnabledOverride: true,
+      );
+      // Consent withdrawn before init completes (assembled not yet
+      // published): latest decision must win over stale snapshot.
+      prefs['pluginCrashConsent'] = false;
+      await applyPeripheralConsentChange(
+        PeripheralKind.crash,
+        prefs: prefs,
+        platform: 'windows',
+        buildEnabled: true,
+        ownerEnabledOverride: true,
+      );
+      final PeripheralPlugins assembled = await initFuture;
+      expect(assembled.crashGate.userConsent, isFalse);
+      expect(assembled.crashGate.state, PluginState.disabled);
+      await port.captureMessage('stale-init');
+      expect(transport.calls, isEmpty);
+      currentPeripheralPlugins = null;
+    });
+
+    test('B-TRANSPORT-REDIRECT: 302 not followed, auth stays home',
+        () async {
+      int evilHits = 0;
+      final HttpServer server =
+          await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((HttpRequest req) async {
+        if (req.uri.path == '/evil') {
+          evilHits++;
+          req.response.statusCode = 200;
+        } else {
+          req.response.statusCode = 302;
+          req.response.headers.set(
+              'location', 'http://127.0.0.1:${server.port}/evil');
+        }
+        await req.response.close();
+      });
+      try {
+        final int status = await sentryHttpTransport(
+          Uri.parse('http://127.0.0.1:${server.port}/api/42/envelope/'),
+          <String, String>{'X-Sentry-Auth': 'Sentry sentry_key=abc'},
+          utf8.encode('payload'),
+        );
+        expect(status, 302);
+        expect(evilHits, 0);
+      } finally {
+        await server.close(force: true);
+      }
+    });
+
+    test('B-PRIVACY-C2-OWNER: Hub owner gate beats local pref, copy honest',
+        () {
+      final Map<String, dynamic> prefs = <String, dynamic>{
+        'pluginCrashOwnerEnabled': true, // local pref must not count
+        'pluginCrashConsent': true,
+      };
+      PluginGate gateWith(bool owner) => PluginGate.fromPrefs(
+            PeripheralKind.crash,
+            prefs,
+            buildEnabled: true,
+            platform: 'windows',
+            implementationPresent: true,
+            platformSupportedOverride: true,
+            ownerEnabledOverride: owner,
+          );
+      expect(gateWith(false).state, PluginState.disabled);
+      expect(gateWith(true).state, PluginState.enabled);
+      expect(crashOwnerEnabledFromHub, isFalse); // fail-closed default
+      expect(kCrashPrivacyNote, contains('Sentry'));
+      expect(kCrashPrivacyNote, contains('异常类型'));
+      expect(kCrashPrivacyNote, contains('保留'));
+      expect(kCrashPrivacyNote, contains('删除'));
+      expect(kCrashPrivacyNote.contains('Google'), isFalse);
+    });
+
+    test('B-WIRING: global handlers capture via port, chain previous',
+        () async {
+      final FakeTransport transport = FakeTransport();
+      final SentryCrashPort port = makePort(transport);
+      int chained = 0;
+      final FlutterExceptionHandler? prevFlutter = FlutterError.onError;
+      final bool Function(Object, StackTrace)? prevPlatform =
+          PlatformDispatcher.instance.onError;
+      FlutterError.onError = (FlutterErrorDetails d) => chained++;
+      PlatformDispatcher.instance.onError = (Object e, StackTrace st) {
+        chained++;
+        return true;
+      };
+      try {
+        installCrashLocalLogHandlers(
+          CrashLocalLog(enabled: false),
+          crashPortProvider: () => port,
+        );
+        FlutterError.onError!(FlutterErrorDetails(
+          exception: StateError('wiring-secret'),
+          stack: StackTrace.current,
+        ));
+        final bool handled = PlatformDispatcher.instance.onError!(
+            ArgumentError('wiring-2'), StackTrace.current);
+        expect(handled, isTrue);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(chained, 2);
+        expect(transport.calls.length, 2);
+        final String all =
+            transport.calls.map((c) => utf8.decode(c.body)).join();
+        expect(all.contains('wiring-secret'), isFalse);
+        // Consent off: handler still chains, nothing reported.
+        await port.stop();
+        FlutterError.onError!(FlutterErrorDetails(
+          exception: StateError('after-consent-off'),
+          stack: StackTrace.current,
+        ));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(chained, 3);
+        expect(transport.calls.length, 2);
+      } finally {
+        FlutterError.onError = prevFlutter;
+        PlatformDispatcher.instance.onError = prevPlatform;
+      }
     });
   });
 }
