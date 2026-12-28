@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:octopus/core/auth_store.dart';
+import 'package:octopus/core/config.dart';
 import 'package:octopus/core/embedded_hub.dart';
 
 /// Regression: after an app update the user landed on an empty
@@ -248,5 +249,54 @@ void main() {
     expect(r.mode, HubMode.remote);
     expect(r.configLost, isTrue);
     expect(r.confident, isFalse);
+  });
+
+  test('legacy GCP hub url migrates to AWS on read and persists', () async {
+    store['hub_url'] = 'https://136-109-163-28.sslip.io';
+    store['tenant_key'] = 'secret-key-123';
+    final AuthStore s = newStore();
+    expect(await s.readHubUrl(), AppConfig.cloudHubUrl);
+    expect(store['hub_url'], AppConfig.cloudHubUrl);
+    // Idempotent: second read is a no-op.
+    expect(await s.readHubUrl(), AppConfig.cloudHubUrl);
+  });
+
+  test('legacy funnel url variants migrate (slash/case/port)', () async {
+    for (final String v in <String>[
+      'https://octopus-hub.tail0ac420.ts.net/',
+      'HTTPS://OCTOPUS-HUB.TAIL0AC420.TS.NET',
+      'https://136-109-163-28.sslip.io:443/',
+    ]) {
+      store['hub_url'] = v;
+      expect(await newStore().readHubUrl(), AppConfig.cloudHubUrl,
+          reason: v);
+    }
+  });
+
+  test('custom and loopback hub urls are untouched', () async {
+    for (final String v in <String>[
+      'https://hub.example.com',
+      'https://136-109-163-28.sslip.io:8443',
+      'https://136-109-163-28.sslip.io/some/path',
+      'http://127.0.0.1:8000',
+    ]) {
+      store['hub_url'] = v;
+      expect(await newStore().readHubUrl(), v, reason: v);
+      expect(store['hub_url'], v, reason: v);
+    }
+  });
+
+  test('snapshot restore migrates legacy url, save migrates too', () async {
+    await newStore().saveCredentials(
+        tenantKey: 'secret-key-123',
+        hubUrl: 'https://136-109-163-28.sslip.io',
+        tenantId: 'demo-tenant');
+    expect(store['hub_url'], AppConfig.cloudHubUrl);
+    final String raw = await File(mirror).readAsString();
+    expect(raw, contains('3-137-217-92.sslip.io'));
+    expect(raw, isNot(contains('136-109-163-28')));
+    store.clear();
+    expect(await newStore().restoreFromSnapshot(), isFalse);
+    expect(store['hub_url'], AppConfig.cloudHubUrl);
   });
 }
