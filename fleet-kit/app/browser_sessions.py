@@ -560,6 +560,8 @@ COOKIE_WRITE_MATRIX = frozenset({
     ("POST", "/plugins/{plugin_id}/update-check"),
     ("POST", "/projects"),
     ("PUT", "/projects/order"),
+    ("POST", "/push/devices"),
+    ("DELETE", "/push/devices/{device_id}"),
     ("DELETE", "/projects/{project_id}"),
     ("PATCH", "/projects/{project_id}"),
     ("POST", "/runners/register"),
