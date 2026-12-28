@@ -270,6 +270,10 @@ void main() {
 
     expect(find.text('全局看板'), findsOneWidget);
     expect(find.text('派单门禁红线'), findsOneWidget);
+    // 主人令删共识排序下拉 (挤压重叠), 类别筛选保留.
+    expect(find.byKey(const Key('consensus-sort')), findsNothing);
+    expect(find.text('最新优先'), findsNothing);
+    expect(find.byKey(const Key('consensus-filter-all')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('board-composer-open')));
     await tester.pumpAndSettle();
