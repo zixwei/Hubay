@@ -1815,7 +1815,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
     final String currentTask = doing.isEmpty
         ? tr('无')
         : (doing.first.title.isEmpty ? doing.first.taskId : doing.first.title);
-    final DateTime? heartbeat = agent.heartbeatAt ?? agent.lastSeenAt;
+    final DateTime? heartbeat = latestHeartbeatAt(agent);
     Widget row(String label, String value) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),
           child: Row(
