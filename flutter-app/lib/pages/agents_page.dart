@@ -2393,6 +2393,86 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        // 搜索 + 只看未读同一行 (muse 2026-12-26): 与上方计数行
+        // 的排序下拉合计两行, 不再各占一行。chip 限宽省略,
+        // 英文长标签不挤爆窄栏。
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+              AppSpacing.md, AppSpacing.md, AppSpacing.md, AppSpacing.xs),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: BorderBeam(
+                  child: TextField(
+                    key: const Key('agent-search-field'),
+                    controller: _searchController,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: tr('搜索成员 / 群聊 / 项目'),
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      suffixIcon: _query.isEmpty
+                          ? null
+                          : IconButton(
+                              key: const Key('agent-search-clear'),
+                              tooltip: tr('清除搜索'),
+                              iconSize: 16,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                  minWidth: 28, minHeight: 28),
+                              onPressed: () => setState(() {
+                                _query = '';
+                                _searchController.clear();
+                              }),
+                              icon: const Icon(Icons.clear),
+                            ),
+                    ),
+                    onChanged: (String v) => setState(() => _query = v),
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 108),
+                child: FilterChip(
+                  key: const Key('only-unread-chip'),
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+                  label: Text(
+                    _unreadTotal > 0
+                        ? trf('只看未读 {0}', <Object?>[_unreadTotal])
+                        : tr('只看未读'),
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  selected: _onlyUnread,
+                  onSelected: (bool v) => setState(() => _onlyUnread = v),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              PopupMenuButton<String>(
+                tooltip: tr('添加成员 / 创建群聊'),
+                onSelected: _onAddMenu,
+                itemBuilder: (_) => <PopupMenuEntry<String>>[
+                  PopupMenuItem<String>(
+                      value: 'member', child: Text(tr('添加成员'))),
+                  PopupMenuItem<String>(
+                      value: 'group', child: Text(tr('创建群聊'))),
+                ],
+                child: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: AppColors.accent,
+                    borderRadius: BorderRadius.circular(AppRadius.small),
+                  ),
+                  child: const Icon(Icons.add, color: Colors.white, size: 20),
+                ),
+              ),
+            ],
+          ),
+        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(
               AppSpacing.md, AppSpacing.md, AppSpacing.md, AppSpacing.xs),
@@ -2577,86 +2657,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
               ],
             ),
           ),
-        // 搜索 + 只看未读同一行 (muse 2026-12-26): 与上方计数行
-        // 的排序下拉合计两行, 不再各占一行。chip 限宽省略,
-        // 英文长标签不挤爆窄栏。
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-              AppSpacing.md, AppSpacing.xs, AppSpacing.md, AppSpacing.xs),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: BorderBeam(
-                  child: TextField(
-                    key: const Key('agent-search-field'),
-                    controller: _searchController,
-                    decoration: InputDecoration(
-                      isDense: true,
-                      hintText: tr('搜索成员 / 群聊 / 项目'),
-                      prefixIcon: const Icon(Icons.search, size: 18),
-                      suffixIcon: _query.isEmpty
-                          ? null
-                          : IconButton(
-                              key: const Key('agent-search-clear'),
-                              tooltip: tr('清除搜索'),
-                              iconSize: 16,
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(
-                                  minWidth: 28, minHeight: 28),
-                              onPressed: () => setState(() {
-                                _query = '';
-                                _searchController.clear();
-                              }),
-                              icon: const Icon(Icons.clear),
-                            ),
-                    ),
-                    onChanged: (String v) => setState(() => _query = v),
-                  ),
-                ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 108),
-                child: FilterChip(
-                  key: const Key('only-unread-chip'),
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  labelPadding: const EdgeInsets.symmetric(horizontal: 2),
-                  label: Text(
-                    _unreadTotal > 0
-                        ? trf('只看未读 {0}', <Object?>[_unreadTotal])
-                        : tr('只看未读'),
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  selected: _onlyUnread,
-                  onSelected: (bool v) => setState(() => _onlyUnread = v),
-                ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              PopupMenuButton<String>(
-                tooltip: tr('添加成员 / 创建群聊'),
-                onSelected: _onAddMenu,
-                itemBuilder: (_) => <PopupMenuEntry<String>>[
-                  PopupMenuItem<String>(
-                      value: 'member', child: Text(tr('添加成员'))),
-                  PopupMenuItem<String>(
-                      value: 'group', child: Text(tr('创建群聊'))),
-                ],
-                child: Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: AppColors.accent,
-                    borderRadius: BorderRadius.circular(AppRadius.small),
-                  ),
-                  child: const Icon(Icons.add, color: Colors.white, size: 20),
-                ),
-              ),
-            ],
-          ),
-        ),
         if (_batchMode)
           Padding(
             padding: const EdgeInsets.fromLTRB(
