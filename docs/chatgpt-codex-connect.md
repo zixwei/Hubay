@@ -214,3 +214,10 @@ Codex 产品 runner。
   backend 验证 start/resume/stream/approval/write-back 和 SDK 缺失失败。
 - Codex 独立官方 logo 图文件: 仓库尚无可核实来源的独立图, Agents 页先
   复用现有 OpenAI 产品标 `logo-chatgpt.png`, 不伪造独立 logo。
+
+## 与 ChatGPT 登录的区别
+
+本文是 ChatGPT/Codex 作为成员接入 (平面3), 不是主人用
+ChatGPT 账号登录 Hubay (平面1). 登录设计见
+docs/login-identity-design.md; 成员 Active 不等于主人已
+以 ChatGPT 账号登录, agent key/MCP token 不能登录成 owner.

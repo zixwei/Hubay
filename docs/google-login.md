@@ -146,3 +146,11 @@ providers show the greyed button with explicit wording.
 填密钥只作高级备选: 短期 token 粘贴只读 24h, 长期凭据
 只入 Hub envelope, 均不呈现为已连接. 未配置时按钮灰显
 明示未配置.
+
+## 登录身份设计对照 (docs/login-identity-design.md)
+
+ChatGPT+Google 登录统一设计见 docs/login-identity-design.md
+(wuse 预审 PASS C1-C8 #p3zt9y): 三平面分离, session 不进
+URL, id_token 验 JWKS, 未知 sub 不成 owner, 身份不复用
+oauth_bindings, token 不落存. 与上文冲突处以该文件为准,
+实现 PR 同步改本文件本机口径.
