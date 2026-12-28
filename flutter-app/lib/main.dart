@@ -48,6 +48,7 @@ import 'core/l10n.dart';
 import 'core/app_log.dart';
 import 'core/peripheral_plugin.dart';
 import 'core/crash_local_log.dart';
+import 'core/crash_sentry.dart';
 
 final GlobalKey<ScaffoldMessengerState> rootScaffoldMessengerKey =
     GlobalKey<ScaffoldMessengerState>();
@@ -405,9 +406,24 @@ Future<void> main() async {
   syncCrashLocalLogConsent();
   appLanguage.value =
       appPrefs.value['language'] == 'en' ? 'en' : 'zh-CN';
-  // 外围插件 (卡 A 门控骨架): best-effort 异步初始化, 不阻塞启动;
-  // 默认全关且 Windows 无厂商实现, 恒 noop 零行为变化。
-  unawaited(initPeripheralPlugins(prefs: appPrefs.value));
+  // 外围插件 (卡 A 门控 + 卡 E Sentry): best-effort 异步初始化,
+  // 不阻塞启动。Sentry DSN 未配置 (默认) 不装配实现, 恒 noop
+  // 零行为变化; 配置了也须三级门控全开才上报。
+  final SentryCrashPort sentryCrash = SentryCrashPort.fromEnvironment();
+  final PluginGate crashGate = PluginGate.fromPrefs(
+    PeripheralKind.crash,
+    appPrefs.value,
+    implementationPresent: sentryCrash.isConfigured,
+    platformSupportedOverride:
+        sentryPlatformSupported(currentPlatformName),
+  );
+  if (crashGate.isActive) sentryCrash.resume();
+  unawaited(initPeripheralPlugins(
+    prefs: appPrefs.value,
+    crashPortOverride: sentryCrash.isConfigured ? sentryCrash : null,
+    crashPlatformSupportedOverride:
+        sentryPlatformSupported(currentPlatformName),
+  ));
   // F5: 上次程序内升级安装失败的哨兵转存 last_update_error,
   // 主壳读到后显示一次再清 (takeLastUpdateError); 哨兵本身读完即删。
   final String? sentinelError = await takeUpdateErrorSentinel();
@@ -3757,19 +3773,31 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
       _peripheralConsentSwitch(
         tr('崩溃统计 (外围插件)'),
         PeripheralKind.crash,
-        tr('Windows 不支持厂商崩溃统计, 本地诊断日志为后续方案。'),
+        tr('崩溃聚合走自托管 Sentry, 未配置 DSN 时不上报; 本地诊断日志另行开关。'),
       ),
     ]);
   }
 
   Widget _peripheralConsentSwitch(
       String label, PeripheralKind kind, String unavailableNote) {
-    final PluginGate gate = PluginGate.fromPrefs(kind, appPrefs.value);
+    // 崩溃三态按 Sentry 口径 (Windows 支持, DSN 配置才算有实现);
+    // 推送仍按厂商口径 (Windows 不可用明示).
+    final PluginGate gate = kind == PeripheralKind.crash
+        ? PluginGate.fromPrefs(
+            kind,
+            appPrefs.value,
+            implementationPresent:
+                SentryCrashPort.fromEnvironment().isConfigured,
+            platformSupportedOverride:
+                sentryPlatformSupported(currentPlatformName),
+          )
+        : PluginGate.fromPrefs(kind, appPrefs.value);
     final String stateText = pluginStateLabel(gate.state);
     return SwitchListTile(
       contentPadding: EdgeInsets.zero,
       title: Text(label),
-      subtitle: Text(gate.state == PluginState.unavailable
+      subtitle: Text(gate.state == PluginState.unavailable ||
+              kind == PeripheralKind.crash
           ? '$stateText: $unavailableNote'
           : stateText),
       value: appPrefs.value[pluginConsentPrefKey(kind)] == true,

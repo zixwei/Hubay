@@ -88,13 +88,16 @@ class PluginGate {
     bool buildEnabled = kPeripheralPluginsBuildEnabled,
     String? platform,
     bool implementationPresent = false,
+    bool? platformSupportedOverride,
   }) {
     return PluginGate(
       kind: kind,
       buildEnabled: buildEnabled,
       ownerEnabled: prefs[pluginOwnerPrefKey(kind)] == true,
       userConsent: prefs[pluginConsentPrefKey(kind)] == true,
-      platformSupported:
+      // 卡 E: Sentry 支持 Windows, 平台判定与厂商插件不同,
+      // 由装配方显式覆盖; 不传时仍按厂商口径 (Windows 不可用).
+      platformSupported: platformSupportedOverride ??
           vendorPluginPlatformSupported(platform ?? currentPlatformName),
       implementationPresent: implementationPresent,
     );
@@ -231,6 +234,12 @@ abstract class CrashPort {
   Future<void> stop();
 }
 
+/// 可恢复的崩溃实现 (卡 E Sentry): 同意关 stop 后, 同意重开且门控
+/// 激活时 resume 恢复上报, 不必重启. noop 不实现本接口.
+abstract class ResumableCrashPort extends CrashPort {
+  void resume();
+}
+
 /// 崩溃 noop 默认实现: 默认关时恒用此实现, 全部丢弃, 不落盘不出境.
 class NoopCrashPort implements CrashPort {
   const NoopCrashPort();
@@ -300,6 +309,9 @@ Future<PluginGate> applyPeripheralConsentChange(
     platform: platform,
     implementationPresent: assembled?.gateFor(kind).implementationPresent ??
         false,
+    // 平台能力继承已装配门控 (卡 E Sentry 的 Windows 支持与厂商
+    // 口径不同, 装配时已判定, 同意变更不重判平台).
+    platformSupportedOverride: assembled?.gateFor(kind).platformSupported,
   );
   if (assembled == null) return gate;
   try {
@@ -311,6 +323,9 @@ Future<PluginGate> applyPeripheralConsentChange(
       }
     } else if (gate.isActive && kind == PeripheralKind.push) {
       await assembled.push.register();
+    } else if (gate.isActive && kind == PeripheralKind.crash) {
+      final CrashPort crash = assembled.crash;
+      if (crash is ResumableCrashPort) crash.resume();
     }
   } catch (e, st) {
     logSwallowed('peripheral_plugin.consentChange', e, st);
@@ -320,7 +335,8 @@ Future<PluginGate> applyPeripheralConsentChange(
     return PluginGate.fromPrefs(kind, prefs,
         buildEnabled: buildEnabled,
         platform: platform,
-        implementationPresent: gate.implementationPresent);
+        implementationPresent: gate.implementationPresent,
+        platformSupportedOverride: gate.platformSupported);
   }
   return gate;
 }
@@ -339,6 +355,7 @@ Future<PeripheralPlugins> initPeripheralPlugins({
   Duration timeout = const Duration(seconds: 3),
   PushPort? pushPortOverride,
   CrashPort? crashPortOverride,
+  bool? crashPlatformSupportedOverride,
 }) async {
   final PluginGate pushGate = PluginGate.fromPrefs(
     PeripheralKind.push,
@@ -353,6 +370,7 @@ Future<PeripheralPlugins> initPeripheralPlugins({
     buildEnabled: buildEnabled,
     platform: platform,
     implementationPresent: crashPortOverride != null,
+    platformSupportedOverride: crashPlatformSupportedOverride,
   );
   final PushPort push = pushPortOverride ?? const NoopPushPort();
   final CrashPort crash = crashPortOverride ?? const NoopCrashPort();

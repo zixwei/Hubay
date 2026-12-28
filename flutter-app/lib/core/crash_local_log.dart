@@ -373,6 +373,17 @@ class CrashLocalLog {
   }
 }
 
+/// 卡 E Sentry 适配共用同一套净化口径 (不另写一份, 防漂移):
+/// 堆栈只留符号 / 异常只留类型名 / 代码标签校验。
+List<String> crashStackSymbols(StackTrace? stack) =>
+    CrashLocalLog._stackSymbols(stack);
+
+String crashSafeTypeName(String value) =>
+    CrashLocalLog._safeTypeName(value);
+
+String crashSafeLabel(String value, String fallback) =>
+    CrashLocalLog._safeLabel(value, fallback);
+
 /// 安装全局未处理异常捕获, 与现有错误处理衔接:
 /// - FlutterError.onError: 先记本地日志, 再链式调用原 handler
 ///   (无原 handler 时走默认 presentError), 不吞错不改变呈现行为。
