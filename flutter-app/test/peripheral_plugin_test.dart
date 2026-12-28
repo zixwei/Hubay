@@ -23,6 +23,33 @@ class _ThrowingPushPort implements PushPort {
   bool get isRegistered => false;
 }
 
+class _RecordingPushPort implements PushPort {
+  int registerCalls = 0;
+  int unregisterCalls = 0;
+  @override
+  Future<bool> register() async { registerCalls++; return true; }
+  @override
+  Future<void> unregister() async { unregisterCalls++; }
+  @override
+  Stream<PushMessage> get onMessage => const Stream<PushMessage>.empty();
+  @override
+  bool get isRegistered => registerCalls > unregisterCalls;
+}
+
+class _RecordingCrashPort implements CrashPort {
+  int stopCalls = 0;
+  @override
+  Future<void> captureException(Object e, StackTrace? st,
+      {Map<String, Object?> context = const <String, Object?>{}}) async {}
+  @override
+  Future<void> captureMessage(String m,
+      {Map<String, Object?> context = const <String, Object?>{}}) async {}
+  @override
+  void setContext(String key, Object? value) {}
+  @override
+  Future<void> stop() async { stopCalls++; }
+}
+
 Map<String, dynamic> _prefs({
   bool pushConsent = false,
   bool crashConsent = false,
@@ -65,6 +92,7 @@ void main() {
         _prefs(pushConsent: true, pushOwner: true),
         buildEnabled: true,
         platform: 'android',
+        implementationPresent: true,
       );
       expect(g.state, PluginState.enabled);
       expect(g.isActive, isTrue);
@@ -120,7 +148,9 @@ void main() {
           _prefs(pushConsent: true, pushOwner: true, crashOwner: true);
       expect(
           PluginGate.fromPrefs(PeripheralKind.push, prefs,
-                  buildEnabled: true, platform: 'android')
+                  buildEnabled: true,
+                  platform: 'android',
+                  implementationPresent: true)
               .state,
           PluginState.enabled);
       expect(
@@ -133,13 +163,81 @@ void main() {
     test('同意开关切换: 偏好翻转即时改变门控判定', () {
       final Map<String, dynamic> prefs = _prefs(pushOwner: true);
       PluginState state() => PluginGate.fromPrefs(PeripheralKind.push, prefs,
-              buildEnabled: true, platform: 'android')
+              buildEnabled: true,
+              platform: 'android',
+              implementationPresent: true)
           .state;
       expect(state(), PluginState.disabled);
       prefs[pluginConsentPrefKey(PeripheralKind.push)] = true;
       expect(state(), PluginState.enabled);
       prefs[pluginConsentPrefKey(PeripheralKind.push)] = false;
       expect(state(), PluginState.disabled);
+    });
+  });
+
+    test('B-ENABLED-LIE: 无厂商实现时三级全开也不能已启用', () {
+      for (final String platform in <String>['android', 'ios', 'macos']) {
+        final PluginGate g = PluginGate.fromPrefs(
+          PeripheralKind.push,
+          _prefs(pushConsent: true, pushOwner: true),
+          buildEnabled: true,
+          platform: platform,
+        );
+        expect(g.state, PluginState.disabled, reason: platform);
+        expect(g.isActive, isFalse, reason: platform);
+      }
+    });
+  });
+
+  group('同意开关接线 B-REVOKE-LIE', () {
+    test('关同意真调 unregister/stop, 开同意无实现不假装注册', () async {
+      final _RecordingPushPort push = _RecordingPushPort();
+      final _RecordingCrashPort crash = _RecordingCrashPort();
+      final PeripheralPlugins plugins = await initPeripheralPlugins(
+        prefs: _prefs(pushConsent: true, crashConsent: true,
+            pushOwner: true, crashOwner: true),
+        platform: 'android',
+        buildEnabled: true,
+        pushPortOverride: push,
+        crashPortOverride: crash,
+      );
+      expect(currentPeripheralPlugins, same(plugins));
+      final PluginGate off = await applyPeripheralConsentChange(
+        PeripheralKind.push,
+        prefs: _prefs(pushOwner: true),
+        platform: 'android',
+        buildEnabled: true,
+        plugins: plugins,
+      );
+      expect(push.unregisterCalls, 1);
+      expect(off.state, PluginState.disabled);
+      await applyPeripheralConsentChange(
+        PeripheralKind.crash,
+        prefs: _prefs(crashOwner: true),
+        platform: 'android',
+        buildEnabled: true,
+        plugins: plugins,
+      );
+      expect(crash.stopCalls, 1);
+      // 无厂商实现的装配: 开同意不调 register, 状态不已启用
+      final _RecordingPushPort noopPush = _RecordingPushPort();
+      final PeripheralPlugins noopPlugins = PeripheralPlugins(
+        push: noopPush,
+        crash: const NoopCrashPort(),
+        pushGate: PluginGate.fromPrefs(PeripheralKind.push, _prefs(),
+            buildEnabled: true, platform: 'android'),
+        crashGate: PluginGate.fromPrefs(PeripheralKind.crash, _prefs(),
+            buildEnabled: true, platform: 'android'),
+      );
+      final PluginGate on = await applyPeripheralConsentChange(
+        PeripheralKind.push,
+        prefs: _prefs(pushConsent: true, pushOwner: true),
+        platform: 'android',
+        buildEnabled: true,
+        plugins: noopPlugins,
+      );
+      expect(noopPush.registerCalls, 0);
+      expect(on.state, PluginState.disabled);
     });
   });
 
@@ -236,6 +334,8 @@ void main() {
       expect(plugins.push, isA<NoopPushPort>());
       expect(plugins.crash, isA<NoopCrashPort>());
       expect(await plugins.push.register(), isFalse);
+      expect(plugins.pushGate.state, PluginState.disabled);
+      expect(plugins.crashGate.state, PluginState.disabled);
     });
   });
 }

@@ -7,7 +7,7 @@ const Map<String, String> kEnglishStrings = <String, String>{
   '未启用': 'Not enabled',
   '已启用': 'Enabled',
   '不可用 (平台不支持)': 'Unavailable (platform not supported)',
-  '推送与崩溃统计是可选外围插件, 默认关闭。打开同意后, 还需主人开关开启且平台支持才会生效; 关闭即停发。': 'Push and crash reporting are optional peripheral plugins, off by default. After you consent, the owner switch must also be on and the platform must support it; turning consent off stops sending.',
+  '推送与崩溃统计是可选外围插件, 默认关闭。打开同意后, 还需主人开关开启且平台支持才会生效; 关闭即停发并注销本地。已发送到厂商 (如 Google) 的数据不在本地开关删除范围内, 需按厂商流程申请删除。': 'Push and crash reporting are optional peripheral plugins, off by default. After you consent, the owner switch must also be on and the platform must support it; turning consent off stops sending and unregisters locally. Data already sent to the vendor (e.g. Google) is not deleted by this local switch; request deletion through the vendor process.',
   'Windows 不支持厂商推送, 现用实时连接 + 本地通知 + 邮件提醒。': 'Vendor push is not supported on Windows; live connection + local notifications + email reminders are used instead.',
   'Windows 不支持厂商崩溃统计, 本地诊断日志为后续方案。': 'Vendor crash reporting is not supported on Windows; local diagnostic logs are the planned path.',
   '高级备选: 手动令牌 (24h) / 长期凭据': 'Advanced fallback: manual token (24h) / long-term credential',

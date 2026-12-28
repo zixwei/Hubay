@@ -3731,7 +3731,7 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
   /// 同意开关仍可预先打开并持久化, 但门控不激活、不假装工作。
   Widget _peripheralPluginGroup() {
     return _group(tr('外围插件'), <Widget>[
-      Text(tr('推送与崩溃统计是可选外围插件, 默认关闭。打开同意后, 还需主人开关开启且平台支持才会生效; 关闭即停发。')),
+      Text(tr('推送与崩溃统计是可选外围插件, 默认关闭。打开同意后, 还需主人开关开启且平台支持才会生效; 关闭即停发并注销本地。已发送到厂商 (如 Google) 的数据不在本地开关删除范围内, 需按厂商流程申请删除。')),
       _peripheralConsentSwitch(
         tr('推送通知 (外围插件)'),
         PeripheralKind.push,
@@ -3759,6 +3759,9 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
       onChanged: (bool v) async {
         try {
           await updatePref(pluginConsentPrefKey(kind), v);
+          // 撤回/给予同意真接线: 关即 unregister/stop, 开按门控重判,
+          // 不只写偏好 (wuse B-REVOKE-LIE).
+          await applyPeripheralConsentChange(kind, prefs: appPrefs.value);
         } catch (_swE, _swSt) { logSwallowed('main.dart', _swE, _swSt);
           showGlobalError(tr('保存设置失败, 已恢复原值'));
         }

@@ -77,6 +77,7 @@ class PluginGate {
     required this.ownerEnabled,
     required this.userConsent,
     required this.platformSupported,
+    this.implementationPresent = false,
   });
 
   /// 从偏好读主人开关与用户同意; 构建开关与平台能力可注入便于测试.
@@ -86,6 +87,7 @@ class PluginGate {
     Map<String, dynamic> prefs, {
     bool buildEnabled = kPeripheralPluginsBuildEnabled,
     String? platform,
+    bool implementationPresent = false,
   }) {
     return PluginGate(
       kind: kind,
@@ -94,6 +96,7 @@ class PluginGate {
       userConsent: prefs[pluginConsentPrefKey(kind)] == true,
       platformSupported:
           vendorPluginPlatformSupported(platform ?? currentPlatformName),
+      implementationPresent: implementationPresent,
     );
   }
 
@@ -111,11 +114,19 @@ class PluginGate {
   /// 平台能力: 当前平台有厂商实现.
   final bool platformSupported;
 
+  /// 本构建是否真装配了厂商实现. 本卡无厂商实现恒 false:
+  /// enabled 不可达, 不静默假装工作 (设计稿 3.3, wuse B-ENABLED-LIE).
+  /// 后续厂商卡装配真实现时才传 true.
+  final bool implementationPresent;
+
   /// 三态判定: 平台不支持优先明示不可用, 不因开关状态掩盖;
   /// 平台支持时三级全开才已启用, 否则未启用.
   PluginState get state {
     if (!platformSupported) return PluginState.unavailable;
-    if (buildEnabled && ownerEnabled && userConsent) {
+    if (implementationPresent &&
+        buildEnabled &&
+        ownerEnabled &&
+        userConsent) {
       return PluginState.enabled;
     }
     return PluginState.disabled;
@@ -215,6 +226,9 @@ abstract class CrashPort {
 
   /// 设置常驻 context (单键, 白名单外忽略).
   void setContext(String key, Object? value);
+
+  /// 撤回同意: 停采 + 清本地待报. 幂等.
+  Future<void> stop();
 }
 
 /// 崩溃 noop 默认实现: 默认关时恒用此实现, 全部丢弃, 不落盘不出境.
@@ -236,6 +250,9 @@ class NoopCrashPort implements CrashPort {
 
   @override
   void setContext(String key, Object? value) {}
+
+  @override
+  Future<void> stop() async {}
 }
 
 /// 外围插件装配结果: 两端口 + 各自门控 (设置页三态与核心调用共用).
@@ -254,6 +271,58 @@ class PeripheralPlugins {
 
   PluginGate gateFor(PeripheralKind kind) =>
       kind == PeripheralKind.push ? pushGate : crashGate;
+}
+
+/// 已装配的外围插件 (init 后保留, 设置页同意开关接线用).
+/// 撤回同意必须真调 unregister/stop, 不能只写偏好 (wuse B-REVOKE-LIE).
+PeripheralPlugins? currentPeripheralPlugins;
+
+int _consentChangeGeneration = 0;
+
+/// 同意开关变更接线: 关 -> unregister/stop 立即停; 开 -> 按新偏好
+/// 重判门控, 激活才 register (无厂商实现时门控不激活, 不假装).
+/// 串行化: 代次计数丢弃过期变更, 防关->开快速切换重入.
+/// 返回重判后的门控 (设置页三态真值). 失败只记脱敏日志不上抛.
+Future<PluginGate> applyPeripheralConsentChange(
+  PeripheralKind kind, {
+  required Map<String, dynamic> prefs,
+  String? platform,
+  bool buildEnabled = kPeripheralPluginsBuildEnabled,
+  PeripheralPlugins? plugins,
+}) async {
+  final int generation = ++_consentChangeGeneration;
+  final PeripheralPlugins? assembled = plugins ?? currentPeripheralPlugins;
+  final bool consent = prefs[pluginConsentPrefKey(kind)] == true;
+  final PluginGate gate = PluginGate.fromPrefs(
+    kind,
+    prefs,
+    buildEnabled: buildEnabled,
+    platform: platform,
+    implementationPresent: assembled?.gateFor(kind).implementationPresent ??
+        false,
+  );
+  if (assembled == null) return gate;
+  try {
+    if (!consent) {
+      if (kind == PeripheralKind.push) {
+        await assembled.push.unregister();
+      } else {
+        await assembled.crash.stop();
+      }
+    } else if (gate.isActive && kind == PeripheralKind.push) {
+      await assembled.push.register();
+    }
+  } catch (e, st) {
+    logSwallowed('peripheral_plugin.consentChange', e, st);
+  }
+  if (generation != _consentChangeGeneration) {
+    // 已有更新的变更接管, 本次结果作废, 以最新偏好重判为准.
+    return PluginGate.fromPrefs(kind, prefs,
+        buildEnabled: buildEnabled,
+        platform: platform,
+        implementationPresent: gate.implementationPresent);
+  }
+  return gate;
 }
 
 /// 初始化外围插件: 异步 best-effort, 带超时, try/catch 全包,
@@ -276,12 +345,14 @@ Future<PeripheralPlugins> initPeripheralPlugins({
     prefs,
     buildEnabled: buildEnabled,
     platform: platform,
+    implementationPresent: pushPortOverride != null,
   );
   final PluginGate crashGate = PluginGate.fromPrefs(
     PeripheralKind.crash,
     prefs,
     buildEnabled: buildEnabled,
     platform: platform,
+    implementationPresent: crashPortOverride != null,
   );
   final PushPort push = pushPortOverride ?? const NoopPushPort();
   final CrashPort crash = crashPortOverride ?? const NoopCrashPort();
@@ -293,10 +364,12 @@ Future<PeripheralPlugins> initPeripheralPlugins({
       logSwallowed('peripheral_plugin.pushRegister', e, st);
     }
   }
-  return PeripheralPlugins(
+  final PeripheralPlugins assembled = PeripheralPlugins(
     push: push,
     crash: crash,
     pushGate: pushGate,
     crashGate: crashGate,
   );
+  currentPeripheralPlugins = assembled;
+  return assembled;
 }
