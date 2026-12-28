@@ -301,6 +301,7 @@ void main() {
       DateTime? at,
       String progress = '',
       String presence = 'online',
+      DateTime? seen,
     }) =>
         Agent(
           agentId: 'muse',
@@ -310,6 +311,7 @@ void main() {
           heartbeatStatus: hb,
           heartbeatAt: at,
           heartbeatProgress: progress,
+          lastSeenAt: seen,
         );
     final task =
         TaskItem(taskId: 't1', agentId: 'muse', title: 'x', status: 'working');
@@ -376,6 +378,18 @@ void main() {
       expect(currentTaskLabel(a), '处理主人任务');
       expect(lastHeartbeatLabel(a, now: now), '心跳 5 分钟前');
       expect(lastHeartbeatLabel(mk(), now: now), '');
+      // keepalive 新鲜但 fleet 心跳陈旧: 文案取较新者, 不报十几天前。
+      final staleFleet = mk(
+          hb: 'done',
+          at: now.subtract(const Duration(days: 12)),
+          seen: now.subtract(const Duration(seconds: 30)));
+      expect(lastHeartbeatLabel(staleFleet, now: now), '心跳刚刚');
+      // fleet 心跳较新时仍取 fleet 心跳。
+      final freshFleet = mk(
+          hb: 'working',
+          at: now.subtract(const Duration(minutes: 2)),
+          seen: now.subtract(const Duration(days: 1)));
+      expect(lastHeartbeatLabel(freshFleet, now: now), '心跳 2 分钟前');
     });
     test('heartbeat progress/attempt 解析', () {
       final a = Agent.fromJson(<String, dynamic>{
