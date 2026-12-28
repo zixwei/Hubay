@@ -391,6 +391,32 @@ void main() {
           seen: now.subtract(const Duration(days: 1)));
       expect(lastHeartbeatLabel(freshFleet, now: now), '心跳 2 分钟前');
     });
+    test('latestHeartbeatAt 全矩阵 (状态卡与文案共用, #480 sibling)', () {
+      final DateTime fresh = now.subtract(const Duration(seconds: 30));
+      final DateTime stale = now.subtract(const Duration(days: 12));
+      // null/null
+      expect(latestHeartbeatAt(mk()), isNull);
+      // 仅 fleet / 仅 keepalive
+      expect(latestHeartbeatAt(mk(at: stale)), stale);
+      expect(latestHeartbeatAt(mk(seen: fresh)), fresh);
+      // fleet 陈旧 + keepalive 新鲜 -> keepalive (状态卡不再报12天前)
+      expect(latestHeartbeatAt(mk(at: stale, seen: fresh)), fresh);
+      // fleet 新鲜 + keepalive 陈旧 -> fleet
+      final DateTime fleetFresh = now.subtract(const Duration(minutes: 2));
+      final DateTime seenStale = now.subtract(const Duration(days: 1));
+      expect(latestHeartbeatAt(mk(at: fleetFresh, seen: seenStale)),
+          fleetFresh);
+      // equal / 同时刻不同时区表示 -> 同一时刻
+      expect(latestHeartbeatAt(mk(at: fresh, seen: fresh)), fresh);
+      final DateTime sameMomentLocal = fresh.toLocal();
+      expect(
+          latestHeartbeatAt(mk(at: fresh, seen: sameMomentLocal))!
+              .isAtSameMomentAs(fresh),
+          isTrue);
+      // 文案与 latestHeartbeatAt 同源: 陈旧 fleet 不盖新鲜 keepalive
+      expect(
+          lastHeartbeatLabel(mk(at: stale, seen: fresh), now: now), '心跳刚刚');
+    });
     test('heartbeat progress/attempt 解析', () {
       final a = Agent.fromJson(<String, dynamic>{
         'agent_id': 'muse',
