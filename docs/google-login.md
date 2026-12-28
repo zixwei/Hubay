@@ -150,7 +150,16 @@ providers show the greyed button with explicit wording.
 ## 登录身份设计对照 (docs/login-identity-design.md)
 
 ChatGPT+Google 登录统一设计见 docs/login-identity-design.md
-(wuse 预审 PASS C1-C8 #p3zt9y): 三平面分离, session 不进
-URL, id_token 验 JWKS, 未知 sub 不成 owner, 身份不复用
-oauth_bindings, token 不落存. 与上文冲突处以该文件为准,
-实现 PR 同步改本文件本机口径.
+(wuse 预审 PASS C1-C8 #p3zt9y), 后端核心已实现
+(fleet-kit/app/login_identity.py + /auth/login/*, PR #486,
+未注册 client): 三平面分离, session 不进 URL, id_token
+验 JWKS, 未知 sub 只落 pending 不成 owner, 身份不复用
+oauth_bindings, token 不落存. 与上文冲突处以该文件为准:
+新口径 secret 只在 Hub 后端 env (不进安装包/
+oauth_config.json), redirect 必须稳定域名 HTTPS 逐字
+/auth/login/google_identity/callback (IP/localhost/
+sslip 不登记), account key 是含 iss/client_id 的 C3
+规范 hash 不是裸 SHA-256(sub); 存量 SHA-256(sub) 行只在
+OCTOPUS_LOGIN_LEGACY_REKEY_UNTIL 窗口内单行原子 rekey.
+上文桌面本机流程是存量口径, 客户端切换到 /auth/login/*
+另走客户端 PR.
