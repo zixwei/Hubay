@@ -3209,6 +3209,18 @@ class HeartbeatIn(BaseModel):
     runtime_location: str | None = None
     model_name: str | None = None
     model_provider: str | None = None
+    # Busy/idle self-report on the keepalive channel (2026-12-28:
+    # members all showed idle because watch only sent keepalive and
+    # status_table was only written by POST /fleet/heartbeat).
+    # Optional: omitted = old-client keepalive, behavior unchanged.
+    # Enum excludes "lost" (set by others/sweep only); progress and
+    # attempt_id are length/pattern capped like FleetHeartbeatIn.
+    status: str | None = Field(
+        default=None, pattern=r"^(working|blocked|idle|done)$")
+    progress: str | None = Field(default=None, max_length=500)
+    attempt_id: str | None = Field(
+        default=None,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}#[0-9]{1,6}$")
 
 
 @app.post("/agents/{agent_id}/heartbeat")
@@ -3228,6 +3240,31 @@ def heartbeat_agent(agent_id: str, payload: HeartbeatIn | None = None,
             model_provider=payload.model_provider if payload else None)
     except ValueError:
         raise HTTPException(status_code=404, detail="agent not found")
+    # Presence (last_seen) is already recorded above, so a rejected
+    # status report never makes a live watcher look offline. With a
+    # status, write status_table through the same fleet path as
+    # POST /fleet/heartbeat: role comes from auth (never the body),
+    # attempt ownership/lease rules are the board's (working/blocked
+    # must hold the attempt; working without one only as the generic
+    # main-chat busy label). progress/attempt_id without status are
+    # ignored (additive old-client pin).
+    fleet_hb = None
+    status_rejected = None
+    if payload is not None and payload.status:
+        try:
+            fleet_hb = _fleet_call(
+                fleet_service.heartbeat, auth["tenant_id"], auth,
+                payload.status, payload.attempt_id,
+                payload.progress or "")
+        except HTTPException as exc:
+            # Keepalive is liveness, status is advisory: a rejected
+            # status (unheld/expired attempt) still returns 200 with
+            # the heartbeat body + rejected marker, so audit /
+            # pending_deliveries / batched_wakes below are never
+            # blocked behind a stale status file. POST
+            # /fleet/heartbeat keeps its strict 409.
+            status_rejected = {"code": exc.status_code,
+                               "detail": str(exc.detail)}
     audit.record(auth["tenant_id"], "agent.heartbeat", agent_id, {"principal": audit.principal(auth)})
     # Realtime step 2: normal wakes batch to the next heartbeat -- hand
     # over the merged pending deliveries + batched wake summary here
@@ -3241,6 +3278,14 @@ def heartbeat_agent(agent_id: str, payload: HeartbeatIn | None = None,
     result["pending_truncated"] = result["pending_count"] > len(pending)
     result["batched_wakes"] = wake_notify.take_batched(
         auth["tenant_id"], agent_id)
+    if status_rejected is not None:
+        result["heartbeat_status_rejected"] = status_rejected
+    if fleet_hb is not None:
+        result["heartbeat_status"] = fleet_hb.status.value
+        result["heartbeat_progress"] = fleet_hb.progress or None
+        result["heartbeat_attempt_id"] = fleet_hb.attempt_id
+        result["heartbeat_at"] = (
+            fleet_hb.at.isoformat() if fleet_hb.at else None)
     return result
 
 
