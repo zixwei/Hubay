@@ -1,6 +1,15 @@
 // 英文字典: 键为中文原文 (含 {0} 占位符模板), 由中国旗舰模型批量翻译生成。
 // 缺译回退中文并记 missingTranslations, 清单见 docs/i18n-missing.md。
 const Map<String, String> kEnglishStrings = <String, String>{
+  '外围插件': 'Peripheral plugins',
+  '推送通知 (外围插件)': 'Push notifications (peripheral plugin)',
+  '崩溃统计 (外围插件)': 'Crash reporting (peripheral plugin)',
+  '未启用': 'Not enabled',
+  '已启用': 'Enabled',
+  '不可用 (平台不支持)': 'Unavailable (platform not supported)',
+  '推送与崩溃统计是可选外围插件, 默认关闭。打开同意后, 还需主人开关开启且平台支持才会生效; 关闭即停发。': 'Push and crash reporting are optional peripheral plugins, off by default. After you consent, the owner switch must also be on and the platform must support it; turning consent off stops sending.',
+  'Windows 不支持厂商推送, 现用实时连接 + 本地通知 + 邮件提醒。': 'Vendor push is not supported on Windows; live connection + local notifications + email reminders are used instead.',
+  'Windows 不支持厂商崩溃统计, 本地诊断日志为后续方案。': 'Vendor crash reporting is not supported on Windows; local diagnostic logs are the planned path.',
   '高级备选: 手动令牌 (24h) / 长期凭据': 'Advanced fallback: manual token (24h) / long-term credential',
   '等待登录超时, 请重试': 'Sign-in timed out. Please try again.',
   'Hub 没有返回授权地址, 请重试': 'The Hub did not return an authorize URL. Please try again.',

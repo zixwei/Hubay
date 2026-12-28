@@ -46,6 +46,7 @@ import 'widgets/password_field.dart';
 import 'widgets/window_controls.dart';
 import 'core/l10n.dart';
 import 'core/app_log.dart';
+import 'core/peripheral_plugin.dart';
 
 final GlobalKey<ScaffoldMessengerState> rootScaffoldMessengerKey =
     GlobalKey<ScaffoldMessengerState>();
@@ -96,6 +97,12 @@ const Map<String, dynamic> kDefaultPrefs = <String, dynamic>{
   'sound': false,
   'autoUpdate': true,
   'remoteTunnel': false,
+  // 外围插件 (推送/崩溃统计) 分项同意 + 主人开关, 默认全关零行为变化;
+  // Windows 无厂商实现恒不可用, 设置页明示三态 (卡 A 门控骨架)。
+  'pluginPushConsent': false,
+  'pluginCrashConsent': false,
+  'pluginPushOwnerEnabled': false,
+  'pluginCrashOwnerEnabled': false,
   // 导航自定义: 顺序/隐藏的入口 id 逗号串 (空=默认全显)。
   'navOrder': '',
   'navHidden': '',
@@ -381,6 +388,9 @@ Future<void> main() async {
   appPrefs.value = await PrefsStore.read();
   appLanguage.value =
       appPrefs.value['language'] == 'en' ? 'en' : 'zh-CN';
+  // 外围插件 (卡 A 门控骨架): best-effort 异步初始化, 不阻塞启动;
+  // 默认全关且 Windows 无厂商实现, 恒 noop 零行为变化。
+  unawaited(initPeripheralPlugins(prefs: appPrefs.value));
   // F5: 上次程序内升级安装失败的哨兵转存 last_update_error,
   // 主壳读到后显示一次再清 (takeLastUpdateError); 哨兵本身读完即删。
   final String? sentinelError = await takeUpdateErrorSentinel();
@@ -3716,6 +3726,47 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
     );
   }
 
+  /// 外围插件 (卡 A): 推送/崩溃分项同意开关 + 三态明示。
+  /// 默认全关零行为变化; Windows 无厂商实现显示不可用 (平台不支持),
+  /// 同意开关仍可预先打开并持久化, 但门控不激活、不假装工作。
+  Widget _peripheralPluginGroup() {
+    return _group(tr('外围插件'), <Widget>[
+      Text(tr('推送与崩溃统计是可选外围插件, 默认关闭。打开同意后, 还需主人开关开启且平台支持才会生效; 关闭即停发。')),
+      _peripheralConsentSwitch(
+        tr('推送通知 (外围插件)'),
+        PeripheralKind.push,
+        'Windows 不支持厂商推送, 现用实时连接 + 本地通知 + 邮件提醒。',
+      ),
+      _peripheralConsentSwitch(
+        tr('崩溃统计 (外围插件)'),
+        PeripheralKind.crash,
+        'Windows 不支持厂商崩溃统计, 本地诊断日志为后续方案。',
+      ),
+    ]);
+  }
+
+  Widget _peripheralConsentSwitch(
+      String label, PeripheralKind kind, String unavailableNote) {
+    final PluginGate gate = PluginGate.fromPrefs(kind, appPrefs.value);
+    final String stateText = tr(pluginStateLabel(gate.state));
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(label),
+      subtitle: Text(gate.state == PluginState.unavailable
+          ? '$stateText: ${tr(unavailableNote)}'
+          : stateText),
+      value: appPrefs.value[pluginConsentPrefKey(kind)] == true,
+      onChanged: (bool v) async {
+        try {
+          await updatePref(pluginConsentPrefKey(kind), v);
+        } catch (_swE, _swSt) { logSwallowed('main.dart', _swE, _swSt);
+          showGlobalError(tr('保存设置失败, 已恢复原值'));
+        }
+        if (mounted) setState(() {});
+      },
+    );
+  }
+
   /// 远程连接 (隧道): 打开后云上的 agent 凭一次性连接码连进来。
   /// 电脑关机/休眠即断; 隧道地址每次打开可能变化, 已连接的 agent
   /// 凭自己的钥匙 + 新地址重连 (重新生成连接码即可)。
@@ -3997,6 +4048,7 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                       _switch(tr('任务完成通知'), 'notifyTaskCompleted'),
                       _switch(tr('仅在空闲时通知'), 'notifyOnlyWhenIdle'),
                     ]),
+                    _peripheralPluginGroup(),
                     _group(tr('个性化设置'), <Widget>[
                       // 显式标签在输入框上方: 浮动标签上浮会压进
                       // 分区标题叠字 (用户截图), 不再用 labelText。
