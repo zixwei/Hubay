@@ -189,3 +189,63 @@ def test_fleet_audit_carries_correlation(monkeypatch):
     # non-attempt target: no fabricated correlation
     main._fleet_audit(auth, "fleet.complete", "task-9")
     assert "correlation_id" not in captured["detail"]
+
+
+def test_fleet_metrics_nonobject_inputs_fail_closed():
+    # wuse FAIL 6545310829 B-NONOBJECT-CRASH sibling matrix
+    for rows in (["x"], {"a": 1}, "x", 42, [None], [[1]]):
+        values = m.compute_fleet_metrics(rows, None)
+        assert all(v is None for v in values.values()), (rows, values)
+    for row in ({"status": "done", "attempts": {"a": 1},
+                 "events": []},
+                {"status": "done", "attempts": ["x"], "events": []},
+                {"status": "done", "attempts": "x", "events": []}):
+        values = m.compute_fleet_metrics([row], None)
+        assert values["duration_avg_minutes"] is None, values
+    for row in ({"status": "done", "attempts": [],
+                 "events": {"a": 1}},
+                {"status": "done", "attempts": [], "events": ["x"]},
+                {"status": "done", "attempts": [], "events": "x"}):
+        values = m.compute_fleet_metrics([row], None)
+        assert values["ack_latency_avg_minutes"] is None, values
+        assert values["lease_expiries"] is None, values
+    for traffic in ("x", 42, {"routes": "x"}, {"routes": ["x"]},
+                    {"routes": {"r": "x"}},
+                    {"routes": {"r": {"requests": "10",
+                                      "not_modified_304": 1}}}):
+        values = m.compute_fleet_metrics([], traffic)
+        assert values["outbound_304_ratio"] is None, (traffic, values)
+    registry = m.MetricsRegistry()
+    for values in ("x", 42, None, ["x"]):
+        normalized = m.sync_fleet_metrics(values, registry=registry)
+        assert all(v is None for v in normalized.values())
+    assert registry.snapshot()["gauges"] == []
+
+
+def test_fleet_metrics_ratio_guarded():
+    # wuse FAIL 6545310829 B-RATIO-UNGUARDED
+    for route in ({"requests": -10, "not_modified_304": 5},
+                  {"requests": 10, "not_modified_304": 50},
+                  {"requests": True, "not_modified_304": 0},
+                  {"requests": 10, "not_modified_304": True},
+                  {"requests": float("inf"), "not_modified_304": 1},
+                  {"requests": 10, "not_modified_304": float("nan")},
+                  {"requests": 10, "not_modified_304": -1}):
+        values = m.compute_fleet_metrics(
+            [], {"routes": {"r": route}})
+        assert values["outbound_304_ratio"] is None, (route, values)
+    values = m.compute_fleet_metrics(
+        [], {"routes": {"r": {"requests": 10,
+                              "not_modified_304": 10}}})
+    assert values["outbound_304_ratio"] == 1.0
+    # sync side: out-of-range / bool / non-finite become unknown
+    registry = m.MetricsRegistry()
+    normalized = m.sync_fleet_metrics(
+        {"completion_rate": 5.0, "outbound_304_ratio": -0.5,
+         "lease_expiries": True, "duration_avg_minutes": float("inf"),
+         "ack_latency_avg_minutes": 3}, registry=registry)
+    assert normalized["completion_rate"] is None
+    assert normalized["outbound_304_ratio"] is None
+    assert normalized["lease_expiries"] is None
+    assert normalized["duration_avg_minutes"] is None
+    assert normalized["ack_latency_avg_minutes"] == 3.0

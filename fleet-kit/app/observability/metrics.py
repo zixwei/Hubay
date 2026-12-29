@@ -880,21 +880,91 @@ def _minutes_between(start, end):
     return delta if delta >= 0 else None
 
 
+def _finite_nonnegative(value):
+    """Valid count/metric number, else None. Bool is not a count."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) and value >= 0 else None
+
+
+def _normalize_fleet_inputs(task_rows, traffic_snapshot):
+    """Single normalization pipeline for compute (wuse FAIL
+    6545310829 B-NONOBJECT-CRASH/B-RATIO-UNGUARDED): every input
+    shape is validated here, once, fail-closed. Rows/attempts/
+    events are dict-only lists; anything malformed marks the
+    affected metric unknown instead of crashing or undercounting.
+    Traffic counts must be finite, non-bool, non-negative, with
+    not_modified_304 <= requests, else the ratio is unknown."""
+    rows, malformed = [], {"rows": False, "attempts": False,
+                           "events": False}
+    if task_rows is None:
+        task_rows = []
+    if not isinstance(task_rows, (list, tuple)):
+        malformed["rows"] = True
+        task_rows = []
+    for row in task_rows:
+        if not isinstance(row, dict):
+            malformed["rows"] = True
+            continue
+        normalized = {"status": row.get("status"),
+                      "attempts": [], "events": []}
+        for field in ("attempts", "events"):
+            entries = row.get(field)
+            if entries is None:
+                entries = []
+            if not isinstance(entries, (list, tuple)):
+                malformed[field] = True
+                continue
+            for entry in entries:
+                if isinstance(entry, dict):
+                    normalized[field].append(entry)
+                else:
+                    malformed[field] = True
+        rows.append(normalized)
+    traffic = None  # (requests, not_modified) or None = unknown
+    if isinstance(traffic_snapshot, dict):
+        routes = traffic_snapshot.get("routes")
+        if routes is None:
+            routes = {}
+        if isinstance(routes, dict):
+            requests = not_modified = 0.0
+            valid = True
+            for route in routes.values():
+                if not isinstance(route, dict):
+                    valid = False
+                    break
+                req = _finite_nonnegative(route.get("requests", 0))
+                mod = _finite_nonnegative(
+                    route.get("not_modified_304", 0))
+                if req is None or mod is None or mod > req:
+                    valid = False
+                    break
+                requests += req
+                not_modified += mod
+            if valid and requests > 0 and not_modified <= requests:
+                traffic = (requests, not_modified)
+    return rows, malformed, traffic
+
+
 def compute_fleet_metrics(task_rows, traffic_snapshot=None):
-    """Pure five-metric compute over normalized task rows:
+    """Pure five-metric compute over task rows:
     {status, attempts:[{started_at,ended_at}],
-     events:[{verb,at}]}. Returns None for unknown metrics."""
-    rows = list(task_rows or [])
+     events:[{verb,at}]}. Malformed input fails closed via
+    _normalize_fleet_inputs: affected metric is None (unknown),
+    never a crash, a guessed 0, or a ratio outside [0, 1]."""
+    rows, malformed, traffic = _normalize_fleet_inputs(
+        task_rows, traffic_snapshot)
     durations, ack_latencies = [], []
     lease_expiries = 0
     for row in rows:
-        for attempt in row.get("attempts") or []:
+        for attempt in row["attempts"]:
             minutes = _minutes_between(attempt.get("started_at"),
                                        attempt.get("ended_at"))
             if minutes is not None:
                 durations.append(minutes)
         pending_handoff_at = None
-        for event in row.get("events") or []:
+        for event in row["events"]:
             verb = event.get("verb")
             if verb in _LEASE_EXPIRY_VERBS:
                 lease_expiries += 1
@@ -906,34 +976,55 @@ def compute_fleet_metrics(task_rows, traffic_snapshot=None):
                 if minutes is not None:
                     ack_latencies.append(minutes)
                 pending_handoff_at = None
-    requests = not_modified = 0
-    routes = (traffic_snapshot or {}).get("routes") or {}
-    for route in routes.values():
-        if isinstance(route, dict):
-            requests += route.get("requests") or 0
-            not_modified += route.get("not_modified_304") or 0
 
     def avg(values):
         return round(sum(values) / len(values), 3) if values else None
 
-    done = sum(1 for r in rows if r.get("status") == "done")
+    done = sum(1 for r in rows if r["status"] == "done")
+    ratio = None
+    if traffic is not None:
+        ratio = round(traffic[1] / traffic[0], 4)
+        if not 0.0 <= ratio <= 1.0:  # belt: normalization guards
+            ratio = None
     return {
         "completion_rate": (round(done / len(rows), 4)
-                            if rows else None),
-        "duration_avg_minutes": avg(durations),
-        "ack_latency_avg_minutes": avg(ack_latencies),
-        "lease_expiries": lease_expiries if rows else None,
-        "outbound_304_ratio": (round(not_modified / requests, 4)
-                               if requests else None),
+                            if rows and not malformed["rows"]
+                            else None),
+        "duration_avg_minutes": (None if malformed["attempts"]
+                                 else avg(durations)),
+        "ack_latency_avg_minutes": (None if malformed["events"]
+                                    else avg(ack_latencies)),
+        "lease_expiries": (lease_expiries
+                           if rows and not malformed["events"]
+                           and not malformed["rows"] else None),
+        "outbound_304_ratio": ratio,
     }
+
+
+def _normalize_fleet_values(values):
+    """Sync-side half of the same pipeline: non-dict values and
+    bool/non-finite/negative/out-of-range metric values become
+    unknown (None), never a crash or a bogus gauge."""
+    if not isinstance(values, dict):
+        values = {}
+    normalized = {}
+    for key in FLEET_METRIC_GAUGES:
+        value = _finite_nonnegative(values.get(key))
+        if (value is not None and key in ("completion_rate",
+                                          "outbound_304_ratio")
+                and value > 1.0):
+            value = None
+        normalized[key] = value
+    return normalized
 
 
 def sync_fleet_metrics(values, registry=None):
     """Publish the five metrics as label-free gauges. Unknown
     values discard the gauge instead of writing 0."""
     registry = registry or REGISTRY
+    normalized = _normalize_fleet_values(values)
     for key, gauge in FLEET_METRIC_GAUGES.items():
-        value = (values or {}).get(key)
+        value = normalized[key]
         try:
             if value is None:
                 registry.discard_gauge(gauge)
@@ -944,7 +1035,7 @@ def sync_fleet_metrics(values, registry=None):
                               "absent when unknown")
         except Exception:
             pass
-    return values
+    return normalized
 
 
 class JsonLogFormatter(logging.Formatter):
