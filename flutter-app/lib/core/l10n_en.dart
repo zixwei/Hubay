@@ -982,6 +982,8 @@ const Map<String, String> kEnglishStrings = <String, String>{
   '心跳无历史序列': 'No heartbeat history sequence',
   '心跳暂只有当前状态, 无历史序列 (历史记录上线前的任务)': 'Heartbeat currently has only current status, no history series (task before history records launch)',
   '心跳表': 'Heartbeat table',
+  '心跳表 · {0} · 超时 {1}': 'Heartbeat table · {0} · {1} timed out',
+  '心跳表 · {0} · 正常': 'Heartbeat table · {0} · OK',
   '心跳超时': 'Heartbeat timeout',
   '必填, 不能空着': 'Required, cannot be empty',
   '必填项': 'Required field',

@@ -931,7 +931,7 @@ class _TasksPageState extends ConsumerState<TasksPage> {
               ),
               DropdownButtonFormField<String?>(
                 value: assignee,
-                decoration: InputDecoration(labelText: tr('指派给')),
+                decoration: const InputDecoration(),
                 items: [
                   DropdownMenuItem<String?>(value: null, child: Text(tr('待领池'))),
                   for (final m in members)
@@ -1833,6 +1833,15 @@ class _NewTaskDialogState extends State<_NewTaskDialog> {
     super.dispose();
   }
 
+  /// 字段标题放输入框上方 (muse 复验: 浮动标签被边框穿过)。
+  Widget _fieldLabel(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 6, left: 2),
+        child: Text(
+          text,
+          style: Theme.of(context).textTheme.labelMedium,
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     if (widget.agents.isEmpty) {
@@ -1862,11 +1871,12 @@ class _NewTaskDialogState extends State<_NewTaskDialog> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                _fieldLabel(tr('指派给')),
                 DropdownButtonFormField<String>(
                   // suspended 标签带拦截原因较长, 不展开会溢出。
                   isExpanded: true,
                   initialValue: _selectedAgentId,
-                  decoration: InputDecoration(labelText: tr('指派给')),
+                  decoration: const InputDecoration(),
                   items: <DropdownMenuItem<String>>[
                     for (final MapEntry<String, String> o
                         in _agentOptions(widget.agents))
@@ -1889,16 +1899,18 @@ class _NewTaskDialogState extends State<_NewTaskDialog> {
                   },
                 ),
                 const SizedBox(height: AppSpacing.md),
+                _fieldLabel(tr('任务标题')),
                 TextFormField(
                   controller: _titleController,
-                  decoration: InputDecoration(labelText: tr('任务标题')),
+                  decoration: const InputDecoration(),
                   validator: (value) =>
                       (value == null || value.trim().isEmpty) ? tr('请输入标题') : null,
                 ),
                 const SizedBox(height: AppSpacing.md),
+                _fieldLabel(tr('任务类别')),
                 DropdownButtonFormField<String>(
                   initialValue: _taskClass,
-                  decoration: InputDecoration(labelText: tr('任务类别')),
+                  decoration: const InputDecoration(),
                   items: [
                     DropdownMenuItem(value: 'REQUIRED', child: Text(tr('必需'))),
                     DropdownMenuItem(
@@ -1909,9 +1921,10 @@ class _NewTaskDialogState extends State<_NewTaskDialog> {
                   },
                 ),
                 const SizedBox(height: AppSpacing.md),
+                _fieldLabel(tr('任务正文')),
                 TextFormField(
                   controller: _bodyController,
-                  decoration: InputDecoration(labelText: tr('任务正文')),
+                  decoration: const InputDecoration(),
                   maxLines: 5,
                   validator: (value) => (value == null || value.trim().isEmpty)
                       ? tr('请输入任务正文')
@@ -1974,6 +1987,12 @@ class _NewTaskDialogState extends State<_NewTaskDialog> {
     return Dialog(
       backgroundColor: Colors.transparent,
       elevation: 0,
+      // 主题 continuous 形状圆角视觉近方, 与玻璃面 28 圆角
+      // 错位露方形细框 (muse 复验); 本体显式同半径圆角无边。
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.glass + 1),
+      ),
+      clipBehavior: Clip.antiAlias,
       insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
       child: TweenAnimationBuilder<double>(
         tween: Tween<double>(begin: 0.92, end: 1),
@@ -1993,7 +2012,7 @@ class _NewTaskDialogState extends State<_NewTaskDialog> {
                 style: theme.dialogTheme.titleTextStyle,
               ),
               const SizedBox(height: AppSpacing.groupGap),
-              content,
+              Flexible(child: SingleChildScrollView(child: content)),
               const SizedBox(height: AppSpacing.groupGap),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,

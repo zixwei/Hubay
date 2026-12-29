@@ -580,11 +580,12 @@ class GlassPanel extends StatelessWidget {
             ? LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                // tint 加强 (muse FAIL: 折射 tint 不明显):
-                // alpha 约翻倍, 紫->青对角晕染可辨, 正文仍可读。
+                // tint 靠 blur/saturate/白边加强; 渐变 alpha
+                // 守低透明守卫 (<=0x1F, day_night_theme_test),
+                // 翻倍会挂 CI 且夜间卡片突兀。
                 colors: dark
-                    ? const <Color>[Color(0x407C6CFF), Color(0x2638BDF8)]
-                    : const <Color>[Color(0x66FFFFFF), Color(0x2E8B5CFF)],
+                    ? const <Color>[Color(0x1F7C6CFF), Color(0x1A38BDF8)]
+                    : const <Color>[Color(0x1FFFFFFF), Color(0x1F8B5CFF)],
               )
             : null,
       ),
