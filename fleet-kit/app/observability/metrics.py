@@ -165,6 +165,14 @@ class MetricsRegistry:
                 self._help[name] = _clean_help(help_text, name)
             return True
 
+    def discard_gauge(self, name):
+        """Drop every gauge series for name (value became unknown;
+        a stale last-known number must not pose as current)."""
+        _check_metric_name(name)
+        with self._lock:
+            for key in [k for k in self._gauges if k[0] == name]:
+                del self._gauges[key]
+
     def observe(self, name, value, labels=None, help_text=""):
         number = _finite_number(value, allow_negative=False)
         with self._lock:
@@ -656,7 +664,36 @@ def sanitize_log_text(text):
 _REQUEST_ID = contextvars.ContextVar("hub_request_id", default=None)
 _TRACE_ID = contextvars.ContextVar("hub_trace_id", default=None)
 _TRACEPARENT = contextvars.ContextVar("hub_traceparent", default=None)
+_CORRELATION_ID = contextvars.ContextVar(
+    "hub_correlation_id", default=None)
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+# #yahj8m impl C: correlation_id is the fleet attempt identity
+# task_id#attempt (protocol correlation_id()), same shape as
+# ATTEMPT_ID_PATTERN in main.py. Anything else is dropped, never
+# echoed or logged (a free-form header must not mint log fields
+# or smuggle a credential-shaped value into the log line).
+_CORRELATION_ID_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}#[0-9]{1,6}$")
+_ATTEMPT_PATH_RE = re.compile(r"^/fleet/attempts/([^/]+)(?:/|$)")
+
+
+def validate_correlation_id(value):
+    """Return the correlation id if task#attempt shaped, else None."""
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip()
+    return candidate if _CORRELATION_ID_RE.match(candidate) else None
+
+
+def bind_correlation_id(value):
+    """Bind a validated correlation id to the log context.
+    Returns the contextvars token, or None when invalid (context
+    untouched). Callers inside a request need not reset: the
+    middleware token reset restores the pre-request value."""
+    valid = validate_correlation_id(value)
+    if valid is None:
+        return None
+    return _CORRELATION_ID.set(valid)
 _TRACEPARENT_RE = re.compile(
     r"^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$")
 
@@ -678,7 +715,8 @@ def parse_traceparent(value):
 def current_request_context():
     return {"request_id": _REQUEST_ID.get(),
             "trace_id": _TRACE_ID.get(),
-            "traceparent": _TRACEPARENT.get()}
+            "traceparent": _TRACEPARENT.get(),
+            "correlation_id": _CORRELATION_ID.get()}
 
 
 class RequestContextMiddleware:
@@ -708,20 +746,40 @@ class RequestContextMiddleware:
             else str(uuid.uuid4())
         traceparent, trace_id = parse_traceparent(
             headers.get("traceparent"))
+        correlation_id = validate_correlation_id(
+            headers.get("x-correlation-id"))
+        if correlation_id is None:
+            # Derive from /fleet/attempts/{attempt_id}/... so the
+            # chain is populated even when the client sends no
+            # header. ASGI path may carry %23 for '#'.
+            match = _ATTEMPT_PATH_RE.match(scope.get("path") or "")
+            if match:
+                from urllib.parse import unquote
+                correlation_id = validate_correlation_id(
+                    unquote(match.group(1)))
         tokens = (_REQUEST_ID.set(request_id),
                   _TRACE_ID.set(trace_id),
-                  _TRACEPARENT.set(traceparent))
+                  _TRACEPARENT.set(traceparent),
+                  _CORRELATION_ID.set(correlation_id))
 
         async def echo(message):
             if message["type"] == "http.response.start":
                 out = [(k, v) for k, v in message.get("headers", [])
                        if k.lower() not in (b"x-request-id",
-                                            b"traceparent")]
+                                            b"traceparent",
+                                            b"x-correlation-id")]
                 out.append((b"x-request-id",
                             request_id.encode("latin-1")))
                 if traceparent:
                     out.append((b"traceparent",
                                 traceparent.encode("latin-1")))
+                # Echo the context value at response time: a
+                # handler may have bound a more specific attempt
+                # (e.g. claim creating task#n) during the request.
+                bound = _CORRELATION_ID.get()
+                if bound:
+                    out.append((b"x-correlation-id",
+                                bound.encode("latin-1")))
                 message = dict(message, headers=out)
             await send(message)
 
@@ -731,6 +789,7 @@ class RequestContextMiddleware:
             _REQUEST_ID.reset(tokens[0])
             _TRACE_ID.reset(tokens[1])
             _TRACEPARENT.reset(tokens[2])
+            _CORRELATION_ID.reset(tokens[3])
 
 
 def sync_envelope_counters(registry=None, snapshot=None):
@@ -768,6 +827,239 @@ def sync_envelope_counters(registry=None, snapshot=None):
         except Exception:
             pass
     return gauges
+
+
+# --- #yahj8m impl C: protocol five metrics, wired ---
+# protocol.metrics() defined completion_rate / duration_avg /
+# ack_latency_avg / lease_expiries / outbound_304_ratio as a pure
+# function over rows; nothing fed it and /ops/metrics carried none
+# of them. Caliber here, from board data only (no invented data):
+# - completion: done / all tasks on the board(s)
+# - duration: mean ended-started over finished attempts, minutes
+# - ack latency: handoff / handoff_reassign event -> next claim
+#   event, minutes. Initial dispatch has no board timestamp
+#   (add_task records no event), so it is excluded, never guessed.
+# - lease expiries: return_expired + mark_lost_and_return events
+# - 304 ratio: traffic counters not_modified_304 / requests
+# Unknown (no samples) is None and the gauge is absent -- never 0,
+# which would read as a measured zero. Aggregates only: no
+# tenant/agent/task labels (registry whitelist enforces it).
+FLEET_METRIC_GAUGES = {
+    "completion_rate": "hub_task_completion_rate",
+    "duration_avg_minutes": "hub_task_duration_avg_minutes",
+    "ack_latency_avg_minutes": "hub_task_ack_latency_avg_minutes",
+    "lease_expiries": "hub_lease_expiries",
+    "outbound_304_ratio": "hub_outbound_304_ratio",
+}
+_LEASE_EXPIRY_VERBS = frozenset({"return_expired",
+                                 "mark_lost_and_return"})
+_HANDOFF_VERBS = frozenset({"handoff", "handoff_reassign"})
+
+
+def _as_datetime(value):
+    from datetime import datetime
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str) and value:
+        try:
+            return datetime.fromisoformat(
+                value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return None
+
+
+def _minutes_between(start, end):
+    start, end = _as_datetime(start), _as_datetime(end)
+    if start is None or end is None:
+        return None
+    try:
+        delta = (end - start).total_seconds() / 60.0
+    except TypeError:  # naive vs aware mix: unknown, not a guess
+        return None
+    return delta if delta >= 0 else None
+
+
+def _finite_nonnegative(value):
+    """Valid count/metric number, else None. Bool is not a count.
+    Overflow-safe (wuse r2 FAIL 6545530984): huge ints are rejected
+    before float() conversion, never OverflowError."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, int) and value > 10**308:
+        return None
+    try:
+        value = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
+
+
+def _normalize_fleet_inputs(task_rows, traffic_snapshot):
+    """Single normalization pipeline for compute (wuse FAIL
+    6545310829 B-NONOBJECT-CRASH/B-RATIO-UNGUARDED): every input
+    shape is validated here, once, fail-closed. Rows/attempts/
+    events are dict-only lists; anything malformed marks the
+    affected metric unknown instead of crashing or undercounting.
+    Traffic counts must be finite, non-bool, non-negative, with
+    not_modified_304 <= requests, else the ratio is unknown."""
+    rows, malformed = [], {"rows": False, "attempts": False,
+                           "events": False}
+    if task_rows is None:
+        task_rows = []
+    if not isinstance(task_rows, (list, tuple)):
+        malformed["rows"] = True
+        task_rows = []
+    for row in task_rows:
+        if not isinstance(row, dict):
+            malformed["rows"] = True
+            continue
+        # status/verb normalized to str-or-malformed here, once
+        # (wuse r2): unhashable list/dict verb must never reach the
+        # frozenset membership test in compute.
+        status = row.get("status")
+        if status is not None and not isinstance(status, str):
+            malformed["rows"] = True
+            status = None
+        normalized = {"status": status, "attempts": [], "events": []}
+        for field in ("attempts", "events"):
+            entries = row.get(field)
+            if entries is None:
+                entries = []
+            if not isinstance(entries, (list, tuple)):
+                malformed[field] = True
+                continue
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    malformed[field] = True
+                elif field == "events" and not isinstance(
+                        entry.get("verb"), str):
+                    malformed["events"] = True
+                else:
+                    normalized[field].append(entry)
+        rows.append(normalized)
+    traffic = None  # (requests, not_modified) or None = unknown
+    if isinstance(traffic_snapshot, dict):
+        routes = traffic_snapshot.get("routes")
+        if routes is None:
+            routes = {}
+        if isinstance(routes, dict):
+            requests = not_modified = 0.0
+            valid = True
+            for route in routes.values():
+                if not isinstance(route, dict):
+                    valid = False
+                    break
+                req = _finite_nonnegative(route.get("requests", 0))
+                mod = _finite_nonnegative(
+                    route.get("not_modified_304", 0))
+                if req is None or mod is None or mod > req:
+                    valid = False
+                    break
+                requests += req
+                not_modified += mod
+                if not (math.isfinite(requests)
+                        and math.isfinite(not_modified)):
+                    valid = False
+                    break
+            if valid and requests > 0 and not_modified <= requests:
+                traffic = (requests, not_modified)
+    return rows, malformed, traffic
+
+
+def compute_fleet_metrics(task_rows, traffic_snapshot=None):
+    """Pure five-metric compute over task rows:
+    {status, attempts:[{started_at,ended_at}],
+     events:[{verb,at}]}. Malformed input fails closed via
+    _normalize_fleet_inputs: affected metric is None (unknown),
+    never a crash, a guessed 0, or a ratio outside [0, 1]."""
+    rows, malformed, traffic = _normalize_fleet_inputs(
+        task_rows, traffic_snapshot)
+    durations, ack_latencies = [], []
+    lease_expiries = 0
+    for row in rows:
+        for attempt in row["attempts"]:
+            minutes = _minutes_between(attempt.get("started_at"),
+                                       attempt.get("ended_at"))
+            if minutes is not None:
+                durations.append(minutes)
+        pending_handoff_at = None
+        for event in row["events"]:
+            verb = event.get("verb")
+            if verb in _LEASE_EXPIRY_VERBS:
+                lease_expiries += 1
+            elif verb in _HANDOFF_VERBS:
+                pending_handoff_at = event.get("at")
+            elif verb == "claim" and pending_handoff_at is not None:
+                minutes = _minutes_between(pending_handoff_at,
+                                           event.get("at"))
+                if minutes is not None:
+                    ack_latencies.append(minutes)
+                pending_handoff_at = None
+
+    def avg(values):
+        return round(sum(values) / len(values), 3) if values else None
+
+    done = sum(1 for r in rows if r["status"] == "done")
+    ratio = None
+    if traffic is not None:
+        ratio = round(traffic[1] / traffic[0], 4)
+        if not 0.0 <= ratio <= 1.0:  # belt: normalization guards
+            ratio = None
+    return {
+        "completion_rate": (round(done / len(rows), 4)
+                            if rows and not malformed["rows"]
+                            else None),
+        # malformed rows propagate: a valid-subset average would
+        # undercount presented as measured (wuse r2 secondary).
+        "duration_avg_minutes": (None if malformed["attempts"]
+                                 or malformed["rows"]
+                                 else avg(durations)),
+        "ack_latency_avg_minutes": (None if malformed["events"]
+                                    or malformed["rows"]
+                                    else avg(ack_latencies)),
+        "lease_expiries": (lease_expiries
+                           if rows and not malformed["events"]
+                           and not malformed["rows"] else None),
+        "outbound_304_ratio": ratio,
+    }
+
+
+def _normalize_fleet_values(values):
+    """Sync-side half of the same pipeline: non-dict values and
+    bool/non-finite/negative/out-of-range metric values become
+    unknown (None), never a crash or a bogus gauge."""
+    if not isinstance(values, dict):
+        values = {}
+    normalized = {}
+    for key in FLEET_METRIC_GAUGES:
+        value = _finite_nonnegative(values.get(key))
+        if (value is not None and key in ("completion_rate",
+                                          "outbound_304_ratio")
+                and value > 1.0):
+            value = None
+        normalized[key] = value
+    return normalized
+
+
+def sync_fleet_metrics(values, registry=None):
+    """Publish the five metrics as label-free gauges. Unknown
+    values discard the gauge instead of writing 0."""
+    registry = registry or REGISTRY
+    normalized = _normalize_fleet_values(values)
+    for key, gauge in FLEET_METRIC_GAUGES.items():
+        value = normalized[key]
+        try:
+            if value is None:
+                registry.discard_gauge(gauge)
+            else:
+                registry.set_gauge(
+                    gauge, value,
+                    help_text="Fleet task metric (#yahj8m impl C); "
+                              "absent when unknown")
+        except Exception:
+            pass
+    return normalized
 
 
 class JsonLogFormatter(logging.Formatter):

@@ -86,12 +86,13 @@ def test_request_context_echo_and_isolation():
         {"x-request-id": "req-123", "traceparent": tp})
     assert seen == {"request_id": "req-123",
                     "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
-                    "traceparent": tp}
+                    "traceparent": tp, "correlation_id": None}
     assert echoed["x-request-id"] == "req-123"
     assert echoed["traceparent"] == tp
     # Context does not leak past the request.
     assert m.current_request_context() == {
-        "request_id": None, "trace_id": None, "traceparent": None}
+        "request_id": None, "trace_id": None, "traceparent": None,
+        "correlation_id": None}
     # Invalid client ids are replaced, never echoed/logged as-is.
     seen, echoed = _run_middleware(
         {"x-request-id": "bad id\r\nInjected: 1",

@@ -877,6 +877,30 @@ metrics_service.ALERTS.sender = _alert_sender
 _AUDIT_CHECKPOINT = {"seq": 0, "hash": None}
 
 
+def _sync_fleet_metrics():
+    """#yahj8m impl C: five protocol metrics, aggregated across
+    every tenant board (operator gauge, no identity labels).
+    Runs on the probe tick, never on the /ops/metrics path."""
+    rows = []
+    for tenant_id in db.list_fleet_board_tenants():
+        board = fleet_service.read_board(tenant_id)
+        for task in board.tasks.values():
+            rows.append({
+                "status": task.status.value,
+                "attempts": [
+                    {"started_at": a.started_at,
+                     "ended_at": a.ended_at}
+                    for a in task.attempts],
+                "events": [
+                    {"verb": e.verb, "at": e.at}
+                    for e in task.events],
+            })
+    values = metrics_service.compute_fleet_metrics(
+        rows, traffic_service.COUNTERS.snapshot())
+    metrics_service.sync_fleet_metrics(values)
+    return values
+
+
 def _probe_tick():
     """One probe round (threadpool): db/audit_chain/outbox/sse.
     Failures report down/degraded and fire deduped alerts; a probe
@@ -950,6 +974,11 @@ def _probe_tick():
     except Exception:
         probes.report("outbox", "degraded", "probe error")
         probes.report("sse", "degraded", "probe error")
+    # fleet five metrics: best-effort, never degrades a probe
+    try:
+        _sync_fleet_metrics()
+    except Exception:
+        logger.exception("fleet metrics sync failed")
 
 
 async def _probe_loop():
@@ -8303,6 +8332,18 @@ def _fleet_call(fn, *args, **kwargs):
 def _fleet_audit(auth, action, target, detail=None):
     d = {"principal": audit.principal(auth)}
     d.update(detail or {})
+    # #yahj8m impl C: correlation chain into the audit detail and
+    # the log context. The attempt identity (task#attempt) is the
+    # correlation id; take it from the target or an attempt_id in
+    # the detail, validated -- never a free-form caller string.
+    correlation_id = metrics_service.validate_correlation_id(
+        target if isinstance(target, str) else None)
+    if correlation_id is None:
+        correlation_id = metrics_service.validate_correlation_id(
+            d.get("attempt_id"))
+    if correlation_id is not None:
+        d.setdefault("correlation_id", correlation_id)
+        metrics_service.bind_correlation_id(correlation_id)
     audit.record(auth["tenant_id"], action, target, d)
 
 
