@@ -49,7 +49,7 @@ flutter-app.yml 覆盖 `flutter-app/**`、`fleet-kit/**`、
 | Node | `24` (major) | chrome-extension |
 | Flutter | `3.50.2` 精确, channel stable | flutter-app 两 job 一致; pubspec `sdk: >=3.4.0 <4.0.0` |
 | Runner | `ubuntu-24.04` 精确 | fleet-kit / proxy-pool |
-| Runner | `ubuntu-latest` / `windows-latest` 浮动 | chrome-extension / flutter-app / release-upload (见缺口 G3) |
+| Runner | `ubuntu-26.04` / `windows-2025` 精确 | chrome-extension / flutter-app / release-upload (G3 已钉; 按钉版时 `-latest` 现行指向等值钉, 不降级; 镜像内工具仍周更漂移, 见 G11) |
 
 ### 2.3 依赖
 
@@ -57,7 +57,7 @@ flutter-app.yml 覆盖 `flutter-app/**`、`fleet-kit/**`、
 |---|---|
 | `fleet-kit/requirements.txt` | 8 个包全部 `==` 精确版 (fastapi/uvicorn/pydantic/starlette/httpx/cryptography/mcp/pytest), 无 hash 校验 (见缺口 G4); pytest 在生产 requirements 内, 内嵌载荷打包时排除 |
 | `fleet-kit/requirements-codex.txt` | `openai-codex==0.178.0` 精确, 可选件, 仅 Hub 主机显式启用时装 |
-| `flutter-app/pubspec.yaml` | caret 范围 (`^x.y.z`); 精确版靠已提交的 `pubspec.lock` 锁定, CI `flutter pub get` 不带 `--enforce-lockfile` (见缺口 G5) |
+| `flutter-app/pubspec.yaml` | caret 范围 (`^x.y.z`); 精确版靠已提交的 `pubspec.lock` 锁定, CI `flutter pub get --enforce-lockfile` 强制 lock 一致 (G5 已修) |
 | 应用版本 | 唯一来源 `flutter-app/pubspec.yaml` 的 `version` (现 0.1.107+107); `update-manifest.json` 允许落后, 超前 CI 红 |
 
 ## 3. 证据等级怎么标 (G-39 落到测试)
@@ -78,9 +78,9 @@ flutter-app.yml 覆盖 `flutter-app/**`、`fleet-kit/**`、
 |---|---|---|---|
 | G1 已修 | `actions/download-artifact@v4` 仅 tag 未 SHA pin, 是全仓唯一未 pin 的 action, 且在发版上传路径上 (contents: write) | Code: release-upload.yml | SHA pin 并注释版本, 与其余 action 同规 |
 | G2 已修 | checkout 两版并存: chrome-extension v4, 其余 v7 | Code: 5 个 workflow 对照 | 统一 v7 SHA, 顺带核 setup-node v4 是否升级 |
-| G3 | runner 浮动: ubuntu-latest/windows-latest 与 ubuntu-24.04 精确并存, 镜像漂移可让绿变红或掩盖问题 | Code: §2.2 | 浮动处评估钉版 (windows 钉版需确认镜像可用性, UNKNOWN) |
+| G3 已修 | runner 浮动: ubuntu-latest/windows-latest 与 ubuntu-24.04 精确并存, 镜像漂移可让绿变红或掩盖问题 | Code: §2.2 | 已按现行 latest 等值钉 ubuntu-26.04/windows-2025; 镜像周更工具漂移仍在 (G11) |
 | G4 | requirements 精确版无 `--require-hashes`, 依赖包被替换时无校验; pytest 混在生产 requirements | Code: requirements.txt | 评估 hash pin 成本; pytest 拆 requirements-dev 并同步内嵌载荷排除逻辑 |
-| G5 | pubspec caret + lock, CI `flutter pub get` 未 `--enforce-lockfile`, lock 与 pubspec 不一致时 CI 可能静默改 lock 解析 | Code: flutter-app.yml | CI 加 `--enforce-lockfile` (先本地/CI 验 lock 现状一致) |
+| G5 已修 | pubspec caret + lock, CI `flutter pub get` 未 `--enforce-lockfile`, lock 与 pubspec 不一致时 CI 可能静默改 lock 解析 | Code: flutter-app.yml | 两处已加 `--enforce-lockfile`; lock 不一致时 CI 红, 须本地 pub get 更新 lock 后提交 |
 | G6 | 未入 CI 的测试: `tests/test_fleet_p0.py`、`prototype/tests/` (5 文件) 无 workflow 引用, 改 octopus/fleet 时不跑 | Code: workflows 全文无引用 | p0 入 fleet-kit.yml path+步骤或明确标注历史件; prototype 标注归档/删除另议 |
 | G7 已修 | chrome-extension 测试文件清单硬编码在 workflow 里, 新增 `*.test.mjs` 不会自动跑, 静默漏测 | Code: chrome-extension.yml | 已改 glob `node --test 'chrome-extension/test/*.test.mjs'` (目录式本地实测 MODULE_NOT_FOUND, 不可用) |
 | G8 | 无覆盖率度量/门禁 (pytest-cov、flutter --coverage 均未接), 覆盖退化不可见 | Code: workflows 无 coverage | 先只出报告不设门, 基线出来再议门槛 |
