@@ -1747,10 +1747,10 @@ class FleetCardTemplateSection extends StatelessWidget {
           padding: const EdgeInsets.only(top: AppSpacing.sm),
           child: Text(tr(s), style: theme.textTheme.titleSmall),
         );
-    String pair(Map<String, dynamic> m, String k) {
+    String pair(Map<String, dynamic> m, String k, String howLabel) {
       final String text = '${m['text'] ?? ''}';
       final String how = '${m[k] ?? ''}';
-      return how.isEmpty ? text : '$text (${tr(k == 'check' ? '怎么验' : '怎么判')}: $how)';
+      return how.isEmpty ? text : '$text ($howLabel: $how)';
     }
 
     if (task.isLegacyCard) {
@@ -1783,10 +1783,10 @@ class FleetCardTemplateSection extends StatelessWidget {
         for (final String d in task.deliverables) Text('· $d'),
         head('验收标准'),
         for (final Map<String, dynamic> c in task.acceptanceCriteria)
-          Text('· ${pair(c, 'check')}'),
+          Text('· ${pair(c, 'check', tr('怎么验'))}'),
         head('不做'),
         for (final Map<String, dynamic> n in task.nonGoals)
-          Text('· ${pair(n, 'judge')}'),
+          Text('· ${pair(n, 'judge', tr('怎么判'))}'),
         head('变更记录'),
         if (task.changeLog.isEmpty) Text(tr('无变更')),
         for (final Map<String, dynamic> c in task.changeLog)
