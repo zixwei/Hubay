@@ -296,7 +296,10 @@ def _load_persisted_cache() -> None:
     if isinstance(cursors, dict):
         for scope_key, per_task in cursors.items():
             if isinstance(per_task, dict):
-                _INBOX_CURSORS.setdefault(scope_key, per_task)
+                # Cap on load too: a disk file written before the
+                # authoritative-prune fix may hold >256 tasks.
+                items = list(per_task.items())[-_ETAG_CACHE_MAX:]
+                _INBOX_CURSORS.setdefault(scope_key, dict(items))
 
 
 def _persist_cache() -> None:
@@ -324,8 +327,26 @@ def _persist_cache() -> None:
         except (OSError, ValueError):
             pass
         merged.update(_ETAG_CACHE)
+        # B-CURSOR-CAP-RESURRECT: a scope present in memory is
+        # authoritative -- replace the disk copy wholesale so
+        # 256-cap evictions actually land instead of being merged
+        # back from the old disk state. Scopes only on disk (other
+        # identities) are kept, capped to the newest 256.
+        for scope_key in list(cursors):
+            per_task = cursors[scope_key]
+            if not isinstance(per_task, dict):
+                cursors[scope_key] = {}
+            elif len(per_task) > _ETAG_CACHE_MAX:
+                cursors[scope_key] = dict(
+                    list(per_task.items())[-_ETAG_CACHE_MAX:])
         for scope_key, per_task in _INBOX_CURSORS.items():
-            cursors.setdefault(scope_key, {}).update(per_task)
+            if not per_task:
+                # Empty in-memory scope (load raced/missed the
+                # file) must not wipe another process's disk
+                # scope; keep the capped disk copy above.
+                continue
+            cursors[scope_key] = dict(
+                list(per_task.items())[-_ETAG_CACHE_MAX:])
         entries = []
         for (hub_url, req_path, scope), (etag, payload) in (
                 list(merged.items())[-_ETAG_CACHE_MAX:]):
@@ -731,6 +752,9 @@ _INBOX_MESSAGES_MAX_PAGES = 100
 
 
 def _persist_inbox_task(scope, task_id, cursor, history):
+    # Refresh recency so the 256 cap evicts least-recently-used,
+    # not a task that is actively paging.
+    scope.pop(task_id, None)
     scope[task_id] = {"cursor": cursor, "messages": history}
     while len(scope) > _ETAG_CACHE_MAX:
         scope.pop(next(iter(scope)))
@@ -821,8 +845,10 @@ def _task_with_messages(t, incremental=False):
                      "status": status,
                      "detail": "unexpected messages payload shape"}
             break
+        page_seqs = []
         for m in _normalized_messages(data["messages"],
                                       keep_seq=True):
+            page_seqs.append(m["_seq"])
             # seq 0 = no seq carried; never dedupe those away.
             if m["_seq"] == 0 or m["_seq"] not in seen_seq:
                 history.append(m)
@@ -832,6 +858,7 @@ def _task_with_messages(t, incremental=False):
             next_cursor = int(data.get("next_cursor") or cursor)
         except (TypeError, ValueError):
             next_cursor = cursor
+        prev_cursor = cursor
         cursor = max(next_cursor, cursor)
         _persist_inbox_task(scope, task_id, cursor, history)
         if not data.get("has_more"):
@@ -841,6 +868,26 @@ def _task_with_messages(t, incremental=False):
             error = {"task_id": task_id, "endpoint": endpoint,
                      "status": status,
                      "detail": "has_more with empty page"}
+            break
+        if (page_seqs and all(seq > 0 for seq in page_seqs)
+                and max(page_seqs) <= prev_cursor):
+            # Fake progress: cursor advances but the page carries
+            # no message past prev_cursor -- same spin, degrade.
+            error = {"task_id": task_id, "endpoint": endpoint,
+                     "status": status,
+                     "detail": "has_more with non-advancing "
+                               "messages"}
+            break
+        if next_cursor <= prev_cursor:
+            # B-NOPROGRESS-PAGE-LOOP: has_more but the cursor did
+            # not advance -- refetching the same page can never
+            # make progress. Degrade now (history already
+            # persisted, cursor unmoved) instead of hammering
+            # the identical page up to the 100-page cap.
+            error = {"task_id": task_id, "endpoint": endpoint,
+                     "status": status,
+                     "detail": "has_more with non-advancing "
+                               "next_cursor"}
             break
     else:
         error = {"task_id": task_id,
@@ -983,13 +1030,20 @@ def cmd_inbox(args) -> int:
             degraded.append(entry["messages_error"])
         bucket.append(entry)
     acked = []
-    if getattr(args, "ack", False):
+    # B-ACK-ON-DEGRADED: if any task's messages failed to load,
+    # its pending delivery was never read -- acking would swallow
+    # the wake/retry. Skip ack entirely while degraded is
+    # non-empty (old fail-fast returned before ack); the next
+    # clean run acks. ack_skipped_degraded makes it explicit.
+    ack_skipped = bool(getattr(args, "ack", False) and degraded)
+    if getattr(args, "ack", False) and not degraded:
         acked, error = _ack_pending_deliveries()
         if error is not None:
             return emit(*error)
     return emit(200, {
         "agent_id": AGENT_ID,
         "acked_deliveries": acked,
+        "ack_skipped_degraded": ack_skipped,
         "open_tasks": mine,
         "sent_tasks": sent,
         "degraded": degraded,

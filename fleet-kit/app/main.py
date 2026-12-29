@@ -6072,8 +6072,13 @@ def list_messages(task_id: str,
             status_code=403,
             detail="agent is not a participant of this task",
         )
-    if since is None:
+    if since is None and limit is None:
         return messages  # old-client shape unchanged (bare list)
+    # B-LIMIT-ALONE-IGNORED: limit without since pages from 0
+    # instead of silently returning the full list (the exact
+    # oversized body truncation defence must bound).
+    if since is None:
+        since = 0
     fresh = sorted(
         (m for m in messages if int(m.get("seq") or 0) > since),
         key=lambda m: int(m.get("seq") or 0))  # B8: seq order, not created_at
