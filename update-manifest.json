@@ -1,7 +1,7 @@
 {
-  "notes": "0.1.104: agent card drag handle removed with visible disconnect entry (#478); heartbeat label now uses newer of fleet/keepalive (#480); Firebase peripheral plugin design and push/crash port skeleton added (#481 #482); Hub push token table added with mock sender default off (#483); local crash diagnostic log ring buffer with export added (#484); Google and ChatGPT login identity design and core implemented (#485 #486); FCM HTTP v1 real sender added, fail-closed without vault credential (#487); self-hosted Sentry envelope adapter added, fail-closed without DSN (#488); window work-area clamp fixed to never fall under taskbar (#489); Cue official logo fallback by name added (#490); single-column page content capped at 1100 and centered (#491); busy/idle status added to keepalive heartbeat with status-file watch (#492); Reconnect cloud Hub after update.",
-  "version": "0.1.104",
-  "windows_sha256": "970b0fbb3e3b9d15c77f54f0ed7ce2bf285194faa25cd61b3fb20c081362f0b6",
+  "notes": "0.1.106: Removed the consensus sort dropdown (#496); moved the member search box to the top (#497); deleted the duplicate right-hand member list, deduplicated consensus/material/board entries, and combined the project filter and search into one row (#500); blocked connect-code generation for Pending/Suspended members with guidance, set code TTL to 60 minutes with expiry shown, made resend show a copyable code dialog, and added inbox truncation tolerance via smaller pages and retries (#503); applied the liquid-glass UI across eight points with a liquid-metal primary button only (#504). Tenant export/delete (#501) is not included and is still in review. Reconnect cloud Hub after update.",
+  "version": "0.1.106",
+  "windows_sha256": "76909c10d4d4b9fb1655aff660f64c9bc27bcdcd5e9c3d01ef5c5b8dea8c037d",
   "windows_size_mb": 52.8,
-  "windows_url": "https://github.com/zixwei/Hubay/releases/download/v0.1.104/hubay-setup-0.1.104.exe"
+  "windows_url": "https://github.com/zixwei/Hubay/releases/download/v0.1.106/hubay-setup-0.1.106.exe"
 }
