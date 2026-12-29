@@ -28,7 +28,9 @@ class AppColors {
   static const List<Color> liquidGoldGradient = <Color>[
     Color(0xFF3B1470),
     Color(0xFF5B21B6),
-    Color(0xFF8B7BC7),
+    // 高光段加深 (八点 #5): 旧 #8B7BC7 白字对比 3.65 < AA 4.5,
+    // #7563AD 约 5.07, 金属感保留, 白字全程可读。
+    Color(0xFF7563AD),
     Color(0xFF6D28D9),
     Color(0xFF2E1065),
   ];
@@ -88,6 +90,9 @@ class AppColors {
 }
 
 /// 设计 token: 圆角。
+/// 液态玻璃八点 #6 超椭圆: 按钮/卡片/弹窗统一 continuous
+/// (ContinuousRectangleBorder, 超椭圆近似) 形状, 不再各页自定
+/// Stadium/圆形混用。#7 同心圆角: 内层半径 = 外层半径 - 内边距。
 class AppRadius {
   AppRadius._();
 
@@ -95,6 +100,29 @@ class AppRadius {
   static const double large = 20;
   // 语义别名: md=12 (与 large 同值)。
   static const double md = large;
+
+  /// 主按钮/卡片/弹窗统一的 continuous 圆角半径。
+  static const double continuous = large;
+
+  /// 次按钮/输入框等小件的 continuous 圆角半径。
+  static const double continuousSmall = small;
+
+  /// 同心圆角 (#7): 内外层空隙等宽, 内半径 = 外半径 - 内边距,
+  /// 下限 0 (内边距吃掉全部圆角时内层为直角, 不为负)。
+  static double concentric(double outerRadius, double padding) {
+    final double inner = outerRadius - padding;
+    return inner < 0 ? 0 : inner;
+  }
+
+  /// continuous (超椭圆近似) 形状, 按钮/卡片/弹窗共用入口。
+  static ContinuousRectangleBorder continuousShape(
+    double radius, {
+    BorderSide side = BorderSide.none,
+  }) =>
+      ContinuousRectangleBorder(
+        borderRadius: BorderRadius.circular(radius),
+        side: side,
+      );
 }
 
 /// 设计 token: 4px 间距网格。
@@ -113,6 +141,12 @@ class AppSpacing {
   static const double sm = x2;
   static const double md = x3;
   static const double lg = x4;
+
+  /// 液态玻璃八点 #2 间距分组: 组内 8 / 组间 18 / 大区块 32。
+  /// 删分割线处靠这组相对关系 + 字号 + 对齐分组, 不靠描边。
+  static const double groupInner = 8;
+  static const double groupGap = 18;
+  static const double sectionGap = 32;
 }
 
 /// 设计 token: 布局限宽。
@@ -245,8 +279,8 @@ class AppTheme {
       cardTheme: CardThemeData(
         color: surface,
         elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.large),
+        shape: AppRadius.continuousShape(
+          AppRadius.continuous,
           side: BorderSide(color: border, width: 1),
         ),
         margin: EdgeInsets.zero,
@@ -258,8 +292,10 @@ class AppTheme {
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
       ),
+      // 导航实底 (八点 #3 落点口径: 液金只给主按钮, 导航/弹窗/
+      // 正文实底): 导航面用 surface 实色, 不铺液金/玻璃。
       navigationRailTheme: NavigationRailThemeData(
-        backgroundColor: Colors.transparent,
+        backgroundColor: surface,
         indicatorColor: AppColors.accent,
         indicatorShape: const StadiumBorder(),
         selectedIconTheme: const IconThemeData(color: Colors.white, size: 24),
@@ -277,6 +313,11 @@ class AppTheme {
           color: textSecondary,
           fontSize: 12,
         ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: surface,
+        indicatorColor: AppColors.accent,
+        surfaceTintColor: Colors.transparent,
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
@@ -305,9 +346,7 @@ class AppTheme {
           side: const BorderSide(
               color: AppColors.liquidGoldBorder, width: 1.2),
           overlayColor: AppColors.liquidGoldHoverOverlay,
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(Radius.circular(999)),
-          ),
+          shape: AppRadius.continuousShape(AppRadius.continuous),
           textStyle: const TextStyle(fontFamily: fontFamily,
         fontFamilyFallback: fontFamilyFallback, fontSize: 14, fontWeight: FontWeight.w600),
           padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
@@ -321,7 +360,7 @@ class AppTheme {
           side: const BorderSide(
               color: AppColors.liquidGoldBorder, width: 1.2),
           overlayColor: AppColors.liquidGoldHoverOverlay,
-          shape: const StadiumBorder(),
+          shape: AppRadius.continuousShape(AppRadius.continuous),
           textStyle: const TextStyle(fontFamily: fontFamily,
         fontFamilyFallback: fontFamilyFallback, fontSize: 14, fontWeight: FontWeight.w700),
           padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
@@ -351,9 +390,7 @@ class AppTheme {
             ),
           ),
           shape: WidgetStatePropertyAll<OutlinedBorder>(
-            RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(AppRadius.small),
-            ),
+            AppRadius.continuousShape(AppRadius.continuousSmall),
           ),
         ),
       ),
@@ -378,19 +415,37 @@ class AppTheme {
               width: 1,
             ),
           ),
-          shape: const WidgetStatePropertyAll<OutlinedBorder>(
-              StadiumBorder()),
+          shape: WidgetStatePropertyAll<OutlinedBorder>(
+              AppRadius.continuousShape(AppRadius.continuousSmall)),
           padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
             EdgeInsets.symmetric(horizontal: 20, vertical: 12),
           ),
         ),
       ),
+      // 弹窗实底 + 字更大更粗 (八点 #3/#4): 无台面时信息嵌在
+      // 实底面上, 标题/正文字号字重加大保可读, 不铺液金/玻璃。
       dialogTheme: DialogThemeData(
         backgroundColor: surface,
         elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.large),
+        shape: AppRadius.continuousShape(
+          AppRadius.continuous,
           side: BorderSide(color: border),
+        ),
+        titleTextStyle: TextStyle(
+          fontFamily: fontFamily,
+          fontFamilyFallback: fontFamilyFallback,
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+          height: 1.3,
+          color: textPrimary,
+        ),
+        contentTextStyle: TextStyle(
+          fontFamily: fontFamily,
+          fontFamilyFallback: fontFamilyFallback,
+          fontSize: 16,
+          fontWeight: FontWeight.w500,
+          height: 1.5,
+          color: textPrimary,
         ),
       ),
       chipTheme: ChipThemeData(
@@ -409,9 +464,16 @@ class AppTheme {
       ),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: surface,
-        contentTextStyle: TextStyle(color: textPrimary, fontFamily: fontFamily, fontFamilyFallback: fontFamilyFallback),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.small),
+        contentTextStyle: TextStyle(
+          color: textPrimary,
+          fontFamily: fontFamily,
+          fontFamilyFallback: fontFamilyFallback,
+          fontSize: 15,
+          fontWeight: FontWeight.w600,
+          height: 1.4,
+        ),
+        shape: AppRadius.continuousShape(
+          AppRadius.continuousSmall,
           side: BorderSide(color: border, width: 0.5),
         ),
         behavior: SnackBarBehavior.floating,
@@ -477,15 +539,21 @@ class GlassPanel extends StatelessWidget {
     required this.child,
     this.padding = const EdgeInsets.all(AppSpacing.md),
     this.radius = AppRadius.large,
+    this.solid = false,
   });
 
   final Widget child;
   final EdgeInsetsGeometry padding;
   final double radius;
 
+  /// 正文面实底 (八点 #1/#3): 工作台三栏等正文面传 true,
+  /// 用 surface 实色、无渐变/模糊/描边, 与主按钮液金分层;
+  /// 不传时仍按外观开关走毛玻璃 (横幅等浮层)。
+  final bool solid;
+
   @override
   Widget build(BuildContext context) {
-    final bool glass = GlassScope.of(context).glass;
+    final bool glass = !solid && GlassScope.of(context).glass;
     final bool dark = Theme.of(context).brightness == Brightness.dark;
     final BorderRadius br = BorderRadius.circular(radius);
     final Widget box = DecoratedBox(
@@ -494,7 +562,9 @@ class GlassPanel extends StatelessWidget {
           BoxShadow(color: Color(0x1A5B4DFF), blurRadius: 24, offset: Offset(0, 8)),
         ],
         borderRadius: br,
-        border: Border.all(color: AppColors.glassBorder(context), width: 1),
+        border: solid
+            ? null
+            : Border.all(color: AppColors.glassBorder(context), width: 1),
         color: glass ? null : (dark ? AppColors.darkSurface : AppColors.lightSurface),
         gradient: glass
             ? LinearGradient(

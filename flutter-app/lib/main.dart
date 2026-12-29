@@ -2254,8 +2254,12 @@ class _MainShellState extends ConsumerState<MainShell> {
                   children: <Widget>[
                     // 自定义导航栏: 拖动排序 + 右键上移/下移/隐藏/
                     // 自定义显隐, 顺序与隐藏存 prefs; Ctrl+1..5 切页。
-                    SizedBox(
+                    // 导航实底 (液态玻璃八点 #3): 左侧导航栏用
+                    // surface 实色, 不铺液金/玻璃。
+                    Container(
+                      key: const Key('main-nav-rail'),
                       width: 92,
+                      color: Theme.of(context).colorScheme.surface,
                       child: Column(
                         children: <Widget>[
                           ReorderableListView.builder(

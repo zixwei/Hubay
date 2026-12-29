@@ -582,7 +582,8 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
               ],
             ),
           ),
-        Divider(height: 1, color: theme.dividerColor),
+        // 扁平 (#1/#2): 去分割线, 靠间距分组。
+        const SizedBox(height: AppSpacing.groupInner),
         // Body
         Expanded(
           child: _loading
@@ -620,7 +621,7 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
         ),
         // Bottom Composer (collapsible so reading space is maximized)
         if (!_unsupportedHub) ...<Widget>[
-          Divider(height: 1, color: theme.dividerColor),
+          const SizedBox(height: AppSpacing.groupInner),
           Padding(
             padding: const EdgeInsets.all(AppSpacing.sm),
             child: !_composerOpen
@@ -800,7 +801,7 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
                   padding: const EdgeInsets.all(AppSpacing.sm),
                   itemCount: visible.length + (_hasMore ? 1 : 0),
                   separatorBuilder: (_, __) =>
-                      const SizedBox(height: AppSpacing.sm),
+                      const SizedBox(height: AppSpacing.groupInner),
                   itemBuilder: (BuildContext context, int index) {
                     if (index >= visible.length) {
                       return OutlinedButton(
@@ -816,18 +817,13 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
                       borderRadius: BorderRadius.circular(AppRadius.small),
                       child: Container(
                         padding: const EdgeInsets.all(AppSpacing.sm),
+                        // 扁平 (#1): 共识行平铺实底, 去描边与半透明
+                        // 卡片底; 置顶只留一层淡色调区分, 整行可点不变。
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(AppRadius.small),
-                          border: Border.all(
-                            color: p.pinned
-                                ? AppColors.accent.withValues(alpha: 0.45)
-                                : theme.dividerColor,
-                          ),
                           color: p.pinned
                               ? AppColors.accent.withValues(alpha: 0.08)
-                              : theme.colorScheme.surface.withValues(
-                                  alpha: 0.35,
-                                ),
+                              : Colors.transparent,
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -840,7 +836,11 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
                                     vertical: 2,
                                   ),
                                   decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(6),
+                                    // 同心圆角 (#7): 内半径 = 外半径
+                                    // (small) - 行内边距 (sm)。
+                                    borderRadius: BorderRadius.circular(
+                                        AppRadius.concentric(
+                                            AppRadius.small, AppSpacing.sm)),
                                     color: AppColors.accent.withValues(
                                       alpha: 0.16,
                                     ),

@@ -30,7 +30,8 @@ class LiquidMetalSurface extends StatefulWidget {
   const LiquidMetalSurface({
     super.key,
     required this.child,
-    this.borderRadius = AppRadius.md,
+    // 与主题主按钮同一 continuous 圆角 token (八点 #6)。
+    this.borderRadius = AppRadius.continuous,
     this.intense = true,
   });
 

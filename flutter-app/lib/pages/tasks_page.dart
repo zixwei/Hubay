@@ -285,7 +285,8 @@ class _TasksPageState extends ConsumerState<TasksPage> {
               Text(tr('当前 Hub 不支持决议接口, 请升级 Hub 后再决定'),
                   style: theme.textTheme.bodySmall),
             for (final FleetQuestion q in questions) ...<Widget>[
-              const Divider(height: AppSpacing.md),
+              // 扁平 (#1/#2): 去分割线, 靠组间间距分组。
+              const SizedBox(height: AppSpacing.groupGap),
               Text(q.text, style: theme.textTheme.bodyMedium),
               if (!q.reversible || q.escalated)
                 Text(
@@ -1640,12 +1641,17 @@ class _TaskListItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      margin: EdgeInsets.zero,
+    // 扁平 (#1): 任务行平铺实底, 去卡片背景/描边, 整行可点不变;
+    // 行间靠组内间距 (#2) 分组, 不靠卡片套卡片。
+    return Material(
+      color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadius.continuous),
         child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.md),
+          padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.groupInner,
+              vertical: AppSpacing.groupGap / 2),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
