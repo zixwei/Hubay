@@ -900,6 +900,8 @@ const Map<String, String> kEnglishStrings = <String, String>{
   '已更新到最新清单。': 'Updated to the latest manifest.',
   '已有本地 Hub 占用数据目录但无法连接, 请稍后重试。\n日志: {0}': 'A local Hub is already using the data directory but cannot connect, please try again later.\nLog: {0}',
   '已派发任务给 @{0}': 'Dispatched task to @{0}',
+  '已派发': 'Dispatched',
+  '已派发 · 等 agent 接': 'Dispatched · waiting for agent',
   '已清除, 不再唤醒': 'Cleared, will no longer wake',
   '已用': 'Used',
   '已用 Google 登录': 'Signed in with Google',
