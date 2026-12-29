@@ -61,6 +61,7 @@ Evidence discipline and reproduction steps:
 ## Contents
 
 - [WHITEPAPER.md](WHITEPAPER.md) — short overview: dispatch, task/cost ledgers, shared memory, evidence-based dispatch. Architecture details are not published in this repository.
+- [docs/README.md](docs/README.md) — 文档地图: docs/ 全部文档分类索引与维护规则.
 - [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) — environment freeze: PostgreSQL 18.7, Valkey 9.1.2.
 - [prototype/](prototype/) — stage 0 prototype: FastAPI + SQLite + in-process message bus, see [prototype/README.md](prototype/README.md).
 - [fleet-kit/](fleet-kit/) — **Fleet Kit 1.0** forkable collaboration kit (Hub + MCP facade + `./demo.sh`), see [fleet-kit/README.md](fleet-kit/README.md).
