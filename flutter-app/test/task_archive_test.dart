@@ -20,7 +20,7 @@ void main() {
     });
     expect(open.isArchived, isFalse);
     expect(open.statusLabel, '进行中');
-    expect(hubTaskStatusLabel('submitted'), '待处理');
+    expect(hubTaskStatusLabel('submitted'), '已派发 · 等 agent 接');
     expect(hubTaskStatusLabel('failed'), '失败');
     expect(hubTaskStatusLabel('cancelled'), '已取消');
     expect(hubTaskStatusLabel('weird'), '未知状态');
