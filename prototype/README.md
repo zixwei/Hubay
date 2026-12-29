@@ -17,7 +17,7 @@ logical modules as packages, one deployable process.
 ## Run (no Docker needed)
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+python3 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements.lock
 AI_FLEET_API_KEY=dev-key-change-me .venv/bin/uvicorn app.main:app --port 8000
 ```
 

@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 FROM python:3.12.3-slim-bookworm
 WORKDIR /srv
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.lock .
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 COPY app ./app
 # P0 fleet package (repo-root octopus/, PR #68). Passed in as the extra
 # build context "p0" (docker-compose.yml additional_contexts), so the main

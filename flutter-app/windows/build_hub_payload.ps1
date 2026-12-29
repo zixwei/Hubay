@@ -8,7 +8,7 @@
 
     python\                     CPython embeddable runtime, pinned version + SHA-256
     python\python3XX._pth       import path: stdlib zip, site-packages, ..\fleet-kit, ..
-    python\Lib\site-packages\   wheels for fleet-kit\requirements.txt (minus $Excluded)
+    python\Lib\site-packages\   wheels for fleet-kit\requirements.lock (hash-verified)
     fleet-kit\                  app\, scripts\gen_keys.py, start_hub.py, embedded_hub.py,
                                 mcp_server.py (stdio MCP facade for external hosts)
     octopus\                    repo-root P0 package (app\_p0_path.py finds it at ..\octopus)
@@ -40,8 +40,9 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# Not shipped:
-# - pytest: tests only.
+# Test tools are not shipped: pytest/pytest-cov live in
+# requirements-dev.txt (G4), so the production lock needs no exclusion
+# filtering here.
 # mcp IS shipped: the facade (fleet-kit\mcp_server.py) runs on this same
 # embedded interpreter, so an MCP host config can point at
 # <install>\hub\python\python.exe + <install>\hub\fleet-kit\mcp_server.py
@@ -50,7 +51,6 @@ Set-StrictMode -Version Latest
 # pywin32 wires its DLLs through a site .pth hook -- hence 'import site'
 # in the ._pth file below, which makes the isolated runtime process
 # site-packages .pth files. The import check at the end proves the chain.
-$Excluded = @('pytest')
 
 function Invoke-Checked([string] $What, [scriptblock] $Block) {
   & $Block
@@ -92,21 +92,15 @@ try {
   $pth = @("python$tag.zip", '.', 'Lib\site-packages', '..\fleet-kit', '..', 'import site')
   Set-Content -LiteralPath (Join-Path $py "python$tag._pth") -Value $pth -Encoding ascii
 
-  # 3. Dependencies: wheels only, for this exact runtime.
-  $req = Join-Path $tmp 'requirements-hub.txt'
-  $lines = @(Get-Content -LiteralPath (Join-Path $RepoRoot 'fleet-kit\requirements.txt') | Where-Object {
-      $line = ($_ -replace '#.*$', '').Trim()
-      if ($line -eq '') { return $false }
-      $name = ($line -split '[<>=!~;\[ ]')[0].Trim().ToLowerInvariant()
-      -not ($Excluded -contains $name)
-    })
-  Set-Content -LiteralPath $req -Value $lines -Encoding ascii
-  Write-Host "Hub requirements (excluded: $($Excluded -join ', ')):"
-  $lines | ForEach-Object { Write-Host "  $_" }
+  # 3. Dependencies: wheels only, for this exact runtime, hash-verified
+  # against the production lock (G4; universal lock carries the Windows
+  # wheel hashes incl. pywin32).
+  $req = Join-Path $RepoRoot 'fleet-kit\requirements.lock'
+  Write-Host "Hub requirements lock: $req"
   $site = Join-Path $py 'Lib\site-packages'
   Invoke-Checked 'pip install' {
     & $HostPython -m pip install --disable-pip-version-check --no-cache-dir --no-compile `
-      --only-binary=:all: --platform win_amd64 --implementation cp --python-version $minor `
+      --require-hashes --only-binary=:all: --platform win_amd64 --implementation cp --python-version $minor `
       --target $site -r $req
   }
   # Console-script launchers point at the CI interpreter: useless here.
@@ -118,7 +112,7 @@ try {
   New-Item -ItemType Directory -Path (Join-Path $fk 'scripts') -Force | Out-Null
   Copy-Item -LiteralPath (Join-Path $RepoRoot 'fleet-kit\app') -Destination (Join-Path $fk 'app') -Recurse
   Copy-Item -LiteralPath (Join-Path $RepoRoot 'fleet-kit\scripts\gen_keys.py') -Destination (Join-Path $fk 'scripts')
-  foreach ($f in @('start_hub.py', 'embedded_hub.py', 'mcp_server.py', 'requirements.txt')) {
+  foreach ($f in @('start_hub.py', 'embedded_hub.py', 'mcp_server.py', 'requirements.txt', 'requirements.lock')) {
     Copy-Item -LiteralPath (Join-Path $RepoRoot "fleet-kit\$f") -Destination $fk
   }
   $p0 = Join-Path $OutDir 'octopus'
@@ -173,7 +167,8 @@ print(json.dumps(sorted(f"{d.metadata['Name']}=={d.version}" for d in md.distrib
     cloudflared_sha256 = $CloudflaredSha256
     python_sha256   = $PythonSha256
     packages        = @($dists)
-    excluded        = $Excluded
+    # Test tools, kept out by the prod/dev split (G4), not by filtering.
+    excluded        = @('pytest', 'pytest-cov')
     source_commit   = "$commit"
     files           = $files.Count
     unpacked_bytes  = $bytes

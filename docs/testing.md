@@ -57,9 +57,10 @@ flutter-app.yml 覆盖 `flutter-app/**`、`fleet-kit/**`、
 
 | 项 | Pin 方式 |
 |---|---|
-| `fleet-kit/requirements.txt` | 8 个包全部 `==` 精确版 (fastapi/uvicorn/pydantic/starlette/httpx/cryptography/mcp/pytest), 无 hash 校验 (见缺口 G4); pytest 在生产 requirements 内, 内嵌载荷打包时排除 |
-| pytest-cov (CI only) | `pytest-cov==7.1.0` 精确, 只在 fleet-kit.yml 里装, 不进 requirements/内嵌载荷 (G8) |
-| `fleet-kit/requirements-codex.txt` | `openai-codex==0.178.0` 精确, 可选件, 仅 Hub 主机显式启用时装 |
+| `fleet-kit/requirements.txt` + `requirements.lock` | 直接依赖 7 个 `==` 精确版 (fastapi/uvicorn/pydantic/starlette/httpx/cryptography/mcp); 安装走 uv universal 全传递 lock (33 包, Python 3.12, 含 Windows wheel/pywin32 hash) + `pip install --require-hashes` (G4 已修); Docker/demo/内嵌载荷同走此 lock |
+| `fleet-kit/requirements-dev.txt` + `requirements-dev.lock` | pytest==9.2.0 + pytest-cov==7.1.0 (G4 从生产拆出); CI test/coverage 两 job 装 dev lock (41 包, 约束到生产 lock 同版) `--require-hashes`; 不进生产镜像/内嵌载荷 |
+| `prototype/requirements.lock` | prototype 5 直接依赖的全传递 hash lock (17 包, 约束到生产 lock 同版), Dockerfile `--require-hashes` |
+| `fleet-kit/requirements-codex.txt` + `requirements-codex.lock` | `openai-codex==0.178.0` 精确 + 全传递 hash lock (8 包, 约束到生产 lock, pydantic 同版), 可选件, 仅 Hub 主机显式启用时 `--require-hashes` 装 |
 | `flutter-app/pubspec.yaml` | caret 范围 (`^x.y.z`); 精确版靠已提交的 `pubspec.lock` 锁定, CI `flutter pub get --enforce-lockfile` 强制 lock 一致 (G5 已修) |
 | 应用版本 | 唯一来源 `flutter-app/pubspec.yaml` 的 `version` (现 0.1.107+107); `update-manifest.json` 允许落后, 超前 CI 红 |
 
@@ -82,7 +83,7 @@ flutter-app.yml 覆盖 `flutter-app/**`、`fleet-kit/**`、
 | G1 已修 | `actions/download-artifact@v4` 仅 tag 未 SHA pin, 是全仓唯一未 pin 的 action, 且在发版上传路径上 (contents: write) | Code: release-upload.yml | SHA pin 并注释版本, 与其余 action 同规 |
 | G2 已修 | checkout 两版并存: chrome-extension v4, 其余 v7 | Code: 5 个 workflow 对照 | 统一 v7 SHA, 顺带核 setup-node v4 是否升级 |
 | G3 已修 | runner 浮动: ubuntu-latest/windows-latest 与 ubuntu-24.04 精确并存, 镜像漂移可让绿变红或掩盖问题 | Code: §2.2 | 已按现行 latest 等值钉 ubuntu-26.04/windows-2025; 镜像周更工具漂移仍在 (G11) |
-| G4 | requirements 精确版无 `--require-hashes`, 依赖包被替换时无校验; pytest 混在生产 requirements | Code: requirements.txt | 评估 hash pin 成本; pytest 拆 requirements-dev 并同步内嵌载荷排除逻辑 |
+| G4 已修 | requirements 精确版无 `--require-hashes`, 依赖包被替换时无校验; pytest 混在生产 requirements | Code: requirements.txt | 已拆 prod/dev: 四份 uv universal hash lock (prod 33/dev 41/prototype 17/codex 8 包), 全部安装面 (CI/Docker x2/demo/内嵌载荷/codex 文档) `--require-hashes`; 载荷不再过滤排除, 直读生产 lock; 守卫 `tests/test_requirements_hashes.py`; 改 pin 后按 requirements 头注释命令重生成 lock |
 | G5 已修 | pubspec caret + lock, CI `flutter pub get` 未 `--enforce-lockfile`, lock 与 pubspec 不一致时 CI 可能静默改 lock 解析 | Code: flutter-app.yml | 两处已加 `--enforce-lockfile`; lock 不一致时 CI 红, 须本地 pub get 更新 lock 后提交 |
 | G6 已修 | 未入 CI 的测试: `tests/test_fleet_p0.py`、`prototype/tests/` (5 文件) 无 workflow 引用, 改 octopus/fleet 时不跑 | Code: workflows 全文无引用 | 两套已入 fleet-kit.yml path+步骤 (prototype 依赖为 fleet-kit requirements 子集同 pin); prototype 归档/删除另议 |
 | G7 已修 | chrome-extension 测试文件清单硬编码在 workflow 里, 新增 `*.test.mjs` 不会自动跑, 静默漏测 | Code: chrome-extension.yml | 已改 glob `node --test 'chrome-extension/test/*.test.mjs'` (目录式本地实测 MODULE_NOT_FOUND, 不可用) |

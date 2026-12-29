@@ -160,7 +160,7 @@ Codex app-server:
 runner 默认关闭, 必须显式配置:
 
 ```bash
-python3 -m pip install -r fleet-kit/requirements-codex.txt
+python3 -m pip install --require-hashes -r fleet-kit/requirements-codex.lock
 AI_FLEET_CODEX_RUNNER_ENABLED=1
 AI_FLEET_CODEX_AGENT_IDS=codex
 AI_FLEET_CODEX_WORKSPACE=/absolute/path/to/workspace

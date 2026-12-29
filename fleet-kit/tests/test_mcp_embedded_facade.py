@@ -33,8 +33,11 @@ def _unwrap(tool):
 
 def test_payload_ships_mcp_facade():
     ps1 = (ROOT / "flutter-app/windows/build_hub_payload.ps1").read_text()
-    # mcp is no longer excluded; only pytest stays out.
-    assert "$Excluded = @('pytest')" in ps1
+    # mcp ships; pytest/pytest-cov stay out via the prod/dev split (G4):
+    # the payload installs the production lock, hash-verified.
+    assert "requirements.lock" in ps1
+    assert "--require-hashes" in ps1
+    assert "excluded        = @('pytest', 'pytest-cov')" in ps1
     # The facade itself is copied into the payload.
     assert "'mcp_server.py'" in ps1
     # pywin32 (mcp's Windows dep) wires DLLs via a site .pth hook, so the
