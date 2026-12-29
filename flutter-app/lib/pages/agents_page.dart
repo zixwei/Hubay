@@ -588,7 +588,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
   bool _connectableExpanded = false;
   // muse 2026-12-29 FAIL 整改: 心跳表折进状态灯悬浮数值条,
   // 默认收起只占一行, 点击展开心跳行, 不再单独一块占左栏。
-  bool _heartbeatExpanded = false;
 
   /// 全局看板抽屉展开覆盖: null 时宽屏 (>=980) 默认展开, 窄屏默认收起。
   bool? _boardVisibleOverride;
@@ -1702,25 +1701,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
     }
   }
 
-  /// 心跳行催办: 按角色名匹配成员, 派一条催办任务; 匹配不到
-  /// 如实提示, 不乱派给别人。
-  Future<void> _nudgeHeartbeat(FleetHeartbeat h) async {
-    final String role = h.role.trim().toLowerCase();
-    Agent? target;
-    for (final Agent a in _allMembers) {
-      if (a.agentId.toLowerCase() == role ||
-          a.displayName.toLowerCase() == role ||
-          role.contains(a.agentId.toLowerCase())) {
-        target = a;
-        break;
-      }
-    }
-    if (target == null) {
-      _snack(trf('心跳角色 {0} 没匹配到成员, 无法催办', <Object?>[h.role]));
-      return;
-    }
-    await _nudgeMember(target, heartbeat: h);
-  }
 
   Future<void> _nudgeMember(Agent agent, {FleetHeartbeat? heartbeat}) async {
     final String detail = heartbeat == null
@@ -2047,83 +2027,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
   /// 心跳悬浮数值条 (muse FAIL 整改 + AMD DeepSeek 建议):
   /// 状态灯圆点 + 心跳数/超时数一行收起, 点击弹性展开心跳行
   /// (催办保留); 折进计数行下方, 不再左栏底部单独一块。
-  Widget _heartbeatStatusBar(ThemeData theme) {
-    final List<FleetHeartbeat> beats = _fleet.heartbeats;
-    final int alarms =
-        beats.where((FleetHeartbeat h) => h.overdue || h.status == 'lost').length;
-    final bool alarm = alarms > 0;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-          AppSpacing.md, AppSpacing.xs, AppSpacing.md, 0),
-      child: AnimatedSize(
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOutBack,
-        alignment: Alignment.topCenter,
-        child: Container(
-          decoration: BoxDecoration(
-            color: (alarm ? AppColors.statusRed : AppColors.accent)
-                .withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(AppRadius.small),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.45),
-              width: 1,
-            ),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              InkWell(
-                key: const Key('heartbeat-status-bar'),
-                borderRadius: BorderRadius.circular(AppRadius.small),
-                onTap: () =>
-                    setState(() => _heartbeatExpanded = !_heartbeatExpanded),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.sm, vertical: 6),
-                  child: Row(
-                    children: <Widget>[
-                      BreathingDot(
-                          color:
-                              alarm ? AppColors.statusRed : AppColors.statusGreen),
-                      const SizedBox(width: AppSpacing.sm),
-                      Expanded(
-                        child: Text(
-                          alarm
-                              ? trf('心跳表 · {0} · 超时 {1}',
-                                  <Object?>[beats.length, alarms])
-                              : trf('心跳表 · {0} · 正常',
-                                  <Object?>[beats.length]),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: alarm ? theme.colorScheme.error : null,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      Icon(
-                        _heartbeatExpanded
-                            ? Icons.expand_less
-                            : Icons.expand_more,
-                        size: 18,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              if (_heartbeatExpanded)
-                for (final FleetHeartbeat h in beats)
-                  _HeartbeatRow(
-                    heartbeat: h,
-                    onTap: () => _nudgeHeartbeat(h),
-                  ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   List<Widget> _connectableSection(bool compact) {
     final String q = _query.trim().toLowerCase();
     final List<ConnectableAgentDef> matches = connectableAgentCatalog
@@ -3078,64 +2981,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                 ),
         ),
       ],
-    );
-  }
-}
-
-/// P0 心跳表一行: 角色、五态、当前尝试、租约; 超过 30 分钟没心跳标红。
-class _HeartbeatRow extends StatelessWidget {
-  const _HeartbeatRow({required this.heartbeat, this.onTap});
-
-  final FleetHeartbeat heartbeat;
-
-  /// 点心跳行催办该角色。
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final FleetHeartbeat h = heartbeat;
-    final bool alarm = h.overdue || h.status == 'lost';
-    final String detail = <String>[
-      fleetHeartbeatLabel(h.status),
-      if (h.attemptId != null) h.attemptId!,
-      if (h.leaseExpires != null) fleetLeaseText(h.leaseExpires),
-      if (h.overdue) tr('心跳超时'),
-      if (h.progress.isNotEmpty) h.progress,
-    ].join(' · ');
-    return InkWell(
-      key: Key('heartbeat-row-${h.role}'),
-      onTap: onTap,
-      child: Padding(
-      padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
-      child: Row(
-        children: <Widget>[
-          Icon(
-            alarm ? Icons.error_outline : Icons.favorite_border,
-            size: 16,
-            color: alarm ? theme.colorScheme.error : AppColors.accent,
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Text(
-              trf('心跳 {0} · {1}', <Object?>[h.role, detail]),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: alarm ? theme.colorScheme.error : null,
-              ),
-            ),
-          ),
-            if (onTap != null)
-              Tooltip(
-                message: tr('催办'),
-                child:
-                    const Icon(Icons.notifications_active_outlined, size: 15),
-              ),
-        ],
-      ),
-      ),
     );
   }
 }
