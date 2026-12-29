@@ -1,4 +1,5 @@
 from __future__ import annotations
+import re
 import threading
 import unicodedata
 from dataclasses import fields as dc_fields, replace as dc_replace
@@ -44,6 +45,32 @@ def _visible(s) -> bool:
         not ch.isspace() and ch not in _BLANK_GLYPHS
         and unicodedata.category(ch) not in _NON_CONTENT_CATS
         for ch in s)
+
+
+# Public alias: the commander validator (fleet-kit/app/review_flow.py)
+# shares this exact blank predicate so blank-glyph-only text is refused
+# at both entry points, not only when the card lands on the board.
+visible_text = _visible
+
+# Board stores instruction.source verbatim (no canonicalization layer
+# here), so the stored form must already be canonical: lowercase ASCII
+# alphanumeric segments joined by single - _ : separators (agent ids
+# and the agent:<id> namespace keep working). Any variant spelling of
+# user/owner (case, fullwidth, zero-width, dot/space separators,
+# percent/base64/entity/escape encodings, confusables) contains a
+# character outside this set, and separator-joined spellings
+# (u_s_e_r) fold back to user/owner; both are refused, never stored
+# as a visual impersonation of the owner.
+_CANONICAL_SOURCE_RE = re.compile(r"[a-z0-9]+(?:[-_:][a-z0-9]+)*\Z")
+
+
+def _canonical_source(source) -> bool:
+    if not isinstance(source, str) \
+            or not _CANONICAL_SOURCE_RE.fullmatch(source):
+        return False
+    folded = re.sub(r"[-_:]", "", source)
+    return source in (USER_ROLE, OWNER_ROLE) \
+        or folded not in (USER_ROLE, OWNER_ROLE)
 
 
 def _now() -> datetime:
@@ -366,6 +393,10 @@ class Board:
             raise FleetError("instruction.kind must be original or relay")
         if not _visible(instruction.source):
             raise FleetError("instruction.source must be non-blank")
+        if not _canonical_source(instruction.source):
+            raise FleetError(
+                "instruction.source must be a canonical lowercase token; "
+                "variant spellings are refused, never stored")
         if instruction.kind == "original" and instruction.source not in ("user", "owner"):
             raise FleetError("original instruction must come from the user; "
                              "a member paraphrase is kind=relay with its source")
@@ -393,7 +424,8 @@ class Board:
                 isinstance(c, dict) and isinstance(c.get("text"), str)
                 and _visible(c["text"]) and isinstance(c.get(key), str)
                 and _visible(c[key]) for c in v)
-        instr_ok = _visible(text) and (
+        instr_ok = _visible(text) \
+            and _canonical_source(source) and (
             (kind == "original" and source in (USER_ROLE, OWNER_ROLE))
             or (kind == "relay" and _visible(source)
                 and source not in (USER_ROLE, OWNER_ROLE)))
