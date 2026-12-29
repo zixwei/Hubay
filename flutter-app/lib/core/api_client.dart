@@ -2877,6 +2877,21 @@ class HomeTaskItem {
     };
   }
 
+  bool get isStale => truthFreshness == 'stale';
+
+  /// 新鲜度不明 (unknown 或信封缺失) 一律未知, 不默认新鲜。
+  bool get isTruthUnknown =>
+      truthFreshness != 'reported' && truthFreshness != 'stale';
+
+  /// 卡面新鲜度文案 (#523 契约): stale 显报告值+过期+截至
+  /// 时间, 不当现行状态; unknown 明说未知; reported 只显
+  /// 截至时间。
+  String get truthLabel {
+    if (isStale) return '${tr('状态已过期')} · $truthTimeLabel';
+    if (isTruthUnknown) return '${tr('状态未知')} · $truthTimeLabel';
+    return truthTimeLabel;
+  }
+
   /// 状态时间文案: 有 as_of 显截至时间, 没有明说时间未知,
   /// 不拿当前时间冒充报告时间。
   String get truthTimeLabel {

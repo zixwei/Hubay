@@ -52,7 +52,7 @@ endpoint, 不搬单机单用户假设。
 
 | 面 | 接线 |
 |---|---|
-| 首页三态 `/home/tasks` | 每卡 `truth` 信封 (generation=task.version, scope=tenant+task, as_of=snapshot.updated_at); 未知九态 -> `view=unknown` 不塞 active, counts 含 unknown; 前台未知卡单独提示区, 卡面显未知/截至时间 |
+| 首页三态 `/home/tasks` | 每卡 `truth` 信封 (generation=task.version, scope=tenant+task, as_of=snapshot.updated_at); 未知九态 -> `view=unknown` 不塞 active, counts 含 unknown; 前台未知卡单独提示区, 卡面显未知/截至时间; stale 卡面显"状态已过期 · 截至时间"不当现行状态, 刷新失败保留 last-good 列 + stale 横幅带上次成功时刻, 成员拉取失败明说未知/过期不静默清空, 旧加载后到不覆盖新结果 |
 | 成员状态 `/agents` + board heartbeats | `status_truth` 信封 (generation=心跳 generation, scope=tenant+member); `presence_state`: 新鲜 online / 旧 stale / 无 unknown / 租约到期 lease_expired 保留; legacy `presence` online\|offline 保留兼容旧客户端, 新面只认信封 |
 | 前台成员派生 | `AgentState.unknown`: 无新鲜证据不判空闲; 新鲜 idle/done 才空闲; 成员条绿点只给 reported 新鲜, 过期显截至时间 |
 

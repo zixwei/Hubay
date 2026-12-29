@@ -59,6 +59,20 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
   String? _error;
   String _query = '';
 
+  /// 上次成功拉取时刻 + 刷新失败标记 (#523 stale 口径):
+  /// 刷新失败保留 last-good 并明说截至时间, 不整页报错
+  /// 删证据, 不拿旧数据冒充最新。
+  DateTime? _lastLoadedAt;
+  bool _refreshFailed = false;
+
+  /// 成员拉取失败: 保留旧成员条并明说未知/过期,
+  /// 不静默清空成"没有成员"。
+  bool _agentsFailed = false;
+
+  /// 加载代际: 旧请求后到不覆盖新结果 (accept_newer
+  /// 的客户端对应面)。
+  int _loadSeq = 0;
+
   final TextEditingController _dispatchCtrl = TextEditingController();
 
   /// 派活对象 agentId; 空 = 总协调分派 (后端 assignee 空)。
@@ -93,35 +107,57 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
   }
 
   Future<void> _load({bool silent = false}) async {
+    final int seq = ++_loadSeq;
     if (!silent && mounted) {
       setState(() {
         _loading = true;
         _error = null;
       });
     }
+    final ApiClient api = ref.read(apiClientProvider);
+    // 成员与任务分开成败: 成员失败不拖垮任务列,
+    // 也不静默清空成员条。
+    final Future<List<Agent>?> agentsFuture = api
+        .listAgents()
+        .then<List<Agent>?>((List<Agent> v) => v)
+        .catchError((Object _) => null);
     try {
-      final ApiClient api = ref.read(apiClientProvider);
-      final List<Object> both = await Future.wait(<Future<Object>>[
-        api.listHomeTasks(),
-        api.listAgents().catchError((Object _) => <Agent>[]),
-      ]);
-      if (!mounted) return;
-      final List<Agent> agents = both[1] as List<Agent>;
+      final List<HomeTaskItem> items = await api.listHomeTasks();
+      final List<Agent>? agents = await agentsFuture;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
-        _items = both[0] as List<HomeTaskItem>;
-        _agents = agents;
+        _items = items;
+        if (agents != null) _agents = agents;
+        _agentsFailed = agents == null;
         _loading = false;
         _error = null;
+        _refreshFailed = false;
+        _lastLoadedAt = DateTime.now();
         // 默认总协调: _assignee 空 = muse 总协调分派
         // (后端 assignee 空口径), 下拉默认项即此。
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _loading = false;
-        _error = e is ApiException ? e.message : tr('首页加载失败, 请重试');
+        if (_lastLoadedAt != null || _items.isNotEmpty) {
+          // 有 last-good: 保留旧列 + stale 横幅带截至
+          // 时间, 不整页报错删证据 (#523 §2)。
+          _refreshFailed = true;
+          _error = null;
+        } else {
+          _error = e is ApiException ? e.message : tr('首页加载失败, 请重试');
+        }
       });
     }
+  }
+
+  String get _lastLoadedLabel {
+    final DateTime? at = _lastLoadedAt;
+    if (at == null) return tr('状态时间未知');
+    final String hh = at.hour.toString().padLeft(2, '0');
+    final String mm = at.minute.toString().padLeft(2, '0');
+    return trf('截至 {0}-{1} {2}:{3}', <Object?>[at.month, at.day, hh, mm]);
   }
 
   String _newKey(String prefix) =>
@@ -311,6 +347,37 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
           const SizedBox(height: AppSpacing.md),
           _memberStrip(theme),
           const SizedBox(height: AppSpacing.md),
+          if (_refreshFailed) ...<Widget>[
+            Container(
+              key: const Key('home-stale-banner'),
+              padding: const EdgeInsets.all(AppSpacing.md),
+              decoration: BoxDecoration(
+                color: AppColors.statusAmber.withValues(alpha: 0.12),
+                border: Border.all(color: AppColors.statusAmber),
+                borderRadius: BorderRadius.circular(AppRadius.large),
+              ),
+              child: Row(
+                children: <Widget>[
+                  const Icon(Icons.schedule, size: 18),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      trf('刷新失败, 显示的是上次数据: {0}', <Object?>[
+                        _lastLoadedLabel,
+                      ]),
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+                  TextButton(
+                    key: const Key('home-stale-retry'),
+                    onPressed: () => _load(),
+                    child: Text(tr('重试')),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+          ],
           if (cols['unknown']!.isNotEmpty) ...<Widget>[
             Container(
               key: const Key('home-unknown-strip'),
@@ -407,6 +474,17 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
   Widget _memberStrip(ThemeData theme) {
     return Row(
       children: <Widget>[
+        if (_agentsFailed) ...<Widget>[
+          Chip(
+            key: const Key('home-agents-unknown'),
+            avatar: const Icon(Icons.help_outline, size: 14),
+            label: Text(
+              _agents.isEmpty ? tr('成员状态未知') : tr('成员状态已过期'),
+            ),
+            visualDensity: VisualDensity.compact,
+          ),
+          const SizedBox(width: AppSpacing.sm),
+        ],
         Expanded(
           child: SizedBox(
             height: 32,
@@ -421,10 +499,15 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
                 final bool online = a.presenceState == 'online' &&
                     a.truthFreshness != 'stale' &&
                     a.truthFreshness != 'unknown';
+                final DateTime? asOf = a.truthAsOf?.toLocal();
+                final String asOfSuffix = asOf == null
+                    ? ''
+                    : ' ${asOf.hour.toString().padLeft(2, '0')}:'
+                        '${asOf.minute.toString().padLeft(2, '0')}';
                 final String truthSuffix =
                     (a.presenceState == 'stale' ||
                             a.truthFreshness == 'stale')
-                        ? ' · ${tr('状态已过期')}'
+                        ? ' · ${tr('状态已过期')}$asOfSuffix'
                         : (a.presenceState == 'unknown' ||
                                 a.truthFreshness == 'unknown' ||
                                 (a.presenceState.isEmpty &&
@@ -606,8 +689,15 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
               overflow: TextOverflow.ellipsis,
             ),
             Text(
-              item.truthTimeLabel,
-              style: theme.textTheme.bodySmall,
+              item.truthLabel,
+              key: Key('home-card-truth-${item.taskId}'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: item.isStale
+                    ? AppColors.statusAmber
+                    : item.isTruthUnknown
+                        ? theme.disabledColor
+                        : null,
+              ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
