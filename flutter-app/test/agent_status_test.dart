@@ -28,8 +28,13 @@ void main() {
     expect(deriveAgentState(agent('offline'), [task], const []),
         AgentState.offline);
   });
-  test('empty presence falls back for old Hub', () {
-    expect(deriveAgentState(agent(''), const [], const []), AgentState.idle);
+  test('empty presence is unknown, never idle (status-truth)', () {
+    expect(
+        deriveAgentState(agent(''), const [], const []), AgentState.unknown);
+    expect(deriveAgentState(agent('stale'), const [], const []),
+        AgentState.unknown);
+    expect(deriveAgentState(agent('unknown'), const [], const []),
+        AgentState.unknown);
     const legacyOff = Agent(
         agentId: 'wuse', name: 'wuse', status: 'Active', presence: 'offline');
     expect(deriveAgentState(legacyOff, const [], const []), AgentState.offline);

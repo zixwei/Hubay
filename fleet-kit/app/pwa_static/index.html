@@ -128,6 +128,7 @@
     .agent-dot.running { background: #facc15; }
     .agent-dot.waiting { background: #f59e0b; }
     .agent-dot.offline { background: #ef4444; }
+    .agent-dot.unknown { background: #9ca3af; }
     .kv { font-size: 12px; color: var(--muted); line-height: 1.6; word-break: break-all; }
     nav.bottom-nav {
       display: flex; border-top: 1px solid var(--border); background: var(--panel);
@@ -547,15 +548,24 @@
     if (status !== "active") return "offline";
     if (a.presence_state === "offline" || a.presence_state === "lease_expired" ||
         (!a.presence_state && a.presence === "offline")) return "offline";
-    if (tasks.some((t) => t.agent_id === a.agent_id && t.status === "working")) return "running";
+    const truthUnknown = a.presence_state === "stale" ||
+      a.presence_state === "unknown" ||
+      (a.status_truth && (a.status_truth.freshness === "stale" ||
+                          a.status_truth.freshness === "unknown"));
+    if (tasks.some((t) => t.agent_id === a.agent_id && t.status === "working") &&
+        a.presence_state === "online") return "running";
     const hb = String(a.heartbeat_status || "").toLowerCase();
     const hbAt = Date.parse(a.heartbeat_at || "");
-    if ((hb === "working" || hb === "blocked") && !Number.isNaN(hbAt)) {
-      const ageMs = nowMs - hbAt;
-      if (ageMs >= -5 * 60 * 1000 && ageMs <= 35 * 60 * 1000) return "running";
-    }
+    const hbFresh = !Number.isNaN(hbAt) &&
+      (nowMs - hbAt) >= -5 * 60 * 1000 && (nowMs - hbAt) <= 35 * 60 * 1000;
+    if ((hb === "working" || hb === "blocked") && hbFresh) return "running";
     const leaseEnd = Date.parse(a.lease_expires_at || "");
     if (a.lease_task_id && !Number.isNaN(leaseEnd) && leaseEnd > nowMs) return "running";
+    // 状态真实性: 空闲须在线或新鲜 idle/done 心跳作证; 无证据/
+    // 过期/未知显未知, 不默认空闲。
+    if (a.presence_state === "online" ||
+        ((hb === "idle" || hb === "done") && hbFresh)) return "idle";
+    if (truthUnknown || (!a.presence_state && !a.presence)) return "unknown";
     return "idle";
   }
 
@@ -587,7 +597,7 @@
       const dotState = agentDotState(a);
       const dot = document.createElement("span");
       dot.className = "agent-dot " + dotState;
-      dot.title = { idle: "空闲", running: "运行中", waiting: "等批准", offline: "离线" }[dotState];
+      dot.title = { idle: "空闲", running: "运行中", waiting: "等批准", offline: "离线", unknown: "未知" }[dotState];
       nameSpan.prepend(dot);
       const badge = document.createElement("span");
       badge.className = "badge" + (dotState !== "offline" ? " ok" : "");

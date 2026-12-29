@@ -27,8 +27,14 @@ from app.identity import require_api_key
 
 router = APIRouter(tags=["home-workbench"])
 
-VIEWS = ("needs_me", "active", "done")
-VIEW_LABELS = {"needs_me": "待我定", "active": "进行中", "done": "已完成"}
+VIEWS = ("needs_me", "active", "done", "unknown")
+VIEW_LABELS = {"needs_me": "待我定", "active": "进行中", "done": "已完成",
+               "unknown": "未知"}
+# The nine board states (RULES G-05). Anything else is not a state
+# this surface may guess at: it lands in view=unknown (status-truth
+# contract), never silently in active/进行中.
+KNOWN_STATUSES = {"open", "pending_handoff", "claimed", "in_progress",
+                  "blocked", "in_review", "done", "suspended", "void"}
 _ACTIVE_RETURNED = {"open", "pending_handoff", "claimed", "in_progress", "blocked"}
 
 
@@ -66,6 +72,8 @@ def derive_home_view(task, me, *, unresolved_resolvers=(), blocked_waiting=(),
     me = _norm(me)
     status = _status(task)
     verdict = _verdict(task)
+    if status not in KNOWN_STATUSES:
+        return "unknown", "状态未知, 等最新报告"
     # 1-2: terminal
     if status == "done" and verdict == "accepted":
         return "done", "已完成, 点开看证据"
@@ -155,7 +163,9 @@ def in_review_checklist(task, *, attempt_id=None, head=None,
 
 
 def etag_for(payload) -> str:
-    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+    from app.status_truth import stable_for_etag
+    canonical = json.dumps(stable_for_etag(payload),
+                           ensure_ascii=False, sort_keys=True,
                            separators=(",", ":"), default=str)
     return '"' + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32] + '"'
 
@@ -186,7 +196,8 @@ def _task_context(board, task):
     return unresolved_resolvers, blocked_waiting
 
 
-def home_task_view(board, task, me):
+def home_task_view(board, task, me, tenant_id=None, now=None):
+    from app.status_truth import truth_envelope
     resolvers, waiting = _task_context(board, task)
     view, reason = derive_home_view(
         task, me, unresolved_resolvers=resolvers, blocked_waiting=waiting)
@@ -197,6 +208,16 @@ def home_task_view(board, task, me):
     elif snapshot.next_steps:
         progress = str(snapshot.next_steps[0])[:120]
     updated = snapshot.updated_at
+    # Status-truth envelope: generation is the server task version,
+    # scope is tenant+task (switching tenant never inherits this
+    # card's state), as_of is the snapshot time. A missing as_of is
+    # freshness=unknown -- the card still shows its board state,
+    # but no surface may call it fresh or invent a time.
+    truth = truth_envelope(
+        state=task.status.value, as_of=updated, tenant_id=tenant_id,
+        subject_type="task", subject_id=task.id,
+        generation=task.version or None, source="board", now=now,
+        stale_after_seconds=None)
     return {
         "task_id": task.id,
         "title": task.title,
@@ -216,6 +237,7 @@ def home_task_view(board, task, me):
                        if task.conclusion else None),
         "version": task.version,
         "updated_at": updated.isoformat() if updated else None,
+        "truth": truth,
     }
 
 
@@ -258,7 +280,7 @@ def home_dispatch(body: HomeDispatchIn, request: Request,
             raise HTTPException(status_code=409, detail={
                 "code": "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH",
                 "task_id": task_id})
-        view = home_task_view(board, existing, fleet_service.role_of(auth))
+        view = home_task_view(board, existing, fleet_service.role_of(auth), tenant_id)
         return JSONResponse(status_code=200, content={**view, "replayed": True})
     title = body.text.strip().splitlines()[0][:200]
     instruction_text = body.text.strip()
@@ -287,7 +309,7 @@ def home_dispatch(body: HomeDispatchIn, request: Request,
         raise HTTPException(status_code=422, detail=str(exc))
     board = fleet_service.read_board(tenant_id)
     view = home_task_view(board, board.tasks.get(task_id, task),
-                          fleet_service.role_of(auth))
+                          fleet_service.role_of(auth), tenant_id)
     return {**view, "replayed": False}
 
 
@@ -302,7 +324,8 @@ def home_list(request: Request, auth=Depends(require_api_key),
             "code": "HOME_VIEW_INVALID", "missing": ["view"]})
     board = fleet_service.read_board(auth["tenant_id"])
     me = fleet_service.role_of(auth)
-    items = [home_task_view(board, t, me) for t in board.tasks.values()]
+    items = [home_task_view(board, t, me, auth["tenant_id"])
+             for t in board.tasks.values()]
     if not include_void:
         items = [i for i in items if not i["hidden_by_default"]]
     if view:
@@ -334,7 +357,7 @@ def home_detail(task_id: str, request: Request, auth=Depends(require_api_key)):
         raise HTTPException(status_code=404, detail=f"unknown task {task_id}")
     me = fleet_service.role_of(auth)
     payload = {
-        **home_task_view(board, task, me),
+        **home_task_view(board, task, me, auth["tenant_id"]),
         "deliverables": [d for d in task.deliverables if isinstance(d, str)],
         "acceptance_criteria": [dict(c) for c in task.acceptance_criteria
                                 if isinstance(c, dict)],
@@ -369,14 +392,14 @@ def home_review(task_id: str, body: HomeReviewIn, request: Request,
     if task.conclusion and task.conclusion.verdict == body.verdict and (
             (body.verdict == "accepted" and task.status.value == "done")
             or (body.verdict == "returned" and task.status.value != "in_review")):
-        view = home_task_view(board, task, me)
+        view = home_task_view(board, task, me, tenant_id)
         return {**view, "replayed": True}
     if if_match is not None and if_match.strip().strip('"') not in (
             str(task.version), etag_for(
-                home_task_view(board, task, me)).strip('"')):
+                home_task_view(board, task, me, tenant_id)).strip('"')):
         raise HTTPException(status_code=409, detail={
             "code": "VERSION_CONFLICT", "version": task.version,
-            "etag": etag_for(home_task_view(board, task, me))})
+            "etag": etag_for(home_task_view(board, task, me, tenant_id))})
     if body.verdict == "accepted":
         missing = in_review_checklist(
             task, head=body.head, test_evidence=body.test_evidence)
@@ -397,5 +420,5 @@ def home_review(task_id: str, body: HomeReviewIn, request: Request,
         status = 403 if "may complete" in text or "own task" in text else 409
         raise HTTPException(status_code=status, detail=text)
     board = fleet_service.read_board(tenant_id)
-    view = home_task_view(board, board.tasks[task_id], me)
+    view = home_task_view(board, board.tasks[task_id], me, tenant_id)
     return {**view, "replayed": False}

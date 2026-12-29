@@ -44,6 +44,8 @@ int agentStateSortRank(AgentState state) {
       return 2;
     case AgentState.offline:
       return 3;
+    case AgentState.unknown:
+      return 4;
   }
 }
 

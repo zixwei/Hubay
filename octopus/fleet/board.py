@@ -144,9 +144,15 @@ class Board:
         d = self.tasks.get(dep)
         return bool(d and d.status == TaskStatus.DONE)
 
+    def _next_generation(self, role):
+        prev = self.status_table.get(role)
+        return (getattr(prev, "generation", 0) or 0) + 1
+
     def _set_status(self, role, status, attempt_id=None, lease=None, progress=""):
         if role:
-            self.status_table[role] = Heartbeat(role, status, attempt_id, self.clock(), lease, progress)
+            self.status_table[role] = Heartbeat(
+                role, status, attempt_id, self.clock(), lease, progress,
+                generation=self._next_generation(role))
 
     def _unresolved_questions(self, t: Task):
         """Unresolved questions raised on this task (origin attempt),
@@ -690,7 +696,8 @@ class Board:
                 raise FleetError(
                     "working heartbeats must carry an attempt id "
                     f"(or progress={OWNER_TASK_PROGRESS!r} for main-chat busy)")
-            hb = Heartbeat(role, status, attempt_id, self.clock(), lease, progress)
+            hb = Heartbeat(role, status, attempt_id, self.clock(), lease,
+                           progress, generation=self._next_generation(role))
             self.status_table[role] = hb
             return hb
 

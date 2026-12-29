@@ -15,9 +15,11 @@ import '../theme/app_theme.dart';
 /// done/void 不上首页 (已完成点开看证据走任务页)。
 String? homeColumnOf(HomeTaskItem item) {
   if (item.hiddenByDefault || item.view == 'done') return null;
+  if (item.view == 'unknown' || item.status.isEmpty) return 'unknown';
   if (item.status == 'in_review') return 'review';
   if (item.view == 'needs_me') return 'needs_me';
-  return 'active';
+  if (item.view == 'active') return 'active';
+  return 'unknown';
 }
 
 /// 分列 + 按 task_id 去重 (LightVela 二读: 三列各自拉取
@@ -27,6 +29,7 @@ Map<String, List<HomeTaskItem>> partitionHomeTasks(List<HomeTaskItem> items) {
     'needs_me': <HomeTaskItem>[],
     'active': <HomeTaskItem>[],
     'review': <HomeTaskItem>[],
+    'unknown': <HomeTaskItem>[],
   };
   final Set<String> seen = <String>{};
   for (final HomeTaskItem item in items) {
@@ -235,6 +238,28 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
           const SizedBox(height: AppSpacing.md),
           _memberStrip(theme),
           const SizedBox(height: AppSpacing.md),
+          if (cols['unknown']!.isNotEmpty) ...<Widget>[
+            Container(
+              key: const Key('home-unknown-strip'),
+              padding: const EdgeInsets.all(AppSpacing.md),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surface.withValues(alpha: 0.45),
+                border: Border.all(color: theme.dividerColor),
+                borderRadius: BorderRadius.circular(AppRadius.large),
+              ),
+              child: Text(
+                trf('状态未知 {0} 张, 等最新报告: {1}', <Object?>[
+                  cols['unknown']!.length,
+                  cols['unknown']!
+                      .map((HomeTaskItem i) =>
+                          i.title.isEmpty ? i.taskId : i.title)
+                      .join(listSeparator),
+                ]),
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+          ],
           Expanded(child: _body(theme, cols)),
         ],
       ),
@@ -318,8 +343,21 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
               separatorBuilder: (_, __) => const SizedBox(width: AppSpacing.sm),
               itemBuilder: (BuildContext context, int i) {
                 final Agent a = _agents[i];
-                final bool online = a.presenceState == 'online' ||
-                    a.heartbeatStatus.toLowerCase() == 'working';
+                // 状态真实性: 绿点只给 reported 新鲜在线;
+                // 过期/未知明说, 不拿旧 working 冒充在线。
+                final bool online = a.presenceState == 'online' &&
+                    a.truthFreshness != 'stale' &&
+                    a.truthFreshness != 'unknown';
+                final String truthSuffix =
+                    (a.presenceState == 'stale' ||
+                            a.truthFreshness == 'stale')
+                        ? ' · ${tr('状态已过期')}'
+                        : (a.presenceState == 'unknown' ||
+                                a.truthFreshness == 'unknown' ||
+                                (a.presenceState.isEmpty &&
+                                    a.presence.isEmpty))
+                            ? ' · ${tr('状态未知')}'
+                            : '';
                 return Chip(
                   avatar: Icon(
                     Icons.circle,
@@ -327,9 +365,10 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
                     color: online ? AppColors.statusGreen : theme.disabledColor,
                   ),
                   label: Text(
-                    a.role.isEmpty
-                        ? a.displayName
-                        : '${a.displayName} · ${a.role}',
+                    (a.role.isEmpty
+                            ? a.displayName
+                            : '${a.displayName} · ${a.role}') +
+                        truthSuffix,
                   ),
                   visualDensity: VisualDensity.compact,
                 );
@@ -491,6 +530,12 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
               item.evidenceLabel,
               style: theme.textTheme.bodySmall,
               maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            Text(
+              item.truthTimeLabel,
+              style: theme.textTheme.bodySmall,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
             if (column == 'review') ...<Widget>[

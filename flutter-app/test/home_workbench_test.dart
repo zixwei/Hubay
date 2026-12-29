@@ -130,8 +130,15 @@ void main() {
         _item('c', 'active', 'in_progress'),
         _item('d', 'done', 'done'),
         _item('e', 'active', 'in_review'),
+        _item('f', 'unknown', 'bogus'),
+        _item('g', 'active', ''),
       ],
     );
+    // 状态真实性: 未知不塞进行中, 单独分区。
+    expect(cols['unknown']!.map((HomeTaskItem i) => i.taskId), <String>[
+      'f',
+      'g',
+    ]);
     expect(cols['review']!.map((HomeTaskItem i) => i.taskId), <String>[
       'a',
       'e',
@@ -146,6 +153,10 @@ void main() {
     expect(bare.evidenceLabel, isNotEmpty);
     expect(bare.statusLabel, isNotEmpty);
     expect(bare.statusLabel, isNot(contains('in_progress')));
+    // 裸卡无报告: 显未知, 不默认进行中; 时间未知明说。
+    expect(bare.view, 'unknown');
+    expect(bare.statusLabel, contains('未知'));
+    expect(bare.truthTimeLabel, contains('未知'));
   });
 
   test('dispatch/review carry Idempotency-Key and If-Match', () async {

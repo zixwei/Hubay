@@ -761,25 +761,48 @@ def task_view(t, links=None):
     }
 
 
-def heartbeat_view(hb, now):
+def heartbeat_view(hb, now, tenant_id=None):
+    from app.status_truth import truth_envelope
     holds = hb.status in (AgentStatus.WORKING, AgentStatus.BLOCKED)
+    lease_expired = bool(holds and hb.lease_expires is not None
+                         and hb.lease_expires <= now)
+    # Status-truth contract: a malformed stored row (reported=False)
+    # is unknown, never fresh idle; a real but old heartbeat is
+    # stale with its as-of time, never "offline" asserted from
+    # absence and never idle. Lease expiry is a reported fact and
+    # keeps its own token; it does not clear the last-good evidence.
+    truth = truth_envelope(
+        state=hb.status.value, as_of=hb.at, tenant_id=tenant_id,
+        subject_type="member", subject_id=hb.role,
+        generation=getattr(hb, "generation", 0) or None,
+        source="fleet-heartbeat", now=now,
+        stale_after_seconds=int(HEARTBEAT_MAX_GAP.total_seconds()),
+        reported=getattr(hb, "reported", True))
+    if lease_expired and truth["freshness"] != "unknown":
+        presence_state = "lease_expired"
+    elif truth["freshness"] == "reported":
+        presence_state = "online"
+    elif truth["freshness"] == "stale":
+        presence_state = "stale"
+    else:
+        presence_state = "unknown"
     return {
         "role": hb.role,
-        "status": hb.status.value,
+        "status": truth["state"],
+        "reported_status": hb.status.value,
         "attempt_id": hb.attempt_id,
-        "at": _iso(hb.at),
+        "at": _iso(hb.at) if truth["freshness"] != "unknown" else None,
         "lease_expires": _iso(hb.lease_expires),
-        "progress": hb.progress,
+        "progress": hb.progress if truth["freshness"] != "unknown" else "",
+        "generation": getattr(hb, "generation", 0) or 0,
         "overdue": bool(holds and hb.at is not None and now - hb.at > HEARTBEAT_MAX_GAP),
         # Only a held attempt can expire: a DONE/IDLE heartbeat keeps
         # its old lease_expires value and must not read as expired.
-        "lease_expired": bool(holds and hb.lease_expires is not None
-                              and hb.lease_expires <= now),
-        "presence_state": (
-            "lease_expired" if holds and hb.lease_expires is not None and hb.lease_expires <= now
-            else "online" if hb.at is not None and now - hb.at <= HEARTBEAT_MAX_GAP
-            else "offline"),
-        "line": hb.line(),
+        "lease_expired": lease_expired,
+        "presence_state": presence_state,
+        "status_truth": truth,
+        "line": hb.line() if truth["freshness"] != "unknown"
+                else f"HB | {hb.role} | unknown | - | - | - | -",
     }
 
 
@@ -802,7 +825,7 @@ def board_view(tenant_id):
         # heartbeat_view lease_expired is judged against.
         "server_time": _iso(now),
         "tasks": [task_view(t, links) for t in tasks],
-        "heartbeats": [heartbeat_view(h, now)
+        "heartbeats": [heartbeat_view(h, now, tenant_id)
                        for h in sorted(board.status_table.values(), key=lambda x: x.role)],
         "questions": [
             {"question_id": q.id, "attempt_id": q.attempt_id, "raised_by": q.raised_by,

@@ -2439,6 +2439,13 @@ const Map<String, String> kEnglishStrings = <String, String>{
   '需关注': 'Needs attention',
   '未登记唤醒': 'No wake channel registered',
   '状态未知': 'Status unknown',
+  '状态未知, 等最新报告': 'Status unknown, waiting for the latest report',
+  '状态已过期': 'Status stale',
+  '状态时间未知': 'Status time unknown',
+  '截至 {0}-{1} {2}:{3}': 'As of {0}-{1} {2}:{3}',
+  '状态未知 {0} 张, 等最新报告: {1}':
+      '{0} cards with unknown status, waiting for the latest report: {1}',
+  ' · {0} 未知': ' · {0} unknown',
   '邮箱唤醒': 'Email wake',
   'Webhook 唤醒': 'Webhook wake',
   '发信未配置': 'Mail transport not configured',

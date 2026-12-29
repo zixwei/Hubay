@@ -187,7 +187,11 @@ def test_fleet_chain_dispatch_claim_deliver_rework_accept(client):
 
 def test_presence_online_offline_lease_expired(client):
     agents = {a["agent_id"]: a for a in client.get("/agents", headers=ADMIN).json()}
-    assert agents["coder"]["presence_state"] == "offline"
+    # Status-truth: never seen is unknown, not offline asserted
+    # from absence; legacy presence keeps the old offline token.
+    assert agents["coder"]["presence_state"] == "unknown"
+    assert agents["coder"]["presence"] == "offline"
+    assert agents["coder"]["status_truth"]["freshness"] == "unknown"
     assert agents["coder"]["lease_task_id"] is None
 
     assert client.post("/agents/coder/heartbeat", headers=CODER).status_code == 200

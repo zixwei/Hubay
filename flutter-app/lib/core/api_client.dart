@@ -2739,7 +2739,7 @@ class HomeTaskItem {
   const HomeTaskItem({
     required this.taskId,
     this.title = '',
-    this.view = 'active',
+    this.view = 'unknown',
     this.viewLabel = '',
     this.reason = '',
     this.status = '',
@@ -2752,6 +2752,10 @@ class HomeTaskItem {
     this.conclusionHead = '',
     this.version,
     this.hiddenByDefault = false,
+    this.truthFreshness = '',
+    this.truthAsOf,
+    this.truthGeneration,
+    this.updatedAt,
   });
 
   final String taskId;
@@ -2775,6 +2779,14 @@ class HomeTaskItem {
   final int? version;
   final bool hiddenByDefault;
 
+  /// 状态真实性信封 (Hub truth): freshness reported/stale/
+  /// unknown + as_of + 服务端 generation (=task.version)。
+  /// 缺失按未知处理, 不默认进行中。
+  final String truthFreshness;
+  final DateTime? truthAsOf;
+  final int? truthGeneration;
+  final DateTime? updatedAt;
+
   factory HomeTaskItem.fromJson(Map<String, dynamic> json) {
     final Map<String, dynamic> conclusion =
         asJsonMap(json['conclusion']);
@@ -2786,7 +2798,7 @@ class HomeTaskItem {
     return HomeTaskItem(
       taskId: readString(json, 'task_id') ?? '',
       title: readString(json, 'title') ?? '',
-      view: readString(json, 'view') ?? 'active',
+      view: readString(json, 'view') ?? 'unknown',
       viewLabel: readString(json, 'view_label') ?? '',
       reason: readString(json, 'reason') ?? '',
       status: readString(json, 'status') ?? '',
@@ -2799,6 +2811,17 @@ class HomeTaskItem {
       conclusionHead: readString(conclusion, 'head') ?? '',
       version: readInt(json, 'version'),
       hiddenByDefault: readBool(json, 'hidden_by_default') ?? false,
+      truthFreshness: json['truth'] is Map
+          ? (json['truth']['freshness']?.toString() ?? '')
+          : '',
+      truthAsOf: json['truth'] is Map
+          ? DateTime.tryParse(json['truth']['as_of']?.toString() ?? '')
+          : null,
+      truthGeneration: json['truth'] is Map &&
+              json['truth']['generation'] is num
+          ? (json['truth']['generation'] as num).toInt()
+          : null,
+      updatedAt: DateTime.tryParse(readString(json, 'updated_at') ?? ''),
     );
   }
 
@@ -2817,12 +2840,32 @@ class HomeTaskItem {
   /// 卡上唯一状态人话: reason 优先, 缺失按 view 兜底,
   /// 九态黑话/英文不直出。
   String get statusLabel {
+    if (view == 'unknown' || status.trim().isEmpty) {
+      return tr('状态未知, 等最新报告');
+    }
     if (reason.trim().isNotEmpty) return reason.trim();
     return switch (view) {
       'needs_me' => tr('等你处理'),
       'done' => tr('已完成'),
-      _ => tr('进行中'),
+      'active' => tr('进行中'),
+      _ => tr('状态未知, 等最新报告'),
     };
+  }
+
+  /// 状态时间文案: 有 as_of 显截至时间, 没有明说时间未知,
+  /// 不拿当前时间冒充报告时间。
+  String get truthTimeLabel {
+    final DateTime? at = truthAsOf ?? updatedAt;
+    if (at == null) return tr('状态时间未知');
+    final DateTime local = at.toLocal();
+    final String hh = local.hour.toString().padLeft(2, '0');
+    final String mm = local.minute.toString().padLeft(2, '0');
+    return trf('截至 {0}-{1} {2}:{3}', <Object?>[
+      local.month,
+      local.day,
+      hh,
+      mm,
+    ]);
   }
 }
 

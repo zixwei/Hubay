@@ -339,6 +339,15 @@ class Heartbeat(_CleanModel):
     at: datetime
     lease_expires: Optional[datetime]
     progress: str = ""
+    # Status-truth contract: server generation for this role's
+    # heartbeat (monotonic per role, assigned by Board, persisted).
+    # 0 = legacy pre-contract row; orders below every real
+    # generation and never overwrites one.
+    generation: int = 0
+    # False only for a quarantined malformed stored row (bad status
+    # or time): views must show unknown, never the degraded idle
+    # placeholder or a fabricated fresh timestamp.
+    reported: bool = True
 
     def line(self) -> str:
         f = lambda d: d.isoformat(timespec="minutes") if d else "-"
