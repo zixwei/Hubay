@@ -86,6 +86,19 @@ class _FakeHomeApi extends ApiClient {
           holder: 'xuse',
           progress: '交付链接',
           version: 3,
+          reviewer: 'wuse',
+          conclusionHead: 'abc123def456789',
+          checklistMissing: <String>[],
+        ),
+        const HomeTaskItem(
+          taskId: 't-review-missing',
+          title: '清单没齐的事',
+          view: 'needs_me',
+          status: 'in_review',
+          reason: '等你验收',
+          holder: 'xuse',
+          version: 1,
+          checklistMissing: <String>['IN_REVIEW_DELIVERABLE_REQUIRED'],
         ),
         const HomeTaskItem(
           taskId: 't-done',
@@ -104,6 +117,15 @@ class _FakeHomeApi extends ApiClient {
           presenceState: 'online',
         ),
       ];
+
+  @override
+  Future<HomeTaskDetail> getHomeTaskDetail(String taskId) async =>
+      HomeTaskDetail(
+        item: _item(taskId, 'needs_me', 'in_review'),
+        deliverables: const <String>['pr-link'],
+        criteria: const <String>['按要求完成 (CI 绿)'],
+        attempts: const <String>['t-review#1 · xuse · delivered'],
+      );
 
   @override
   Future<HomeTaskItem> reviewHomeTask({
@@ -258,5 +280,53 @@ void main() {
     await tester.tap(find.byKey(const Key('home-return-submit')));
     await tester.pumpAndSettle();
     expect(api.reviewed, <String>['t-review:false:证据不对:3']);
+
+    // 验收区: 清单没齐一键通过禁用, 缺项明说, 退回仍可用;
+    // 清单齐全的卡可通过, 验收人/交付版本上卡。
+    final FilledButton missingAccept = tester.widget<FilledButton>(
+        find.byKey(const Key('home-accept-t-review-missing')));
+    expect(missingAccept.onPressed, isNull);
+    expect(find.byKey(const Key('home-checklist-missing-t-review-missing')),
+        findsOneWidget);
+    expect(find.textContaining('交付物证据还没交'), findsWidgets);
+    final OutlinedButton missingReturn = tester.widget<OutlinedButton>(
+        find.byKey(const Key('home-return-t-review-missing')));
+    expect(missingReturn.onPressed, isNotNull);
+    final FilledButton okAccept = tester
+        .widget<FilledButton>(find.byKey(const Key('home-accept-t-review')));
+    expect(okAccept.onPressed, isNotNull);
+    expect(find.textContaining('验收人 wuse'), findsWidgets);
+    expect(find.textContaining('abc123def456'), findsWidgets);
+
+    // 点开看证据: 详情弹窗显交付物/标准/尝试。
+    await tester.tap(find.byKey(const Key('home-detail-open-t-review')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('home-detail-t-review')), findsOneWidget);
+    expect(find.textContaining('pr-link'), findsWidgets);
+    expect(find.textContaining('按要求完成'), findsWidgets);
+  });
+
+  test('checklist parse: absent=unknown, bad shapes skipped', () {
+    final HomeTaskItem absent = HomeTaskItem.fromJson(
+        <String, dynamic>{'task_id': 'a', 'status': 'in_review'});
+    expect(absent.checklistKnown, isFalse);
+    expect(absent.canAccept, isFalse);
+    final HomeTaskItem bad = HomeTaskItem.fromJson(<String, dynamic>{
+      'task_id': 'b',
+      'checklist_missing': <Object?>[' IN_REVIEW_HEAD_REQUIRED ', 3, ''],
+    });
+    expect(bad.checklistMissing, <String>['IN_REVIEW_HEAD_REQUIRED']);
+    final HomeTaskDetail detail = HomeTaskDetail.fromJson(<String, dynamic>{
+      'task_id': 'c',
+      'deliverables': <Object?>['x', 1],
+      'acceptance_criteria': <Object?>[
+        <String, dynamic>{'text': 't', 'check': 'c'},
+        'bad',
+      ],
+      'attempts': 'nope',
+    });
+    expect(detail.deliverables, <String>['x']);
+    expect(detail.criteria, contains('t (c)'));
+    expect(detail.attempts, isEmpty);
   });
 }

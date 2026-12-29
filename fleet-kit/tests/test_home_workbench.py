@@ -209,3 +209,19 @@ def test_review_if_match_conflict(client):
         json={"verdict": "accepted", "head": "abc123",
               "test_evidence": "pytest ok"})
     assert replay.status_code == 200 and replay.json()["replayed"] is True
+
+
+
+def test_home_list_review_card_carries_checklist_missing(client):
+    # Acceptance zone: an in_review card in the list payload carries
+    # the same checklist_missing the detail path reports, so the UI
+    # can hold one-click accept before the click (not only via 422).
+    task_id = _delivered_task(client)
+    listed = client.get("/home/tasks?view=active", headers=ADMIN)
+    assert listed.status_code == 200, listed.text
+    items = {i["task_id"]: i for i in listed.json()["items"]}
+    assert items[task_id]["status"] == "in_review"
+    detail = client.get(f"/home/tasks/{task_id}", headers=ADMIN)
+    assert detail.status_code == 200, detail.text
+    assert items[task_id]["checklist_missing"] == \
+        detail.json()["checklist_missing"]

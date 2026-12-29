@@ -207,6 +207,79 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
     await _review(item, false, reason: reason);
   }
 
+  /// 验收区点开即看 (#516 s4): 拉详情显证据/标准/未决/
+  /// attempt/清单缺项; 拉取失败明说, 不空白不编造。
+  Future<void> _openDetail(HomeTaskItem item) async {
+    HomeTaskDetail? detail;
+    String? failure;
+    try {
+      detail = await ref.read(apiClientProvider).getHomeTaskDetail(item.taskId);
+    } catch (e) {
+      failure = e is ApiException ? e.message : tr('详情加载失败, 请重试');
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        key: Key('home-detail-${item.taskId}'),
+        title: Text(item.title.isEmpty ? item.taskId : item.title),
+        content: SizedBox(
+          width: 520,
+          child: SingleChildScrollView(
+            child: detail == null
+                ? Text(failure ?? tr('详情加载失败, 请重试'))
+                : _detailBody(detail),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(tr('关闭')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailBody(HomeTaskDetail detail) {
+    Widget section(String title, List<String> lines, String empty) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: AppSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(title,
+                style: const TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: AppSpacing.xs),
+            if (lines.isEmpty)
+              Text(empty)
+            else
+              for (final String line in lines) Text('· $line'),
+          ],
+        ),
+      );
+    }
+
+    final List<String>? missing = detail.item.checklistMissing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        section(
+          tr('验收清单'),
+          missing == null
+              ? <String>[tr('清单未知, 服务端没给, 先别一键通过')]
+              : missing.map(homeChecklistLabel).toList(),
+          tr('清单齐全, 可以验收'),
+        ),
+        section(tr('交付物证据'), detail.deliverables, tr('暂无证据, 等交付')),
+        section(tr('验收标准'), detail.criteria, tr('验收标准还没写清')),
+        section(tr('未决项'), detail.unresolved, tr('无未决项')),
+        section(tr('尝试记录'), detail.attempts, tr('暂无尝试记录')),
+      ],
+    );
+  }
+
   void _toast(String message) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
@@ -539,13 +612,52 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
               overflow: TextOverflow.ellipsis,
             ),
             if (column == 'review') ...<Widget>[
+              const SizedBox(height: AppSpacing.sm),
+              // 验收区一卡看清: 谁验收 / 交付版本 / 清单缺什么。
+              // 缺项或清单未知 (旧 Hub) 时一键通过禁用 (服务端
+              // 422 仍兜底), 退回永远可用: 不齐正该退回。
+              Text(
+                trf('验收人 {0}', <Object?>[
+                  (item.reviewer == null || item.reviewer!.isEmpty)
+                      ? tr('还没定验收人')
+                      : item.reviewer,
+                ]),
+                style: theme.textTheme.bodySmall,
+              ),
+              if (item.conclusionHead.trim().isNotEmpty)
+                Text(
+                  trf('交付版本 {0}', <Object?>[
+                    item.conclusionHead.trim().length > 12
+                        ? item.conclusionHead.trim().substring(0, 12)
+                        : item.conclusionHead.trim(),
+                  ]),
+                  style: theme.textTheme.bodySmall,
+                ),
+              if (!item.checklistKnown)
+                Text(
+                  tr('清单未知, 点看证据核过再通过'),
+                  key: Key('home-checklist-unknown-${item.taskId}'),
+                  style: theme.textTheme.bodySmall,
+                )
+              else if (item.checklistMissing!.isNotEmpty)
+                Text(
+                  trf('清单还缺: {0}', <Object?>[
+                    item.checklistMissing!
+                        .map(homeChecklistLabel)
+                        .join(listSeparator),
+                  ]),
+                  key: Key('home-checklist-missing-${item.taskId}'),
+                  style: theme.textTheme.bodySmall,
+                ),
               const SizedBox(height: AppSpacing.md),
               Row(
                 children: <Widget>[
                   Expanded(
                     child: FilledButton(
                       key: Key('home-accept-${item.taskId}'),
-                      onPressed: busy ? null : () => _review(item, true),
+                      onPressed: (busy || !item.canAccept)
+                          ? null
+                          : () => _review(item, true),
                       child: Text(tr('一键通过')),
                     ),
                   ),
@@ -558,6 +670,11 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
                     ),
                   ),
                 ],
+              ),
+              TextButton(
+                key: Key('home-detail-open-${item.taskId}'),
+                onPressed: busy ? null : () => _openDetail(item),
+                child: Text(tr('看证据')),
               ),
             ],
           ],
