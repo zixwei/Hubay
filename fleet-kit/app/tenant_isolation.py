@@ -499,7 +499,9 @@ ROUTES_WITHOUT_AUTH_DEPENDENCY = frozenset({
     # signature (+ one-time exchange code); callback by txn
     # cookie + one-time state; pending/approve check the
     # tenant_admin session in-handler (_login_owner), so none
-    # carry an auth dependency.
+    # carry an auth dependency. All 7 stay allowlisted: the
+    # architecture pin checks dependant dependencies statically
+    # and cannot see in-handler/pre-auth checks.
     ("GET", "/auth/login/providers"),
     ("POST", "/auth/login/challenge"),
     ("POST", "/auth/login/{provider}/start"),
