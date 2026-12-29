@@ -324,7 +324,7 @@ List<ConnectableAgentDef> get connectableAgentCatalog =>
         tr('如实标注: 连接码 redeem 的产品是自报的, Hub 没有握手') +
         tr('验证 redeem 者真是你的 Muse 本体; Muse 里的历史会话/') +
         tr('任务还没有同步进 Hubay, 会话恢复与权限审计也未接, ') +
-        tr('补齐并真机验证前不称已适配本体。连接码 15 分钟内有效, ') +
+        tr('补齐并真机验证前不称已适配本体。连接码 60 分钟内有效, ') +
         tr('只能用一次; 钥匙只存它自己的 state 文件, 不要发到聊天') +
         tr('或日志。详细步骤见 docs/muse-connect.md。'),
   ),

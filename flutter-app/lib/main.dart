@@ -3975,7 +3975,7 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(tr('15 分钟内有效, 只能用一次。它照指令领自己的钥匙连进来, 连上后自动显示它的名字。')),
+                Text(tr('60 分钟内有效, 只能用一次。它照指令领自己的钥匙连进来, 连上后自动显示它的名字。')),
                 const SizedBox(height: AppSpacing.sm),
                 SelectableText(instructionPack),
               ],

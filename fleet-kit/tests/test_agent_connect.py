@@ -28,7 +28,7 @@ def test_inbox_reads_task_messages(monkeypatch, capsys):
 
     def fake_request(method, path, body=None, hub=None, key=None):
         calls.append((method, path))
-        if path == "/tasks":
+        if path.startswith("/tasks?"):
             return 200, [
                 {"task_id": "t1", "agent_id": "xuse", "status": "submitted",
                  "title": "ping"},
@@ -64,7 +64,7 @@ def test_inbox_message_fetch_failure_surfaces(monkeypatch, capsys):
     mod.AGENT_ID = "xuse"
 
     def fake_request(method, path, body=None, hub=None, key=None):
-        if path == "/tasks":
+        if path.startswith("/tasks?"):
             return 200, [{"task_id": "t1", "agent_id": "xuse",
                           "status": "working", "title": "ping"}]
         if path == "/group-chats":
@@ -100,7 +100,7 @@ class _FakeHub:
                 "payload": {"text": body["body"]},
             }]
             return 200, task
-        if method == "GET" and path == "/tasks":
+        if method == "GET" and path.startswith("/tasks?"):
             return 200, [dict(t) for t in self.tasks]
         if method == "GET" and path == "/group-chats":
             return 200, []
@@ -856,7 +856,7 @@ def test_request_truncated_json_retries_then_gives_up(monkeypatch):
     calls = _opener_seq(mod, monkeypatch, [_FakeResp(b'{"ok": tr')])
     status, data = mod.request("GET", "/tasks")
     assert status == 0 and "detail" in data
-    assert calls["n"] == 3  # 有界重试, 不崩不无限
+    assert calls["n"] == 6  # 有界重试 (1+5), 不崩不无限
 
 
 def test_request_truncated_json_post_no_retry_no_crash(monkeypatch):
@@ -943,7 +943,7 @@ def _fake_hub(calls, heartbeat_status=200, tasks_status=200):
         if path == "/agents/xuse/heartbeat":
             return heartbeat_status, ({} if heartbeat_status == 200
                                       else {"detail": "boom"})
-        if path == "/tasks":
+        if path.startswith("/tasks?"):
             return tasks_status, ([{"task_id": "t1", "agent_id": "xuse",
                                     "status": "submitted"}]
                                   if tasks_status == 200
@@ -971,7 +971,7 @@ def test_redeem_auto_heartbeat_and_inbox_self_check(monkeypatch, capsys,
     paths = [(m, p) for m, p, _k in calls]
     assert paths == [("POST", "/connect/redeem"),
                      ("POST", "/agents/xuse/heartbeat"),
-                     ("GET", "/tasks"), ("GET", "/group-chats")]
+                     ("GET", "/tasks?limit=10"), ("GET", "/group-chats")]
     # 自检用新领的钥匙, 不是环境/旧身份。
     assert calls[1][2] == "oct_secret"
     saved = json.loads(state.read_text())
@@ -1087,7 +1087,7 @@ def test_redeem_self_check_degraded_200_not_reported_readable(
                              "agent_key": "oct_secret"}
             if path == "/agents/xuse/heartbeat":
                 return 200, {}
-            if path == "/tasks":
+            if path.startswith("/tasks?"):
                 return 200, _tasks
             if path == "/group-chats":
                 return 200, _chats
@@ -1307,3 +1307,50 @@ def test_request_etag_cache_sends_inm_and_replays_304(monkeypatch):
     assert (status, payload) == (200, {"v": 1})
     assert "If-none-match" not in seen[2]
     assert all("key-a" not in str(k) for k in mod._ETAG_CACHE)
+
+
+def test_request_incomplete_read_retries_beyond_old_budget(monkeypatch):
+    # 2026-12-29 现网: /tasks 约 75% 尝试 IncompleteRead, 旧 3 尝试
+    # 全败常见。4 次截断后第 5 次成功必须能读通。
+    import http.client
+    mod = _load()
+    outcomes = [http.client.IncompleteRead(b"x" * 3307, 3823)] * 4
+    outcomes.append(_FakeResp(b'{"ok": true}'))
+    calls = _opener_seq(mod, monkeypatch, outcomes)
+    status, data = mod.request("GET", "/tasks")
+    assert (status, data) == (200, {"ok": True})
+    assert calls["n"] == 5
+
+
+def test_fetch_tasks_paged_small_pages_ascending(monkeypatch):
+    mod = _load()
+    # 25 rows newest-first pages of 10, each page ascending.
+    rows = [{"task_id": f"t{i:02d}"} for i in range(25)]
+    pages = {None: rows[15:], "t15": rows[5:15], "t05": rows[:5]}
+    seen_paths = []
+
+    def fake_request(method, path, body=None, hub=None, key=None):
+        seen_paths.append(path)
+        cursor = None
+        if "before_task_id=" in path:
+            cursor = path.split("before_task_id=")[1]
+        return 200, list(pages[cursor])
+
+    monkeypatch.setattr(mod, "request", fake_request)
+    status, tasks = mod._fetch_tasks_paged()
+    assert status == 200
+    assert [t["task_id"] for t in tasks] == [r["task_id"] for r in rows]
+    assert seen_paths == [
+        "/tasks?limit=10",
+        "/tasks?limit=10&before_task_id=t15",
+        "/tasks?limit=10&before_task_id=t05",
+    ]
+
+
+def test_fetch_tasks_paged_propagates_failure(monkeypatch):
+    mod = _load()
+    monkeypatch.setattr(
+        mod, "request",
+        lambda *a, **kw: (0, {"detail": "cannot reach Hub"}))
+    status, payload = mod._fetch_tasks_paged()
+    assert status == 0 and "detail" in payload

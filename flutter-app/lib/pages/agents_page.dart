@@ -244,6 +244,29 @@ class AgentSortSelector extends StatelessWidget {
 bool canCancelAgentConnection(Agent agent) =>
     agent.status.toLowerCase() == 'pending';
 
+/// 是否可重发连接码: 只有 Active (轮换 key) / Unconnected
+/// (取消连接后重连) 生成的码兑换得通。Pending/Suspended 生成
+/// 端回 409 agent_not_approved, 菜单隐藏、批量跳过, 不先吊旧
+/// key/码再失败。
+bool canResendConnectCode(Agent agent) {
+  final String status = agent.status.toLowerCase();
+  return status == 'active' || status == 'unconnected';
+}
+
+/// 连接码到期提示: 按 Hub 回的 expires_at 显示本地到期时刻;
+/// 解析不了回退 60 分钟口径。
+String connectCodeExpiryHint(Map<String, dynamic> res) {
+  final DateTime? expires =
+      DateTime.tryParse((res['expires_at'] ?? '').toString())?.toLocal();
+  if (expires == null) {
+    return tr('60 分钟内有效, 只能用一次');
+  }
+  final String hh = expires.hour.toString().padLeft(2, '0');
+  final String mm = expires.minute.toString().padLeft(2, '0');
+  return trf('60 分钟内有效 (到 {0}:{1}), 只能用一次',
+      <Object?>[hh, mm]);
+}
+
 /// agent 卡右侧「取消连接」入口 (#j7xnag: 删六个点拖动手柄,
 /// 整卡仍可拖排序)。只给 Pending 卡; 点击走
 /// _cancelConnectionMember 二次确认, 后端作废旧码/待批准记录。
@@ -1507,6 +1530,11 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
 
   /// 重发连接码: 先吊旧 key/码再生成新码并复制完整指令包。
   Future<void> _resendConnectCode(Agent agent) async {
+    if (!canResendConnectCode(agent)) {
+      _snack(trf('{0} 当前状态 {1}, 先批准/重新连接后再重发连接码',
+          <Object?>[agent.displayName, agent.status]));
+      return;
+    }
     try {
       final ApiClient api = ref.read(apiClientProvider);
       try {
@@ -1518,6 +1546,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
         agentId: agent.agentId,
         name: agent.displayName,
         vendor: agent.product,
+        recoverPending: false,
       );
       final String code = (res['code'] ?? '').toString();
       if (code.isEmpty) throw StateError('empty code');
@@ -1532,8 +1561,41 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
               product: agent.product.isEmpty ? null : agent.product,
             );
       await Clipboard.setData(ClipboardData(text: pack));
-      _snack(
-          trf('新连接码已生成并复制, 发给 {0} 就行 (旧码已失效)', <Object?>[agent.displayName]));
+      // 只弹 toast 主人看不到码 (2026-12-29 真机反馈): 弹窗明文
+      // 显示指令包 + 到期提示, 可再复制; 已自动复制一份。
+      if (mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (BuildContext ctx) => AlertDialog(
+            title: Text(trf('把这段指令发给 {0}', <Object?>[agent.displayName])),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(trf('新连接码已生成并复制 (旧码已失效; {0})',
+                      <Object?>[connectCodeExpiryHint(res)])),
+                  const SizedBox(height: AppSpacing.sm),
+                  SelectableText(pack),
+                ],
+              ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: pack));
+                  if (ctx.mounted) Navigator.of(ctx).pop();
+                },
+                child: Text(tr('复制指令包')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: Text(tr('知道了')),
+              ),
+            ],
+          ),
+        );
+      }
       await _refresh();
     } catch (e) {
       _snack(e is ApiException
@@ -1721,9 +1783,18 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                 text: tr('催办: 请回报当前进度与卡点'),
                 idempotencyKey: 'nudge-${newDispatchKey()}');
           case 'code':
+            // Pending/Suspended 的码兑换必死: 跳过计失败, 不生成
+            // 死码也不吊旧码 (单成员菜单同样隐藏重发)。
+            if (!canResendConnectCode(a)) {
+              throw StateError('agent_not_approved: ${a.status}');
+            }
             final Map<String, dynamic> res = await api.createConnectCode(
-                agentId: a.agentId, name: a.displayName, vendor: a.product);
-            codePacks.add('${a.displayName}: ${res['code']}');
+                agentId: a.agentId,
+                name: a.displayName,
+                vendor: a.product,
+                recoverPending: false);
+            codePacks.add(
+                '${a.displayName}: ${res['code']} (${connectCodeExpiryHint(res)})');
         }
         done++;
       } catch (_) {
@@ -1769,7 +1840,8 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
         if (!_isConnected(agent))
           PopupMenuItem<String>(
               value: 'reconnect', child: Text(tr('去连接 / 重连'))),
-        PopupMenuItem<String>(value: 'code', child: Text(tr('重发连接码'))),
+        if (canResendConnectCode(agent))
+          PopupMenuItem<String>(value: 'code', child: Text(tr('重发连接码'))),
         PopupMenuItem<String>(value: 'nudge', child: Text(tr('催办'))),
         // #j7xnag: 连接中/待批准可取消连接 (后端作废旧码/待批准)。
         if (canCancelAgentConnection(agent))
@@ -4760,6 +4832,7 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
 
   /// 等候态自动确认: 生成码时刻 + 轮询定时器 + 确认/过期结果。
   DateTime? _codeGeneratedAt;
+  DateTime? _codeExpiresAt;
   Timer? _waitTimer;
   bool _waitPollInFlight = false;
   bool _waitConfirmed = false;
@@ -4920,6 +4993,8 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
                   vendor: widget.nativeProduct ?? widget.productPrefill ?? '',
                 );
         _nativeCode = res['code'] as String;
+        _codeExpiresAt =
+            DateTime.tryParse((res['expires_at'] ?? '').toString());
         final String? hubUrl =
             await ref.read(authStoreProvider).connectHubUrl(tunnel.url);
         return buildConnectString(hubUrl!, res['code'] as String);
@@ -4948,7 +5023,8 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
 
   /// 等候态自动确认: 连接码发出去后每 3 秒看一次成员列表, 它
   /// redeem 并 heartbeat 后 last_seen 刷新, 这里自动变已确认,
-  /// 主人不用关弹窗再去列表里找。15 分钟连接码过期就停并提示
+  /// 主人不用关弹窗再去列表里找。连接码过期 (60 分钟,
+  /// 按 Hub expires_at) 就停并提示
   /// 重新生成。本体产品由主人本人激活, 不轮询。轮询失败静默
   /// 等下一轮, 不拿一次失败当没连上。
   void _startWaitPoll() {
@@ -4956,8 +5032,9 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
     if (widget.nativeProduct != null) return;
     _waitTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
       if (!mounted || _waitPollInFlight || _codeGeneratedAt == null) return;
-      if (DateTime.now().toUtc().difference(_codeGeneratedAt!) >
-          const Duration(minutes: 15)) {
+      final DateTime deadline = _codeExpiresAt ??
+          _codeGeneratedAt!.add(const Duration(minutes: 60));
+      if (DateTime.now().toUtc().isAfter(deadline)) {
         _waitTimer?.cancel();
         if (mounted) setState(() => _waitExpired = true);
         return;
@@ -5105,10 +5182,10 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           Text(widget.nativeProduct != null
-                              ? trf('这串由你本人激活, 不要发给 {0} (15 分钟内有效, 只能用一次):',
+                              ? trf('这串由你本人激活, 不要发给 {0} (60 分钟内有效, 只能用一次):',
                                   <Object?>[widget.nativeProduct])
                               : tr(
-                                  '把下面整段指令发给它, 它照着做就能连上 (连接码 15 分钟内有效, 只能用一次):')),
+                                  '把下面整段指令发给它, 它照着做就能连上 (连接码 60 分钟内有效, 只能用一次):')),
                           const SizedBox(height: AppSpacing.xs),
                           SelectableText(widget.nativeProduct != null
                               ? _connectString!
@@ -5145,7 +5222,7 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
                                   ? trf('已确认连上: {0} 已在线, 可以关掉这个窗口了。',
                                       <Object?>[_name.text.trim()])
                                   : _waitExpired
-                                      ? tr('等了 15 分钟还没连上, 连接码已过期。重新生成一个再发给它。')
+                                      ? tr('等了 60 分钟还没连上, 连接码已过期。重新生成一个再发给它。')
                                       : tr('等它连上…它 redeem 后这里会自动确认, 不用你去列表里找。'),
                               style: theme.textTheme.bodySmall?.copyWith(
                                   color: _waitConfirmed

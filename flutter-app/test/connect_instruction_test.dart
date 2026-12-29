@@ -23,7 +23,7 @@ void main() {
     expect(pack, contains('heartbeat'));
     expect(pack, contains('watch --loop --ack'));
     expect(pack, contains('wake-register'));
-    expect(pack, contains('15 分钟'));
+    expect(pack, contains('60 分钟'));
     expect(pack, contains('只能用一次'));
     expect(pack, contains('不用重新 redeem'));
   });

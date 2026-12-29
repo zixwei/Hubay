@@ -594,25 +594,57 @@ class ApiClient {
         .toList();
   }
 
+  /// 连接码有效期 (分钟): Hub 上限 60。旧版不传 ttl 落到 Hub
+  /// 默认 15 分钟且界面不提示, 主人复制指令包后 agent 晚兑换
+  /// 就吃 401; 现在明传 60, 界面按 expires_at 显示到期。
+  static const int connectCodeTtlMinutes = 60;
+
   /// 一键连接码: 凭码的 agent 向 Hub 领自己的钥匙 (docs/tunnel-connect.md)。
+  ///
+  /// 预填成员是 Pending (建档案后首次连接) 时 Hub 生成端回 409
+  /// agent_not_approved: 先取消连接把档案转 Unconnected (保留
+  /// 档案, 作废旧码/待批准记录) 再重试生成一次, 首次连接不断。
+  /// Suspended 取消连接同样被 Hub 拒, 原样抛 409 明确 detail,
+  /// 不静默绕过重新批准。重发路径传 recoverPending=false 并在
+  /// UI 先做状态门, 不走这条恢复。
   Future<Map<String, dynamic>> createConnectCode({
     String agentId = '',
     String name = '',
     String vendor = '',
-  }) {
-    // 建成员幂等 (已建好的不会重复建), 链路抖动时自动重试,
-    // 不再把"请求超时"红字甩给用户手动点。
-    return post(
-      '/connect-codes',
-      data: <String, dynamic>{
-        'agent_id': agentId,
-        'name': name,
-        // 本体产品预填 vendor, redeem 落库 product, Hub 才能按
-        // 本体守卫 (禁 API 档冒充, 握手状态) 认它。
-        if (vendor.isNotEmpty) 'vendor': vendor,
-      },
-      retryable: true,
-    );
+    bool recoverPending = true,
+  }) async {
+    Future<Map<String, dynamic>> mint() => post(
+          '/connect-codes',
+          data: <String, dynamic>{
+            'agent_id': agentId,
+            'name': name,
+            // 本体产品预填 vendor, redeem 落库 product, Hub 才能按
+            // 本体守卫 (禁 API 档冒充, 握手状态) 认它。
+            if (vendor.isNotEmpty) 'vendor': vendor,
+            'ttl_minutes': connectCodeTtlMinutes,
+          },
+          // 建成员幂等 (已建好的不会重复建), 链路抖动时自动重试,
+          // 不再把"请求超时"红字甩给用户手动点。
+          retryable: true,
+        );
+    try {
+      return await mint();
+    } on ApiException catch (e) {
+      if (!recoverPending ||
+          agentId.isEmpty ||
+          e.statusCode != 409 ||
+          !e.message.startsWith('agent_not_approved')) {
+        rethrow;
+      }
+      try {
+        await cancelAgentConnection(agentId);
+      } on ApiException {
+        // Suspended 等不可取消状态: 抛回生成端的明确 detail,
+        // 不让取消连接的 agent_not_connecting 盖掉原因。
+        throw e;
+      }
+      return mint();
+    }
   }
 
   /// 密钥库 (docs/secret-vault.md): 管理端只见名字与授权名单,
@@ -832,8 +864,7 @@ class ApiClient {
 
   /// 归档成员: Hub 无成员归档端点, 服务端=suspend; 本地隐藏/恢复
   /// 由客户端归档集管, 取消归档不自动 approve。
-  Future<Agent> archiveAgentMember(String agentId) =>
-      suspendAgent(agentId);
+  Future<Agent> archiveAgentMember(String agentId) => suspendAgent(agentId);
 
   /// 非 active 重连第一步: Pending 先 approve, 被拦改走连接码。
   Future<Agent> reconnectAgent(String agentId) => approveAgent(agentId);
@@ -901,8 +932,7 @@ class ApiClient {
   }) async {
     try {
       try {
-        await post(
-            '/tasks/${_enc(taskId)}/messages/${_enc(messageId)}/delete',
+        await post('/tasks/${_enc(taskId)}/messages/${_enc(messageId)}/delete',
             data: <String, dynamic>{});
       } on ApiException catch (e) {
         if (e.statusCode != 404 && e.statusCode != 405) rethrow;
@@ -1111,15 +1141,13 @@ class ApiClient {
   }
 
   Future<TaskItem> copyTask(String id) async {
-    final Map<String, dynamic> data =
-        await post('/tasks/${_enc(id)}/copy');
+    final Map<String, dynamic> data = await post('/tasks/${_enc(id)}/copy');
     requestBadgeRefresh();
     return TaskItem.fromJson(data);
   }
 
   Future<TaskItem> retryTask(String id) async {
-    final Map<String, dynamic> data =
-        await post('/tasks/${_enc(id)}/retry');
+    final Map<String, dynamic> data = await post('/tasks/${_enc(id)}/retry');
     requestBadgeRefresh();
     return TaskItem.fromJson(data);
   }
@@ -1230,7 +1258,7 @@ class ApiClient {
     final Map<String, dynamic> data =
         await get('/files', queryParameters: <String, dynamic>{
       if (projectId != null && projectId.isNotEmpty) 'project_id': projectId,
-        });
+    });
     return SharedFilesSnapshot.fromJson(data);
   }
 
@@ -2337,8 +2365,7 @@ class ApiClient {
       '/tasks/${_enc(taskId)}/assign',
       data: <String, dynamic>{
         'agent_id': agentId,
-        if (reason != null && reason.trim().isNotEmpty)
-          'reason': reason.trim(),
+        if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
       },
     );
     requestBadgeRefresh();

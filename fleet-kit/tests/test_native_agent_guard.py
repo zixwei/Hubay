@@ -211,16 +211,13 @@ def test_ui_owner_activation_flow_requires_approval_before_reconnect(hub):
                  json={"agent_id": "grok-live", "name": "Grok Bot",
                        "capabilities": ["execute"]})
     assert r.status_code == 200, r.text
+    # Minting for the Pending member is refused up front (409,
+    # clear detail) instead of issuing a code whose redeem dies.
     code = hub.post("/connect-codes", headers=ADMIN, json={
         "agent_id": "grok-live", "name": "Grok Bot",
         "vendor": "Grok Bot"})
-    assert code.status_code == 200, code.text
-    redeem = hub.post("/connect/redeem", json={
-        "code": code.json()["code"], "display_name": "Grok Bot",
-        "product": "Grok Bot"})
-    unknown = hub.post("/connect/redeem", json={"code": "not-a-real-code"})
-    assert redeem.status_code == unknown.status_code == 401
-    assert redeem.json()["detail"] == unknown.json()["detail"]
+    assert code.status_code == 409, code.text
+    assert code.json()["detail"].startswith("agent_not_approved")
     pending = {a["agent_id"]: a
                for a in hub.get("/agents", headers=ADMIN).json()}["grok-live"]
     assert pending["status"] == "Pending" and pending["product"] == ""

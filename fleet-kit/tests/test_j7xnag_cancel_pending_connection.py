@@ -67,7 +67,17 @@ def _agent(client, agent_id, headers=TENANT):
 
 def test_cancel_pending_invalidates_code_and_approval_then_reconnects(client):
     _register_pending(client)
-    old_code = _issue(client, "deepseek-harness")
+    # Legacy unused code row (minted before the 2026-12-29 mint-time
+    # Pending gate): seed directly, the API now refuses to mint for
+    # a Pending member.
+    from datetime import datetime, timedelta, timezone
+    from app import storage as _db
+    _now = datetime.now(timezone.utc)
+    old_code = "legacy-pending-code"
+    _db.create_connect_code(
+        hash_key(old_code), "tenant-a", "deepseek-harness",
+        "deepseek-harness", "DeepSeek", [],
+        (_now + timedelta(minutes=60)).isoformat(), _now.isoformat())
 
     pending = client.post("/approvals", headers=TENANT, json={
         "operation": "agent.admit", "target": "deepseek-harness",
