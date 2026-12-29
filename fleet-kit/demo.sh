@@ -29,7 +29,7 @@ export AI_FLEET_DB="sqlite:///${DB_PATH}"
 
 # CI installs dependencies itself and sets FLEET_SKIP_PIP=1.
 if [[ "${FLEET_SKIP_PIP:-0}" != "1" ]]; then
-  python3 -m pip install --user -q -r requirements.txt
+  python3 -m pip install --user -q --require-hashes -r requirements.lock
 fi
 
 HUB_LOG="${ROOT}/.demo-hub.log"

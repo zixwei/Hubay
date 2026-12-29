@@ -37,8 +37,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
-      - name: Install dependencies
-        run: python -m pip install -r requirements.txt
+      - name: Install dependencies (hashed lock, G4)
+        run: python -m pip install --require-hashes -r requirements-dev.lock
       - name: Unit tests
         run: python -m pytest tests/ -q
       - name: Root taskflow tests
@@ -96,12 +96,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
-      - name: Install dependencies
-        run: python -m pip install -r requirements.txt
-      - name: Install coverage tool (CI only)
-        # G8: pytest-cov 只装 CI, 不进 requirements.txt, 免得进内嵌
-        # Hub 载荷 (载荷排除逻辑只排除 pytest, 见 G4)。
-        run: python -m pip install "pytest-cov==7.1.0"
+      - name: Install dependencies (hashed lock, G4)
+        # pytest/pytest-cov 在 requirements-dev.lock (G4 拆分), 不进
+        # 生产 requirements.lock / 内嵌 Hub 载荷。
+        run: python -m pip install --require-hashes -r requirements-dev.lock
       - name: Unit tests with coverage (report only, no gate)
         # G8: 只出覆盖率报告不设门 (无 --cov-fail-under), 基线出来
         # 再议门槛 (docs/testing.md)。范围 fleet-kit/app; 根目录

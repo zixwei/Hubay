@@ -78,7 +78,7 @@ python3 scripts/agent_connect.py skills-install <slug>   # 写 ~/workspace/custo
 
 ```bash
 cd fleet-kit
-python3 -m pip install --user -r requirements.txt
+python3 -m pip install --user --require-hashes -r requirements-dev.lock
 python3 -m pytest tests/ -q
 ```
 

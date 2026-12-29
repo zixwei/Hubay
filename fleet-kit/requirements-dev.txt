@@ -1,0 +1,11 @@
+# Test-only direct dependencies on top of production (G4).
+# Full transitive lock with hashes: requirements-dev.lock -- CI installs
+# that with `pip install --require-hashes -r requirements-dev.lock`.
+# Regenerate after changing a pin (constrain to the production lock so
+# shared packages keep identical versions):
+#   uv pip compile --universal --generate-hashes --python-version 3.12 \
+#     -c fleet-kit/requirements.lock \
+#     fleet-kit/requirements-dev.txt -o fleet-kit/requirements-dev.lock
+-r requirements.txt
+pytest==9.2.0
+pytest-cov==7.1.0

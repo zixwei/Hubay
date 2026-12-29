@@ -2,4 +2,10 @@
 # Install only on a Hub host where the owner explicitly enables
 # AI_FLEET_CODEX_RUNNER_ENABLED and has signed in to Codex.
 # Published SDK builds include the pinned Codex CLI runtime dependency.
+# Install the hashed lock instead (G4):
+#   pip install --require-hashes -r fleet-kit/requirements-codex.lock
+# Regenerate (constrained to the production lock):
+#   uv pip compile --universal --generate-hashes --python-version 3.12 \
+#     -c fleet-kit/requirements.lock \
+#     fleet-kit/requirements-codex.txt -o fleet-kit/requirements-codex.lock
 openai-codex==0.178.0

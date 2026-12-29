@@ -218,8 +218,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Build embedded Hub payload
-        # 内置 Hub: CPython 3.12.10 embeddable (SHA-256 固定) + requirements.txt
-        # 的 wheel (不含 pytest; 含 mcp, 内嵌 MCP 门面用) + fleet-kit 代码 + octopus/, 放进
+        # 内置 Hub: CPython 3.12.10 embeddable (SHA-256 固定) + requirements.lock
+        # 的 wheel (--require-hashes 校验, G4; 不含 pytest/pytest-cov; 含 mcp, 内嵌 MCP 门面用) + fleet-kit 代码 + octopus/, 放进
         # Release\hub, 下面的 windows-client 产物和安装器都带上它。
         shell: pwsh
         run: ./flutter-app/windows/build_hub_payload.ps1 -OutDir flutter-app/build/windows/x64/runner/Release/hub
