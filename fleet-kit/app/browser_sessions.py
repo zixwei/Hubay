@@ -582,6 +582,7 @@ COOKIE_WRITE_MATRIX = frozenset({
     ("DELETE", "/skills/{slug}/install"),
     ("POST", "/skills/{slug}/install"),
     ("DELETE", "/tenants/me"),
+    ("POST", "/tenant-key/rotate"),
     ("POST", "/tasks"),
     ("POST", "/tasks/batch"),
     ("POST", "/tasks/batch-archive"),
@@ -621,6 +622,7 @@ CREDENTIAL_MINT_WRITES = frozenset({
     ("POST", "/connect-codes"),
     ("POST", "/secrets"),
     ("POST", "/secrets/rotate"),
+    ("POST", "/tenant-key/rotate"),
     ("POST", "/agents/{agent_id}/approve"),
 })
 
