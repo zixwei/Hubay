@@ -581,6 +581,7 @@ COOKIE_WRITE_MATRIX = frozenset({
     ("POST", "/skills/refresh"),
     ("DELETE", "/skills/{slug}/install"),
     ("POST", "/skills/{slug}/install"),
+    ("DELETE", "/tenants/me"),
     ("POST", "/tasks"),
     ("POST", "/tasks/batch"),
     ("POST", "/tasks/batch-archive"),
