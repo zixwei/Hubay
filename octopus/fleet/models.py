@@ -16,27 +16,27 @@ class AgentStatus(str, Enum):
 
 class TaskStatus(str, Enum):
     # The nine task-card states (RULES G-05), English enum + Chinese label.
-    OPEN = "open"                          # 待领
+    OPEN = "open"                          # 等人接
     PENDING_HANDOFF = "pending_handoff"    # 待接手 (designated next holder only)
-    CLAIMED = "claimed"                    # 已领
+    CLAIMED = "claimed"                    # 已有人接
     IN_PROGRESS = "in_progress"
     BLOCKED = "blocked"                    # 卡住
-    IN_REVIEW = "in_review"                # 待审
+    IN_REVIEW = "in_review"                # 等验收
     DONE = "done"                          # 完成
-    SUSPENDED = "suspended"                # 挂起
-    VOID = "void"                          # 作废
+    SUSPENDED = "suspended"                # 先放一放
+    VOID = "void"                          # 已取消
 
 
 TASK_STATUS_LABELS = {
-    TaskStatus.OPEN: "待领",
+    TaskStatus.OPEN: "等人接",
     TaskStatus.PENDING_HANDOFF: "待接手",
-    TaskStatus.CLAIMED: "已领",
+    TaskStatus.CLAIMED: "已有人接",
     TaskStatus.IN_PROGRESS: "进行中",
     TaskStatus.BLOCKED: "卡住",
-    TaskStatus.IN_REVIEW: "待审",
+    TaskStatus.IN_REVIEW: "等验收",
     TaskStatus.DONE: "完成",
-    TaskStatus.SUSPENDED: "挂起",
-    TaskStatus.VOID: "作废",
+    TaskStatus.SUSPENDED: "先放一放",
+    TaskStatus.VOID: "已取消",
 }
 
 # Legacy status migration (old Hub / board vocabularies -> nine states).
@@ -62,6 +62,13 @@ LEGACY_STATUS_MAP = {
     "完成": TaskStatus.DONE,
     "挂起": TaskStatus.SUSPENDED,
     "作废": TaskStatus.VOID,
+    # Current user-facing labels read back too (old labels above stay
+    # for boards written before the wording change).
+    "等人接": TaskStatus.OPEN,
+    "已有人接": TaskStatus.CLAIMED,
+    "等验收": TaskStatus.IN_REVIEW,
+    "先放一放": TaskStatus.SUSPENDED,
+    "已取消": TaskStatus.VOID,
 }
 
 

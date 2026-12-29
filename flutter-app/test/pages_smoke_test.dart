@@ -1444,15 +1444,15 @@ void main() {
         <String, dynamic>{'tasks': <dynamic>[]});
     expect(empty.tasks, isEmpty);
     expect(fleetHeartbeatLabel('lost'), '失联');
-    expect(fleetTaskStatusLabel('in_review'), '待审');
+    expect(fleetTaskStatusLabel('in_review'), '等验收');
     expect(fleetTaskStatusLabel('pending_handoff'), '待接手');
-    expect(fleetTaskStatusLabel('open'), '待领');
-    expect(fleetTaskStatusLabel('claimed'), '已领');
+    expect(fleetTaskStatusLabel('open'), '等人接');
+    expect(fleetTaskStatusLabel('claimed'), '已有人接');
     expect(fleetTaskStatusLabel('in_progress'), '进行中');
     expect(fleetTaskStatusLabel('blocked'), '卡住');
     expect(fleetTaskStatusLabel('done'), '完成');
-    expect(fleetTaskStatusLabel('suspended'), '挂起');
-    expect(fleetTaskStatusLabel('void'), '作废');
+    expect(fleetTaskStatusLabel('suspended'), '先放一放');
+    expect(fleetTaskStatusLabel('void'), '已取消');
     final DateTime now = DateTime.utc(2026, 12, 11, 8, 0);
     expect(fleetLeaseText(null, now: now), '无租约');
     expect(fleetLeaseText(now.subtract(const Duration(minutes: 1)), now: now),

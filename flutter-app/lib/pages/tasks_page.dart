@@ -933,7 +933,7 @@ class _TasksPageState extends ConsumerState<TasksPage> {
                 value: assignee,
                 decoration: const InputDecoration(),
                 items: [
-                  DropdownMenuItem<String?>(value: null, child: Text(tr('待领池'))),
+                  DropdownMenuItem<String?>(value: null, child: Text(tr('等人接的任务'))),
                   for (final m in members)
                     DropdownMenuItem<String?>(
                         value: m,

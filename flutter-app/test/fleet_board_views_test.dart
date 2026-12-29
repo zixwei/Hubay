@@ -471,9 +471,9 @@ void main() {
       expect(board.fieldState('claimable'), FleetFieldState.missing);
       await tester
           .pumpWidget(wrapPane(board, initialView: FleetBoardView.claimable));
-      expect(find.textContaining('待领 ?'), findsOneWidget);
+      expect(find.textContaining('等人接 ?'), findsOneWidget);
       expect(find.textContaining('待主人决定 ?'), findsWidgets);
-      expect(find.textContaining('可领状态未知 (Hub 版本过旧)'), findsOneWidget);
+      expect(find.textContaining('能不能接还不知道 (Hub 版本过旧)'), findsOneWidget);
       expect(find.text('卡 T-1'), findsOneWidget);
       expect(find.textContaining('未回 未知'), findsOneWidget);
     });
@@ -722,10 +722,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       for (final String label in <String>[
-        '待领 1',
+        '等人接 1',
         '进行中 1',
         '待接手 1',
-        '待审 1',
+        '等验收 1',
         '待主人决定 1',
       ]) {
         expect(find.text(label), findsWidgets, reason: label);
@@ -988,7 +988,7 @@ void main() {
       ));
       // 待接手/待审徽标数字加 stale 点 (派生兜底)。
       expect(find.textContaining('待接手 1•'), findsOneWidget);
-      expect(find.textContaining('待审 1•'), findsOneWidget);
+      expect(find.textContaining('等验收 1•'), findsOneWidget);
       // heartbeats 区与 action_cards 区 stale 点真渲染。
       expect(find.byKey(const ValueKey<String>('fleet-stale-heartbeats')),
           findsOneWidget);
