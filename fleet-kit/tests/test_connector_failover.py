@@ -218,3 +218,105 @@ def test_same_provider_cross_pool_exception_registry():
     same = conn("dst", provider="openai", pool="pool-z")
     assert decide(candidates=[same])["reason_code"] == \
         "no_official_connection"
+
+
+def test_evidence_degraded_shapes_fail_closed():
+    import math
+    for mutate in (
+            lambda e: e.update(verified_at=math.nan),
+            lambda e: e.update(expires_at=math.inf),
+            lambda e: e.update(issued_at=True),
+            lambda e: e.update(issued_at=NOW + 10),
+            lambda e: e.update(equivalence_labels="chat"),
+            lambda e: e.update(equivalence_labels=[1]),
+            lambda e: e.update(account_pool_id="pool-other"),
+            lambda e: e.update(evidence_id=123)):
+        bad = ev("dst"); mutate(bad)
+        assert decide(candidates=[conn("dst", evidence=bad)])[
+            "reason_code"] == "evidence_invalid", bad
+    # source pool mismatch also invalid
+    src = conn("src", provider="openai", pool="pool-a",
+               evidence=ev("src", "openai", "pool-x"))
+    assert decide(source=src)["reason_code"] == "evidence_invalid"
+
+
+def test_nonobject_crash_matrix():
+    import math
+    sig = {"signal_class": "rate_limited"}
+    for kw in ({"retry_after_seconds": math.nan},
+               {"retry_after_seconds": "30"},
+               {"retry_after_seconds": True}):
+        out = decide(signal=sig, **kw)
+        assert out["reason_code"] == "backoff_rate_limited"
+        assert out["backoff_seconds"] == cf.RETRY_AFTER_CAP_SECONDS
+    assert decide(candidates=["x", None, 1])[
+        "reason_code"] == "no_official_connection"
+    assert decide(candidates="nope")[
+        "reason_code"] == "no_official_connection"
+    assert cf.decide(signal=None, source=None, candidates=None,
+                     now=NOW)["reason_code"] == \
+        "unknown_signal_no_switch"
+    mixed = [conn("a", priority="high"), conn("b", priority=1),
+             conn("c", priority=None)]
+    assert decide(candidates=mixed)["would_switch_to"] == "b"
+    int_labels = conn("dst", evidence=ev("dst", labels=(1,)))
+    assert decide(candidates=[int_labels])[
+        "reason_code"] == "evidence_invalid"
+    detail = cf.audit_detail(signal=None, decision=None, source=None,
+                             agent_id="a", attempt_seq="x",
+                             coalesced_count="3")
+    assert detail["coalesced_count"] == 0
+    assert detail["exclusion_summary"] is None
+    assert cf.reconcile_orphans([("a",)], [None], now=NOW) == []
+    assert cf._snapshot_hash(["x", {"evidence": {"equivalence_labels": 1}}])
+
+
+def test_canonical_provider():
+    assert cf.canonical_provider("OpenAI") == "openai"
+    assert cf.canonical_provider(" open-ai API ") == "openai"
+    assert cf.canonical_provider("Claude") == "anthropic"
+    assert cf.canonical_provider("ANTHROPIC") == "anthropic"
+    for bad in ("gemini", "", None, 123, "openai-compat-proxy"):
+        assert cf.canonical_provider(bad) is None
+    assert cf.classify("OpenAI", 429)["signal_class"] == "rate_limited"
+
+
+def test_wiring_classify_only_typed_transport(monkeypatch):
+    import io
+    import json as _json
+    import urllib.error
+    from app import api_adapter, observability
+    seen = []
+    monkeypatch.setenv("OCTOPUS_FAILOVER_OBSERVE", "1")
+    monkeypatch.setattr(observability, "record",
+                        lambda *a: seen.append(a))
+    adapter = {"provider": "OpenAI"}
+    # codeless shape errors -> unknown, never connection_failure
+    for exc in (ValueError("empty content"),
+                ValueError("provider response too large"),
+                KeyError("shape")):
+        api_adapter._failover_observe("t1", "a1", adapter, exc)
+        assert seen[-1][3]["signal_class"] == "unknown"
+        assert seen[-1][3]["observe_mode"] == "classify_only"
+        assert seen[-1][3]["exclusion_summary"] is None
+        assert seen[-1][3]["to_connection_id"] is None
+    # typed transport
+    api_adapter._failover_observe(
+        "t1", "a1", adapter,
+        urllib.error.URLError(ConnectionRefusedError()))
+    assert seen[-1][3]["signal_class"] == "connection_failure"
+    api_adapter._failover_observe("t1", "a1", adapter, TimeoutError())
+    assert seen[-1][3]["signal_class"] == "connection_failure"
+    # HTTP 429 + Retry-After parsed and capped in audit
+    err = urllib.error.HTTPError(
+        "https://x.invalid", 429, "slow", {"Retry-After": "999999"},
+        io.BytesIO(_json.dumps(
+            {"error": {"code": "rate_limit_exceeded"}}).encode()))
+    api_adapter._failover_observe("t1", "a1", adapter, err)
+    assert seen[-1][3]["signal_class"] == "rate_limited"
+    assert seen[-1][3]["backoff_seconds"] == cf.RETRY_AFTER_CAP_SECONDS
+    # default off: no record
+    monkeypatch.delenv("OCTOPUS_FAILOVER_OBSERVE")
+    n = len(seen)
+    api_adapter._failover_observe("t1", "a1", adapter, TimeoutError())
+    assert len(seen) == n

@@ -12,6 +12,8 @@ participate, unknown signals never switch.
 """
 import hashlib
 import json
+import math
+import re
 
 TABLE_VERSION = "failover-table-v1"
 POLICY_VERSION = "failover-policy-v1"
@@ -73,6 +75,33 @@ SAME_PROVIDER_EXCEPTION_REGISTRY = ()
 
 _INTERNAL_PREFIX = "connector_failover:"
 
+_PROVIDER_ALIASES = {
+    "openai": "openai", "openaiapi": "openai",
+    "anthropic": "anthropic", "anthropicapi": "anthropic",
+    "claude": "anthropic", "claudeapi": "anthropic",
+}
+
+
+def canonical_provider(provider):
+    """Free-text provider -> frozen canonical, else None (unknown).
+    Case/space/separator-insensitive; unregistered never triggers."""
+    if not isinstance(provider, str):
+        return None
+    key = re.sub(r"[^a-z0-9]", "", provider.strip().lower())
+    return _PROVIDER_ALIASES.get(key)
+
+
+def _finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    out = float(value)
+    return out if math.isfinite(out) else None
+
+
+def _safe_int(value, default=0):
+    num = _finite_number(value)
+    return default if num is None else int(num)
+
 
 def _structured_value(body, path):
     cur = body
@@ -102,8 +131,8 @@ def classify(provider_canonical, http_status=None, body=None,
                     "conflict": False, "table_version": TABLE_VERSION}
         return {"signal_class": "unknown", "conflict": False,
                 "table_version": TABLE_VERSION}
-    if not isinstance(provider_canonical, str) \
-            or provider_canonical not in _CLASS_TABLE:
+    provider_canonical = canonical_provider(provider_canonical)
+    if provider_canonical is None:
         return {"signal_class": "unknown", "conflict": False,
                 "table_version": TABLE_VERSION}
     if isinstance(http_status, bool) or not isinstance(http_status, int):
@@ -141,44 +170,71 @@ _AUTH_KINDS = ("oauth", "official_api_key", "official_mcp")
 
 
 def evidence_valid(evidence, *, tenant_id, connection_id,
-                   provider_canonical, now):
-    """Shape + TTL + binding check. now/verified/expires are epoch
-    seconds (floats). Missing anything is invalid."""
+                   provider_canonical, now, account_pool_id=None):
+    """Shape + TTL + binding check. now/issued/verified/expires are
+    epoch seconds. Degraded shapes are invalid, never raise."""
     if not isinstance(evidence, dict):
         return False
+    now_num = _finite_number(now)
+    if now_num is None:
+        return False
     for field in _EVIDENCE_FIELDS:
-        if evidence.get(field) in (None, "", []):
+        if field in ("issued_at", "verified_at", "expires_at",
+                     "equivalence_labels"):
+            continue
+        value = evidence.get(field)
+        if not isinstance(value, str) or not value:
             return False
+    labels = evidence.get("equivalence_labels")
+    if not isinstance(labels, list) or not labels or any(
+            not isinstance(x, str) or not x for x in labels):
+        return False
     if evidence["tenant_id"] != tenant_id \
             or evidence["connection_id"] != connection_id \
-            or evidence["provider_canonical"] != provider_canonical:
+            or canonical_provider(evidence["provider_canonical"]) \
+            != canonical_provider(provider_canonical) \
+            or canonical_provider(provider_canonical) is None:
+        return False
+    if account_pool_id is not None \
+            and evidence["account_pool_id"] != account_pool_id:
         return False
     if evidence["auth_kind"] not in _AUTH_KINDS:
         return False
-    try:
-        verified = float(evidence["verified_at"])
-        expires = float(evidence["expires_at"])
-    except (TypeError, ValueError):
+    issued = _finite_number(evidence.get("issued_at"))
+    verified = _finite_number(evidence.get("verified_at"))
+    expires = _finite_number(evidence.get("expires_at"))
+    if issued is None or verified is None or expires is None:
         return False
-    if verified > now or expires <= now:
+    if not issued <= verified <= now_num < expires:
         return False
-    if expires - verified > EVIDENCE_MAX_TTL_DAYS * 86400 + 1:
+    cap = EVIDENCE_MAX_TTL_DAYS * 86400 + 1
+    if expires - verified > cap or expires - issued > cap:
         return False
     return True
 
 
 def _snapshot_hash(candidates):
-    rows = [{
-        "connection_id": c.get("connection_id"),
-        "provider_canonical": c.get("provider_canonical"),
-        "account_pool_id": c.get("account_pool_id"),
-        "auth_kind": (c.get("evidence") or {}).get("auth_kind"),
-        "status": c.get("status"),
-        "evidence_id": (c.get("evidence") or {}).get("evidence_id"),
-        "equivalence_labels": sorted(
-            (c.get("evidence") or {}).get("equivalence_labels") or []),
-    } for c in candidates]
-    blob = json.dumps(rows, sort_keys=True, separators=(",", ":"))
+    rows = []
+    for c in candidates if isinstance(candidates, list) else []:
+        if not isinstance(c, dict):
+            rows.append({"degraded": type(c).__name__})
+            continue
+        ev = c.get("evidence")
+        ev = ev if isinstance(ev, dict) else {}
+        labels = ev.get("equivalence_labels")
+        rows.append({
+            "connection_id": c.get("connection_id"),
+            "provider_canonical": c.get("provider_canonical"),
+            "account_pool_id": c.get("account_pool_id"),
+            "auth_kind": ev.get("auth_kind"),
+            "status": c.get("status"),
+            "evidence_id": ev.get("evidence_id"),
+            "equivalence_labels": sorted(labels) if isinstance(
+                labels, list) and all(
+                    isinstance(x, str) for x in labels) else [],
+        })
+    blob = json.dumps(rows, sort_keys=True, separators=(",", ":"),
+                      default=str)
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
@@ -188,6 +244,12 @@ def decide(*, signal, source, candidates, now, switches_in_window=0,
     """Would-be decision (observe). Returns dict with terminal
     reason_code, would_switch target or None, exclusion summary and
     audit detail. Never performs a switch."""
+    if not isinstance(signal, dict):
+        signal = {}
+    if not isinstance(source, dict):
+        source = {}
+    if not isinstance(candidates, list):
+        candidates = []
     excluded = {"trial": 0, "same_pool": 0, "same_canonical": 0,
                 "evidence_invalid": 0, "not_official": 0,
                 "not_equivalent": 0, "cross_tenant": 0}
@@ -209,26 +271,40 @@ def decide(*, signal, source, candidates, now, switches_in_window=0,
                    "connection_failure"):
         return {**base, "reason_code": "unknown_signal_no_switch"}
     if cls == "rate_limited" and retry_after_seconds is not None:
-        wait = max(0, min(int(retry_after_seconds),
-                          RETRY_AFTER_CAP_SECONDS))
+        retry_num = _finite_number(retry_after_seconds)
+        # Degraded Retry-After fails closed at the cap, never raises
+        # and never falls through to a would-be switch.
+        wait = RETRY_AFTER_CAP_SECONDS if retry_num is None else \
+            max(0, min(int(retry_num), RETRY_AFTER_CAP_SECONDS))
         return {**base, "reason_code": "backoff_rate_limited",
                 "backoff_seconds": wait}
     # Anti-flap gate before candidate ladder; limit before cooldown.
-    if switches_in_window >= switch_limit:
+    switches_num = _finite_number(switches_in_window)
+    limit_num = _finite_number(switch_limit)
+    if switches_num is None or limit_num is None \
+            or switches_num >= limit_num:
         return {**base, "reason_code": "switch_limit_reached"}
-    if cooldown_until is not None and now < cooldown_until:
+    cooldown_num = _finite_number(cooldown_until) \
+        if cooldown_until is not None else None
+    now_num = _finite_number(now)
+    if cooldown_until is not None and (cooldown_num is None
+                                       or now_num is None
+                                       or now_num < cooldown_num):
         return {**base, "reason_code": "cooldown_active"}
     if not evidence_valid(
             source.get("evidence"), tenant_id=source.get("tenant_id"),
             connection_id=source.get("connection_id"),
             provider_canonical=source.get("provider_canonical"),
-            now=now):
+            now=now,
+            account_pool_id=source.get("account_pool_id")):
         return {**base, "reason_code": "evidence_invalid"}
     stage = list(candidates or [])
     # Ladder stage 1: tenant/official/evidence.
     nxt = []
     for c in stage:
-        if c.get("tenant_id") != source.get("tenant_id"):
+        if not isinstance(c, dict):
+            excluded["not_official"] += 1
+        elif c.get("tenant_id") != source.get("tenant_id"):
             excluded["cross_tenant"] += 1
         elif not c.get("official") or c.get("status") != "Active":
             excluded["not_official"] += 1
@@ -236,7 +312,7 @@ def decide(*, signal, source, candidates, now, switches_in_window=0,
                 c.get("evidence"), tenant_id=c.get("tenant_id"),
                 connection_id=c.get("connection_id"),
                 provider_canonical=c.get("provider_canonical"),
-                now=now):
+                now=now, account_pool_id=c.get("account_pool_id")):
             excluded["evidence_invalid"] += 1
         else:
             nxt.append(c)
@@ -282,11 +358,18 @@ def decide(*, signal, source, candidates, now, switches_in_window=0,
         return {**base, "reason_code": code}
     stage = nxt
     # Stage 4: equivalence labels must cover source requirement.
-    required = set(source.get("required_labels") or [])
+    raw_required = source.get("required_labels")
+    required = set(raw_required) if isinstance(raw_required, list) \
+        and all(isinstance(x, str) for x in raw_required) \
+        else {"\x00invalid-required-labels"} \
+        if raw_required is not None else set()
     nxt = []
     for c in stage:
-        labels = set((c.get("evidence") or {}).get(
-            "equivalence_labels") or [])
+        ev = c.get("evidence")
+        raw_labels = ev.get("equivalence_labels") \
+            if isinstance(ev, dict) else None
+        labels = set(raw_labels) if isinstance(raw_labels, list) \
+            and all(isinstance(x, str) for x in raw_labels) else set()
         if required <= labels:
             nxt.append(c)
         else:
@@ -294,7 +377,10 @@ def decide(*, signal, source, candidates, now, switches_in_window=0,
     if not nxt:
         return {**base,
                 "reason_code": "no_equivalent_official_connection"}
-    nxt.sort(key=lambda c: c.get("priority", 999))
+    def _prio(c):
+        num = _finite_number(c.get("priority"))
+        return 999 if num is None else num
+    nxt.sort(key=_prio)
     target = nxt[0]
     return {**base, "reason_code": "switched",
             "would_switch_to": target.get("connection_id"),
@@ -302,9 +388,20 @@ def decide(*, signal, source, candidates, now, switches_in_window=0,
 
 
 def audit_detail(*, signal, decision, source, agent_id, attempt_seq,
-                 coalesced_count=0):
+                 coalesced_count=0, observe_mode="would_be",
+                 backoff_seconds=None):
     """Closed-field audit detail: no credentials, no body text.
-    Includes coalesced_count and exclusion summary (wuse必核)."""
+    Includes coalesced_count and exclusion summary (wuse必核).
+    Classify-only wiring passes observe_mode="classify_only" with
+    exclusion_summary=None: no would-be decision is claimed."""
+    if not isinstance(signal, dict):
+        signal = {}
+    if not isinstance(decision, dict):
+        decision = {}
+    if not isinstance(source, dict):
+        source = {}
+    excluded = decision.get("excluded")
+    backoff = _finite_number(backoff_seconds)
     return {
         "signal_class": signal.get("signal_class"),
         "conflict": bool(signal.get("conflict")),
@@ -312,13 +409,18 @@ def audit_detail(*, signal, decision, source, agent_id, attempt_seq,
         "to_connection_id": decision.get("would_switch_to"),
         "reason_code": decision.get("reason_code"),
         "agent_id": agent_id,
-        "attempt_seq": attempt_seq,
+        "attempt_seq": _safe_int(attempt_seq),
         "table_version": TABLE_VERSION,
         "policy_version": POLICY_VERSION,
         "candidate_snapshot_hash": decision.get(
             "candidate_snapshot_hash"),
-        "coalesced_count": int(coalesced_count),
-        "exclusion_summary": dict(decision.get("excluded") or {}),
+        "coalesced_count": max(0, _safe_int(coalesced_count)),
+        "exclusion_summary": dict(excluded)
+        if isinstance(excluded, dict) else None,
+        "observe_mode": observe_mode if observe_mode in (
+            "would_be", "classify_only") else "classify_only",
+        "backoff_seconds": None if backoff is None else max(
+            0, min(int(backoff), RETRY_AFTER_CAP_SECONDS)),
     }
 
 
@@ -329,23 +431,41 @@ def reverify_before_switch(*, snapshot_hash, source, target, candidates,
     if _snapshot_hash(candidates or []) != snapshot_hash:
         return "evidence_invalid"
     for conn in (source, target):
-        if conn.get("status") != "Active" or not evidence_valid(
-                conn.get("evidence"), tenant_id=conn.get("tenant_id"),
-                connection_id=conn.get("connection_id"),
-                provider_canonical=conn.get("provider_canonical"),
-                now=now):
+        if not isinstance(conn, dict) \
+                or conn.get("status") != "Active" \
+                or not evidence_valid(
+                    conn.get("evidence"),
+                    tenant_id=conn.get("tenant_id"),
+                    connection_id=conn.get("connection_id"),
+                    provider_canonical=conn.get("provider_canonical"),
+                    now=now,
+                    account_pool_id=conn.get("account_pool_id")):
             return "evidence_invalid"
     return None
 
 
 def reconcile_orphans(decisions, outcomes, *, now, timeout_seconds=120):
     """Pure orphan scan: decision (agent_id, attempt_seq, ts) with no
-    outcome past timeout -> unknown_aborted append list."""
-    done = {(o[0], o[1]) for o in outcomes}
-    return [{"agent_id": a, "attempt_seq": s,
-             "outcome": "unknown_aborted"}
-            for a, s, ts in decisions
-            if (a, s) not in done and now - ts >= timeout_seconds]
+    outcome past timeout -> unknown_aborted append list.
+    Degraded rows are skipped, never raise."""
+    now_num = _finite_number(now)
+    timeout = _finite_number(timeout_seconds)
+    if now_num is None or timeout is None:
+        return []
+    done = set()
+    for o in outcomes if isinstance(outcomes, list) else []:
+        if isinstance(o, (list, tuple)) and len(o) >= 2:
+            done.add((o[0], o[1]))
+    out = []
+    for row in decisions if isinstance(decisions, list) else []:
+        if not isinstance(row, (list, tuple)) or len(row) < 3:
+            continue
+        a, seq, ts = row[0], row[1], _finite_number(row[2])
+        if ts is not None and (a, seq) not in done \
+                and now_num - ts >= timeout:
+            out.append({"agent_id": a, "attempt_seq": seq,
+                        "outcome": "unknown_aborted"})
+    return out
 
 
 class ObserveRecorder:
@@ -360,6 +480,10 @@ class ObserveRecorder:
 
     def observe(self, *, signal, decision, source, agent_id,
                 attempt_seq, coalesced_count=0):
+        if not isinstance(decision, dict):
+            decision = {}
+        if not isinstance(signal, dict):
+            signal = {}
         if decision.get("probe_only"):
             self.probe_total += 1
             return None
