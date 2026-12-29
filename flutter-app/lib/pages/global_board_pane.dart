@@ -1,23 +1,14 @@
-import 'dart:io';
-import 'dart:typed_data';
-
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../core/agent_state.dart';
 import '../core/api_client.dart';
 import '../core/errors.dart';
 import '../core/models.dart';
-import '../core/vendor_logos.dart' show VendorAvatar;
 import '../theme/app_theme.dart';
-import 'agents_page.dart' show uploadMimeFor;
-import 'project_dialog.dart';
-import 'task_detail_page.dart';
 import '../core/l10n.dart';
 
-/// 全局看板右侧抽屉 (双区: 共识与进度 + 任务板)。
+/// 全局看板右侧抽屉 (只留共识与进度; 材料归左侧存储, 任务归左侧任务, 不重复入口)。
 ///
 /// 挂在工作台 (AgentsPage) 第三栏, 群聊与私聊时随时对照或一键复制引用;
 /// 仅在宽屏桌面默认展开, 窄屏可手动展开/收起, 旧版 Hub 404 时温和降级。
@@ -71,9 +62,6 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
   bool _loading = true;
   bool _unsupportedHub = false;
   String? _error;
-  int _zoneIndex = 0; // 0: 共识与进度, 1: 任务板, 2: 项目材料
-  List<SharedFile> _materials = const <SharedFile>[];
-  bool _materialsBusy = false;
   String _selectedKind = 'fact';
   bool _posting = false;
   bool _composerOpen = false;
@@ -85,16 +73,12 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
   bool _loadingMore = false;
   // stale: 已有数据时刷新失败保留旧数据 + 横幅重试, 不清屏。
   bool _stale = false;
-  String? _materialsError;
   String _consensusKind = 'all'; // all/fact/rule/handoff_note/pinned
-  String _materialSort = 'newest'; // newest/oldest/name/size
-  // 后端尚无共识编辑/删除、材料改名路由 (404/405) 后禁用入口。
+  // 后端尚无共识编辑/删除路由 (404/405) 后禁用入口。
   bool _consensusWriteUnsupported = false;
-  bool _renameUnsupported = false;
 
   final TextEditingController _composer = TextEditingController();
   final TextEditingController _consensusSearch = TextEditingController();
-  final TextEditingController _materialSearch = TextEditingController();
 
   @override
   void initState() {
@@ -116,7 +100,6 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
   void dispose() {
     _composer.dispose();
     _consensusSearch.dispose();
-    _materialSearch.dispose();
     super.dispose();
   }
 
@@ -134,27 +117,9 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
         projectId: widget.project?.projectId,
       );
       if (!mounted) return;
-      List<SharedFile> materials = _materials;
-      String? materialsError;
-      try {
-        materials =
-            (await api.listSharedFiles(projectId: widget.project?.projectId))
-                .files
-                .where(
-                  (SharedFile f) =>
-                      widget.project == null ||
-                      f.projectId == widget.project!.projectId,
-                )
-                .toList();
-      } catch (e) {
-        // 材料拉取失败不挡看板, 但要明示 + 可重试, 不冒充为空。
-        materialsError = e is ApiException ? e.message : tr('项目材料加载失败');
-      }
       if (!mounted) return;
       setState(() {
         _data = data;
-        _materials = materials;
-        _materialsError = materialsError;
         _hasMore = data.count >= _limit && _limit < 100;
         _loading = false;
         _unsupportedHub = false;
@@ -268,390 +233,8 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
     );
   }
 
-  List<TaskItem> get _activeTasks {
-    const Set<String> closed = <String>{'completed', 'failed', 'cancelled'};
-    final String? pid = widget.project?.projectId;
-    return widget.tasks
-        .where((TaskItem t) => !closed.contains(t.status.toLowerCase()))
-        .where((TaskItem t) => pid == null || t.projectId == pid)
-        .toList();
-  }
-
-  Future<void> _openQuickTask() async {
-    final List<Agent> candidates = widget.projectAgents;
-    if (candidates.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(tr('当前项目暂无成员，请先在顶部「管理成员」中添加 Agent'))),
-      );
-      return;
-    }
-    final ProjectTaskFormResult? res = await showProjectQuickTaskDialog(
-      context,
-      project: widget.project,
-      candidateAgents: candidates,
-    );
-    if (res == null || !mounted) return;
-    try {
-      final ApiClient api = ref.read(apiClientProvider);
-      await api.createTask(<String, dynamic>{
-        'agent_id': res.agentId,
-        'title': res.title,
-        if (res.body.isNotEmpty) 'body': res.body,
-        if (widget.project != null) 'project_id': widget.project!.projectId,
-      });
-      widget.onTaskCreated?.call();
-      await _load(silent: true);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(trf('已派发任务给 @{0}', <Object?>[res.agentId]))),
-      );
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(trf('派单失败: {0}', <Object?>[e.message]))),
-      );
-    }
-  }
-
   void _snack(String text) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-  }
-
-  /// 多文件上传: 逐个走 POST /files (后端单文件接口),
-  /// 单个失败不挡其余, 结果汇总明示成功/失败数与失败名。
-  Future<void> _uploadMaterial() async {
-    if (_materialsBusy) return;
-    final FilePickerResult? picked;
-    try {
-      picked = await FilePicker.platform.pickFiles(
-        allowMultiple: true,
-        withData: true,
-      );
-    } catch (_) {
-      if (mounted) _snack(tr('上传失败: 无法打开文件选择'));
-      return;
-    }
-    if (picked == null || picked.files.isEmpty || !mounted) return;
-    setState(() => _materialsBusy = true);
-    int ok = 0;
-    final List<String> failed = <String>[];
-    try {
-      for (final PlatformFile file in picked.files) {
-        final Uint8List? bytes = file.bytes;
-        if (bytes == null) {
-          failed.add(file.name);
-          continue;
-        }
-        try {
-          await ref
-              .read(apiClientProvider)
-              .uploadSharedFile(
-                name: file.name,
-                bytes: bytes,
-                contentType: uploadMimeFor(file.name),
-                projectId: widget.project?.projectId,
-              );
-          ok++;
-        } catch (_) {
-          failed.add(file.name);
-        }
-      }
-      if (!mounted) return;
-      _snack(
-        failed.isEmpty
-            ? trf('已上传 {0} 个文件', <Object?>[ok])
-            : trf('已上传 {0} 个, 失败 {1} 个: {2}', <Object?>[
-                ok,
-                failed.length,
-                failed.join(', '),
-              ]),
-      );
-      await _load(silent: true);
-    } finally {
-      if (mounted) setState(() => _materialsBusy = false);
-    }
-  }
-
-  Future<void> _importWebMaterial() async {
-    final TextEditingController urlCtl = TextEditingController();
-    final TextEditingController titleCtl = TextEditingController();
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        title: Text(tr('添加网页材料')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            TextField(
-              key: const Key('material-url-input'),
-              controller: urlCtl,
-              decoration: InputDecoration(hintText: tr('粘贴 http 或 https 网页链接')),
-            ),
-            TextField(
-              controller: titleCtl,
-              decoration: InputDecoration(hintText: tr('标题 (可空)')),
-            ),
-          ],
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(tr('取消')),
-          ),
-          FilledButton(
-            key: const Key('material-url-submit'),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(tr('添加')),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    setState(() => _materialsBusy = true);
-    try {
-      await ref
-          .read(apiClientProvider)
-          .importWebMaterial(
-            url: urlCtl.text.trim(),
-            title: titleCtl.text.trim(),
-            projectId: widget.project?.projectId,
-          );
-      if (!mounted) return;
-      _snack(tr('已添加网页材料'));
-      await _load(silent: true);
-    } on ApiException catch (e) {
-      if (mounted) _snack(trf('添加失败: {0}', <Object?>[e.message]));
-    } catch (_) {
-      if (mounted) _snack(tr('添加失败, 请重试'));
-    } finally {
-      if (mounted) setState(() => _materialsBusy = false);
-    }
-  }
-
-  Future<void> _downloadMaterial(SharedFile file) async {
-    try {
-      final Uint8List bytes = await ref
-          .read(apiClientProvider)
-          .downloadSharedFile(file.fileId);
-      final String? path = await FilePicker.platform.saveFile(
-        dialogTitle: tr('保存文件'),
-        fileName: file.name,
-      );
-      if (path == null || !mounted) return;
-      await File(path).writeAsBytes(bytes, flush: true);
-      if (mounted) _snack(trf('已保存到 {0}', <Object?>[path]));
-    } on ApiException catch (e) {
-      if (mounted) _snack(trf('下载失败: {0}', <Object?>[e.message]));
-    } catch (_) {
-      if (mounted) _snack(tr('下载失败, 请重试'));
-    }
-  }
-
-  /// 网页材料打开: 只放行 http/https 且无空白/引号的 URL,
-  /// 走系统默认浏览器 (无 url_launcher 依赖); 失败明示并留复制入口。
-  Future<void> _openWebMaterial(SharedFile file) async {
-    final Uri? uri = Uri.tryParse(file.sourceUrl.trim());
-    if (uri == null ||
-        (uri.scheme != 'http' && uri.scheme != 'https') ||
-        uri.host.isEmpty ||
-        file.sourceUrl.contains(RegExp(r'[\s"]'))) {
-      _snack(tr('链接不合法, 无法打开'));
-      return;
-    }
-    try {
-      final ProcessResult r = Platform.isWindows
-          ? await Process.run('rundll32', <String>[
-              'url.dll,FileProtocolHandler',
-              uri.toString(),
-            ])
-          : Platform.isMacOS
-          ? await Process.run('open', <String>[uri.toString()])
-          : await Process.run('xdg-open', <String>[uri.toString()]);
-      if (r.exitCode != 0 && mounted) {
-        _snack(tr('打开网页失败, 可复制链接手动打开'));
-      }
-    } catch (_) {
-      if (mounted) _snack(tr('打开网页失败, 可复制链接手动打开'));
-    }
-  }
-
-  Future<void> _deleteMaterial(SharedFile file) async {
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        title: Text(tr('删除材料')),
-        content: Text(trf('确定删除「{0}」? 删除后不能恢复。', <Object?>[file.name])),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(tr('取消')),
-          ),
-          FilledButton(
-            key: const Key('material-delete-confirm'),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(tr('删除')),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    try {
-      await ref.read(apiClientProvider).deleteSharedFile(file.fileId);
-      if (!mounted) return;
-      _snack(trf('已删除 {0}', <Object?>[file.name]));
-      await _load(silent: true);
-    } on ApiException catch (e) {
-      if (mounted) _snack(trf('删除失败: {0}', <Object?>[e.message]));
-    } catch (_) {
-      if (mounted) _snack(tr('删除失败, 请重试'));
-    }
-  }
-
-  Future<void> _renameMaterial(SharedFile file) async {
-    if (_renameUnsupported) {
-      _snack(tr('当前 Hub 暂不支持材料改名, 升级 Hub 后可用'));
-      return;
-    }
-    final TextEditingController ctl = TextEditingController(text: file.name);
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        title: Text(tr('材料改名')),
-        content: TextField(
-          key: const Key('material-rename-input'),
-          controller: ctl,
-          decoration: InputDecoration(hintText: tr('新名称')),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(tr('取消')),
-          ),
-          FilledButton(
-            key: const Key('material-rename-submit'),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(tr('保存')),
-          ),
-        ],
-      ),
-    );
-    final String name = ctl.text.trim();
-    ctl.dispose();
-    if (ok != true || name.isEmpty || name == file.name || !mounted) return;
-    try {
-      await ref.read(apiClientProvider).renameSharedFile(file.fileId, name);
-      if (!mounted) return;
-      _snack(trf('已改名为 {0}', <Object?>[name]));
-      await _load(silent: true);
-    } catch (e) {
-      if (!mounted) return;
-      if (_isUnsupportedWrite(e)) {
-        setState(() => _renameUnsupported = true);
-        _snack(tr('当前 Hub 暂不支持材料改名, 升级 Hub 后可用'));
-      } else {
-        _snack(trf('改名失败: {0}', <Object?>[e is ApiException ? e.message : e]));
-      }
-    }
-  }
-
-  List<Widget> _materialMetaRows(SharedFile file) {
-    String row(String k, String v) => '$k: $v';
-    return <Widget>[
-      Text(row(tr('类型'), file.isWeb ? tr('网页链接') : file.contentType)),
-      if (!file.isWeb) Text(row(tr('大小'), formatFileSize(file.size))),
-      Text(row(tr('上传者'), file.uploaderLabel)),
-      if (file.createdAt != null)
-        Text(
-          row(
-            tr('上传时间'),
-            file.createdAt!.toLocal().toString().substring(0, 19),
-          ),
-        ),
-      if (file.sha256.isNotEmpty) SelectableText(row('SHA256', file.sha256)),
-      if (file.projectId != null && file.projectId!.isNotEmpty)
-        Text(row(tr('项目'), file.projectId!)),
-    ];
-  }
-
-  /// 材料预览: 网页给 URL + 打开/复制; 图片给图 + 元数据;
-  /// 其他给完整元数据 + 下载 (不假装能内嵌预览)。
-  Future<void> _previewMaterial(SharedFile file) async {
-    final String ext = file.name.contains('.')
-        ? file.name.substring(file.name.lastIndexOf('.') + 1).toLowerCase()
-        : '';
-    final bool isImage =
-        !file.isWeb &&
-        <String>{'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'}.contains(ext);
-    await showDialog<void>(
-      context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        title: Text(file.name),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560, maxHeight: 460),
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                if (file.isWeb) ...<Widget>[
-                  SelectableText(
-                    file.sourceUrl,
-                    key: const Key('material-preview-url'),
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                ],
-                if (isImage)
-                  FutureBuilder<Uint8List>(
-                    future: ref
-                        .read(apiClientProvider)
-                        .downloadSharedFile(file.fileId),
-                    builder: (BuildContext c, AsyncSnapshot<Uint8List> snap) =>
-                        snap.hasData
-                        ? Image.memory(snap.data!)
-                        : snap.hasError
-                        ? Text(tr('图片加载失败, 可下载查看'))
-                        : const CircularProgressIndicator(),
-                  ),
-                if (isImage) const SizedBox(height: AppSpacing.sm),
-                ..._materialMetaRows(file),
-              ],
-            ),
-          ),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(tr('关闭')),
-          ),
-          if (file.isWeb) ...<Widget>[
-            TextButton(
-              key: const Key('material-copy-url'),
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: file.sourceUrl));
-                if (mounted) _snack(tr('已复制链接'));
-              },
-              child: Text(tr('复制链接')),
-            ),
-            FilledButton(
-              key: const Key('material-open-url'),
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                _openWebMaterial(file);
-              },
-              child: Text(tr('打开网页')),
-            ),
-          ] else
-            FilledButton(
-              key: const Key('material-preview-download'),
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                _downloadMaterial(file);
-              },
-              child: Text(tr('下载')),
-            ),
-        ],
-      ),
-    );
   }
 
   Future<void> _editConsensus(BlackboardPost post) async {
@@ -909,53 +492,11 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
     return list;
   }
 
-  List<SharedFile> get _visibleMaterials {
-    final String q = _materialSearch.text.trim().toLowerCase();
-    final List<SharedFile> list = _materials.where((SharedFile f) {
-      if (q.isEmpty) return true;
-      return f.name.toLowerCase().contains(q) ||
-          f.sourceUrl.toLowerCase().contains(q) ||
-          f.uploaderLabel.toLowerCase().contains(q);
-    }).toList();
-    int byTime(SharedFile a, SharedFile b) => (a.createdAt ?? DateTime(1970))
-        .compareTo(b.createdAt ?? DateTime(1970));
-    switch (_materialSort) {
-      case 'oldest':
-        list.sort(byTime);
-      case 'name':
-        list.sort(
-          (SharedFile a, SharedFile b) =>
-              a.name.toLowerCase().compareTo(b.name.toLowerCase()),
-        );
-      case 'size':
-        list.sort((SharedFile a, SharedFile b) => b.size.compareTo(a.size));
-      default:
-        list.sort((SharedFile a, SharedFile b) => byTime(b, a));
-    }
-    return list;
-  }
-
-  Future<void> _openTask(TaskItem task) async {
-    if (widget.onOpenTask != null) {
-      widget.onOpenTask!(task);
-      return;
-    }
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => TaskDetailPage(taskId: task.taskId),
-      ),
-    );
-    if (mounted) await _load(silent: true);
-  }
-
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final List<BlackboardPost> consensus =
         _data?.consensusProgress ?? const <BlackboardPost>[];
-    final List<BlackboardPost> notices =
-        _data?.taskNotices ?? const <BlackboardPost>[];
-    final List<TaskItem> activeTasks = _activeTasks;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1014,50 +555,6 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
             ],
           ),
         ),
-        // #zni0y5: 项目看板参与成员 (头像/名字/在线状态), 数据即调用方
-        // 已按 project.memberAgentIds 过滤传入的 projectAgents。
-        if (widget.project != null || widget.projectAgents.isNotEmpty)
-          Padding(
-            key: const Key('project-board-members'),
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.md,
-              0,
-              AppSpacing.md,
-              AppSpacing.sm,
-            ),
-            child: widget.projectAgents.isEmpty
-                ? Text(tr('暂无参与成员'), style: theme.textTheme.labelMedium)
-                : Wrap(
-                    spacing: AppSpacing.sm,
-                    runSpacing: AppSpacing.xs,
-                    children: <Widget>[
-                      for (final Agent a in widget.projectAgents)
-                        _ProjectMemberChip(
-                          onTap: () {
-                            if (widget.onOpenAgentChat != null) {
-                              widget.onOpenAgentChat!(a);
-                            } else {
-                              _snack(tr('会话入口未接线, 请从左侧成员列表打开会话'));
-                            }
-                          },
-                          agent: a,
-                          vendor:
-                              widget.vendorFor?.call(a.agentId) ??
-                              (a.product.isEmpty ? null : a.product),
-                          state: deriveAgentState(
-                            a,
-                            widget.tasks,
-                            widget.approvals,
-                          ),
-                          hasPendingApproval: widget.approvals.any(
-                            (Approval ap) =>
-                                ap.status == 'pending' &&
-                                ap.target == a.agentId,
-                          ),
-                        ),
-                    ],
-                  ),
-          ),
         if (_stale)
           Padding(
             key: const Key('global-board-stale'),
@@ -1085,46 +582,6 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
               ],
             ),
           ),
-        // Two-zone tab switcher
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.md,
-            0,
-            AppSpacing.md,
-            AppSpacing.sm,
-          ),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: _ZoneTabButton(
-                  key: const Key('board-zone-consensus'),
-                  label: trf('共识与进度 ({0})', <Object?>[consensus.length]),
-                  selected: _zoneIndex == 0,
-                  onTap: () => setState(() => _zoneIndex = 0),
-                ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: _ZoneTabButton(
-                  key: const Key('board-zone-materials'),
-                  label: trf('项目材料 ({0})', <Object?>[_materials.length]),
-                  selected: _zoneIndex == 2,
-                  onTap: () => setState(() => _zoneIndex = 2),
-                ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: _ZoneTabButton(
-                  key: const Key('board-zone-tasks'),
-                  label: trf('任务板 ({0})', <Object?>[activeTasks.length]),
-                  selected: _zoneIndex == 1,
-                  onTap: () => setState(() => _zoneIndex = 1),
-                ),
-              ),
-            ],
-          ),
-        ),
         Divider(height: 1, color: theme.dividerColor),
         // Body
         Expanded(
@@ -1159,14 +616,10 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
                     ),
                   ),
                 )
-              : _zoneIndex == 0
-              ? _buildConsensusList(context, consensus)
-              : _zoneIndex == 2
-              ? _buildMaterialsList(context)
-              : _buildTaskBoardList(context, activeTasks, notices),
+              : _buildConsensusList(context, consensus),
         ),
         // Bottom Composer (collapsible so reading space is maximized)
-        if (_zoneIndex == 0 && !_unsupportedHub) ...<Widget>[
+        if (!_unsupportedHub) ...<Widget>[
           Divider(height: 1, color: theme.dividerColor),
           Padding(
             padding: const EdgeInsets.all(AppSpacing.sm),
@@ -1270,45 +723,6 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
                       ),
                     ],
                   ),
-          ),
-        ],
-        if (_zoneIndex == 2 && !_unsupportedHub) ...<Widget>[
-          Divider(height: 1, color: theme.dividerColor),
-          Padding(
-            padding: const EdgeInsets.all(AppSpacing.sm),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: FilledButton.icon(
-                    key: const Key('board-material-upload'),
-                    onPressed: _materialsBusy ? null : _uploadMaterial,
-                    icon: const Icon(Icons.upload_file_outlined, size: 16),
-                    label: Text(tr('上传文件')),
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    key: const Key('board-material-url'),
-                    onPressed: _materialsBusy ? null : _importWebMaterial,
-                    icon: const Icon(Icons.link, size: 16),
-                    label: Text(tr('添加网页')),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-        if (_zoneIndex == 1 && !_unsupportedHub) ...<Widget>[
-          Divider(height: 1, color: theme.dividerColor),
-          Padding(
-            padding: const EdgeInsets.all(AppSpacing.sm),
-            child: OutlinedButton.icon(
-              key: const Key('board-quick-task-button'),
-              onPressed: _openQuickTask,
-              icon: const Icon(Icons.add_task, size: 16),
-              label: Text(widget.project != null ? tr('发布项目任务') : tr('快速发布任务')),
-            ),
           ),
         ],
       ],
@@ -1509,335 +923,6 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
     );
   }
 
-  Widget _buildMaterialsList(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final List<SharedFile> visible = _visibleMaterials;
-    return Column(
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.sm,
-            AppSpacing.sm,
-            AppSpacing.sm,
-            0,
-          ),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: TextField(
-                  key: const Key('material-search'),
-                  controller: _materialSearch,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: tr('搜索材料 (名称/链接/上传者)'),
-                    prefixIcon: const Icon(Icons.search, size: 16),
-                  ),
-                ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              DropdownButton<String>(
-                key: const Key('material-sort'),
-                value: _materialSort,
-                items: <DropdownMenuItem<String>>[
-                  DropdownMenuItem(value: 'newest', child: Text(tr('最新优先'))),
-                  DropdownMenuItem(value: 'oldest', child: Text(tr('最旧优先'))),
-                  DropdownMenuItem(value: 'name', child: Text(tr('按名称'))),
-                  DropdownMenuItem(value: 'size', child: Text(tr('按大小'))),
-                ],
-                onChanged: (String? v) =>
-                    setState(() => _materialSort = v ?? 'newest'),
-              ),
-            ],
-          ),
-        ),
-        if (_materialsError != null)
-          Padding(
-            key: const Key('materials-stale'),
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.md,
-              AppSpacing.xs,
-              AppSpacing.md,
-              0,
-            ),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    trf('材料刷新失败: {0}', <Object?>[_materialsError]),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: AppColors.statusAmber,
-                    ),
-                  ),
-                ),
-                TextButton(
-                  key: const Key('materials-stale-retry'),
-                  onPressed: () => _load(silent: true),
-                  child: Text(tr('重试刷新')),
-                ),
-              ],
-            ),
-          ),
-        Expanded(
-          child: _materials.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(AppSpacing.lg),
-                    child: Text(
-                      tr('暂无项目材料。\n上传文档、图片、视频, 或添加网页链接, 项目成员都能查看下载。'),
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.labelMedium,
-                    ),
-                  ),
-                )
-              : visible.isEmpty
-              ? Center(child: Text(tr('没有符合搜索的材料')))
-              : ListView.separated(
-                  padding: const EdgeInsets.all(AppSpacing.sm),
-                  itemCount: visible.length,
-                  separatorBuilder: (_, __) =>
-                      const SizedBox(height: AppSpacing.sm),
-                  itemBuilder: (BuildContext context, int index) {
-                    final SharedFile file = visible[index];
-                    return InkWell(
-                      key: Key('material-card-${file.fileId}'),
-                      onTap: () => _previewMaterial(file),
-                      borderRadius: BorderRadius.circular(AppRadius.small),
-                      child: Container(
-                        padding: const EdgeInsets.all(AppSpacing.sm),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(AppRadius.small),
-                          border: Border.all(color: theme.dividerColor),
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            Icon(
-                              file.isWeb
-                                  ? Icons.language_outlined
-                                  : Icons.description_outlined,
-                              color: AppColors.accent,
-                            ),
-                            const SizedBox(width: AppSpacing.sm),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  Text(
-                                    file.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  Text(
-                                    file.isWeb
-                                        ? file.sourceUrl
-                                        : trf('{0} · {1} 上传', <Object?>[
-                                            formatFileSize(file.size),
-                                            file.uploaderLabel,
-                                          ]),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.labelSmall,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: tr('预览'),
-                              iconSize: 16,
-                              visualDensity: VisualDensity.compact,
-                              onPressed: () => _previewMaterial(file),
-                              icon: const Icon(Icons.visibility_outlined),
-                            ),
-                            if (file.isWeb)
-                              IconButton(
-                                key: Key('material-open-${file.fileId}'),
-                                tooltip: tr('打开网页'),
-                                iconSize: 16,
-                                visualDensity: VisualDensity.compact,
-                                onPressed: () => _openWebMaterial(file),
-                                icon: const Icon(Icons.open_in_new),
-                              )
-                            else
-                              IconButton(
-                                tooltip: tr('下载'),
-                                iconSize: 16,
-                                visualDensity: VisualDensity.compact,
-                                onPressed: () => _downloadMaterial(file),
-                                icon: const Icon(Icons.download_outlined),
-                              ),
-                            PopupMenuButton<String>(
-                              key: Key('material-menu-${file.fileId}'),
-                              iconSize: 16,
-                              tooltip: tr('更多操作'),
-                              onSelected: (String v) {
-                                if (v == 'rename') {
-                                  _renameMaterial(file);
-                                } else if (v == 'delete') {
-                                  _deleteMaterial(file);
-                                }
-                              },
-                              itemBuilder: (_) => <PopupMenuEntry<String>>[
-                                PopupMenuItem<String>(
-                                  value: 'rename',
-                                  enabled: !_renameUnsupported,
-                                  child: Text(
-                                    _renameUnsupported
-                                        ? tr('改名 (Hub 暂不支持)')
-                                        : tr('改名'),
-                                  ),
-                                ),
-                                PopupMenuItem<String>(
-                                  value: 'delete',
-                                  child: Text(tr('删除')),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildTaskBoardList(
-    BuildContext context,
-    List<TaskItem> activeTasks,
-    List<BlackboardPost> notices,
-  ) {
-    final ThemeData theme = Theme.of(context);
-    if (activeTasks.isEmpty && notices.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.lg),
-          child: Text(
-            tr('当前没有进行中的任务。'),
-            textAlign: TextAlign.center,
-            style: theme.textTheme.labelMedium,
-          ),
-        ),
-      );
-    }
-    return ListView(
-      padding: const EdgeInsets.all(AppSpacing.sm),
-      children: <Widget>[
-        for (final TaskItem t in activeTasks) ...<Widget>[
-          InkWell(
-            key: Key('board-task-card-${t.taskId}'),
-            onTap: () => _openTask(t),
-            borderRadius: BorderRadius.circular(AppRadius.small),
-            child: Container(
-              margin: const EdgeInsets.only(bottom: AppSpacing.sm),
-              padding: const EdgeInsets.all(AppSpacing.sm),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AppRadius.small),
-                border: Border.all(
-                  color: AppColors.statusAmber.withValues(alpha: 0.35),
-                ),
-                color: AppColors.statusAmber.withValues(alpha: 0.08),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Text(
-                        t.statusLabel,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: AppColors.statusAmber,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const Spacer(),
-                      Text('@${t.agentId}', style: theme.textTheme.labelSmall),
-                    ],
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  Text(
-                    t.title,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-        if (notices.isNotEmpty) ...<Widget>[
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-            child: Text(tr('看板点名记录'), style: theme.textTheme.labelSmall),
-          ),
-          for (final BlackboardPost n in notices)
-            Container(
-              margin: const EdgeInsets.only(bottom: AppSpacing.sm),
-              padding: const EdgeInsets.all(AppSpacing.sm),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AppRadius.small),
-                border: Border.all(color: theme.dividerColor),
-              ),
-              child: Text(n.content, style: theme.textTheme.bodySmall),
-            ),
-        ],
-      ],
-    );
-  }
-}
-
-class _ZoneTabButton extends StatelessWidget {
-  const _ZoneTabButton({
-    super.key,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    return InkWell(
-      borderRadius: BorderRadius.circular(AppRadius.small),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm,
-          vertical: 6,
-        ),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(AppRadius.small),
-          color: selected
-              ? AppColors.accent
-              : theme.colorScheme.surface.withValues(alpha: 0.4),
-          border: Border.all(
-            color: selected ? AppColors.accent : theme.dividerColor,
-          ),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: selected ? Colors.white : theme.textTheme.bodySmall?.color,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _KindChip extends StatelessWidget {
@@ -1874,101 +959,6 @@ class _KindChip extends StatelessWidget {
             color: selected ? AppColors.accent : null,
             fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 项目看板参与成员一枚: 头像 + 名字 + 状态 (#zni0y5)。
-/// 头像走调用方 vendorFor (与成员列表同一 vendor 规则), 状态走
-/// deriveAgentState 单一规则, 不按 presence 自创在线判定。
-class _ProjectMemberChip extends StatelessWidget {
-  const _ProjectMemberChip({
-    required this.agent,
-    required this.vendor,
-    required this.state,
-    required this.hasPendingApproval,
-    this.onTap,
-  });
-
-  final Agent agent;
-  final String? vendor;
-  final AgentState state;
-  final bool hasPendingApproval;
-  final VoidCallback? onTap;
-
-  String get _label {
-    if (agent.presenceState == 'lease_expired') return tr('租约到期');
-    switch (state) {
-      case AgentState.running:
-        return tr('运行中');
-      case AgentState.idle:
-        return tr('在线');
-      case AgentState.waiting:
-        return hasPendingApproval ? tr('等批准') : tr('还没连上');
-      case AgentState.offline:
-        if (agent.isDisconnected) return tr('已断开');
-        return agent.status.toLowerCase() == 'suspended' ? tr('已暂停') : tr('离线');
-    }
-  }
-
-  Color get _dotColor {
-    switch (state) {
-      case AgentState.running:
-        return AppColors.statusYellow;
-      case AgentState.idle:
-        return AppColors.statusGreen;
-      case AgentState.waiting:
-        return AppColors.statusAmber;
-      case AgentState.offline:
-        return AppColors.statusRed;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    return InkWell(
-      key: Key('project-member-chip-${agent.agentId}'),
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(999),
-      child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm,
-          vertical: AppSpacing.xs,
-        ),
-        decoration: BoxDecoration(
-          color: AppColors.glassFill(context),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: AppColors.glassBorder(context)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            VendorAvatar(vendor: vendor, name: agent.displayName, size: 20),
-            const SizedBox(width: AppSpacing.xs),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 120),
-              child: Text(
-                agent.displayName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelMedium,
-              ),
-            ),
-            const SizedBox(width: AppSpacing.xs),
-            Container(
-              width: 7,
-              height: 7,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: _dotColor,
-              ),
-            ),
-            const SizedBox(width: 4),
-            Text(_label, style: theme.textTheme.labelSmall),
-          ],
         ),
       ),
     );
