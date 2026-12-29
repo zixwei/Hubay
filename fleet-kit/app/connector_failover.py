@@ -124,15 +124,16 @@ def classify(provider_canonical, http_status=None, body=None,
                 "table_version": TABLE_VERSION, "internal_refeed": True,
                 "preserved_code": internal_code
                 if internal_code in TERMINAL_CODES else None}
-    if transport_error is not None:
-        if transport_error in ("connect_refused", "dns", "tls",
-                               "timeout"):
-            return {"signal_class": "connection_failure",
-                    "conflict": False, "table_version": TABLE_VERSION}
-        return {"signal_class": "unknown", "conflict": False,
-                "table_version": TABLE_VERSION}
     provider_canonical = canonical_provider(provider_canonical)
     if provider_canonical is None:
+        # Unregistered provider stays unknown, transport included.
+        return {"signal_class": "unknown", "conflict": False,
+                "table_version": TABLE_VERSION}
+    if transport_error is not None:
+        if transport_error in ("connect_refused", "dns", "tls",
+                               "timeout", "reset"):
+            return {"signal_class": "connection_failure",
+                    "conflict": False, "table_version": TABLE_VERSION}
         return {"signal_class": "unknown", "conflict": False,
                 "table_version": TABLE_VERSION}
     if isinstance(http_status, bool) or not isinstance(http_status, int):
@@ -189,14 +190,17 @@ def evidence_valid(evidence, *, tenant_id, connection_id,
     if not isinstance(labels, list) or not labels or any(
             not isinstance(x, str) or not x for x in labels):
         return False
+    if not isinstance(tenant_id, str) or not tenant_id \
+            or not isinstance(connection_id, str) or not connection_id \
+            or not isinstance(account_pool_id, str) \
+            or not account_pool_id:
+        return False
     if evidence["tenant_id"] != tenant_id \
             or evidence["connection_id"] != connection_id \
+            or evidence["account_pool_id"] != account_pool_id \
             or canonical_provider(evidence["provider_canonical"]) \
             != canonical_provider(provider_canonical) \
             or canonical_provider(provider_canonical) is None:
-        return False
-    if account_pool_id is not None \
-            and evidence["account_pool_id"] != account_pool_id:
         return False
     if evidence["auth_kind"] not in _AUTH_KINDS:
         return False
@@ -337,17 +341,21 @@ def decide(*, signal, source, candidates, now, switches_in_window=0,
     stage = nxt
     # Stage 3: same pool never; 429 also same canonical; same
     # provider cross-pool only via frozen exception registry.
-    registered = {row[0] for row in SAME_PROVIDER_EXCEPTION_REGISTRY}
+    registered = {canonical_provider(row[0])
+                  for row in SAME_PROVIDER_EXCEPTION_REGISTRY
+                  if isinstance(row, (list, tuple)) and row}
+    src_canonical = canonical_provider(source.get("provider_canonical"))
     nxt = []
     for c in stage:
-        if c.get("account_pool_id") == source.get("account_pool_id"):
+        cand_canonical = canonical_provider(
+            c.get("provider_canonical"))
+        if cand_canonical is None or src_canonical is None:
+            excluded["evidence_invalid"] += 1
+        elif c.get("account_pool_id") == source.get("account_pool_id"):
             excluded["same_pool"] += 1
-        elif cls == "rate_limited" and c.get("provider_canonical") \
-                == source.get("provider_canonical"):
-            excluded["same_canonical"] += 1
-        elif c.get("provider_canonical") \
-                == source.get("provider_canonical") \
-                and c.get("provider_canonical") not in registered:
+        elif cand_canonical == src_canonical and (
+                cls == "rate_limited"
+                or cand_canonical not in registered):
             excluded["same_canonical"] += 1
         else:
             nxt.append(c)
@@ -402,20 +410,33 @@ def audit_detail(*, signal, decision, source, agent_id, attempt_seq,
         source = {}
     excluded = decision.get("excluded")
     backoff = _finite_number(backoff_seconds)
+    def _id(value):
+        return value if isinstance(value, str) and value else None
+    reason = decision.get("reason_code")
+    if reason not in TERMINAL_CODES and reason != \
+            "classify_only_no_evidence_registry":
+        reason = None
+    snap = decision.get("candidate_snapshot_hash")
     return {
-        "signal_class": signal.get("signal_class"),
+        "signal_class": signal.get("signal_class")
+        if signal.get("signal_class") in SIGNAL_CLASSES else None,
         "conflict": bool(signal.get("conflict")),
-        "from_connection_id": source.get("connection_id"),
-        "to_connection_id": decision.get("would_switch_to"),
-        "reason_code": decision.get("reason_code"),
-        "agent_id": agent_id,
+        "from_connection_id": _id(source.get("connection_id")),
+        "to_connection_id": _id(decision.get("would_switch_to")),
+        "reason_code": reason,
+        "agent_id": _id(agent_id),
         "attempt_seq": _safe_int(attempt_seq),
         "table_version": TABLE_VERSION,
         "policy_version": POLICY_VERSION,
-        "candidate_snapshot_hash": decision.get(
-            "candidate_snapshot_hash"),
+        "candidate_snapshot_hash": snap
+        if isinstance(snap, str) and re.fullmatch(
+            r"[0-9a-f]{64}", snap) else None,
         "coalesced_count": max(0, _safe_int(coalesced_count)),
-        "exclusion_summary": dict(excluded)
+        "exclusion_summary": {
+            k: max(0, _safe_int(excluded.get(k)))
+            for k in ("trial", "same_pool", "same_canonical",
+                      "evidence_invalid", "not_official",
+                      "not_equivalent", "cross_tenant")}
         if isinstance(excluded, dict) else None,
         "observe_mode": observe_mode if observe_mode in (
             "would_be", "classify_only") else "classify_only",
@@ -428,11 +449,55 @@ def reverify_before_switch(*, snapshot_hash, source, target, candidates,
                            now):
     """TOCTOU re-check (phase-2 gate, pure): evidence/status must
     still be valid and snapshot unchanged, else evidence_invalid."""
-    if _snapshot_hash(candidates or []) != snapshot_hash:
+    if not isinstance(candidates, list) \
+            or _snapshot_hash(candidates) != snapshot_hash:
+        return "evidence_invalid"
+    if not isinstance(source, dict) or not isinstance(target, dict):
+        return "evidence_invalid"
+    # Full ladder recheck: tenant/trial/pool/canonical/official.
+    if not isinstance(source.get("tenant_id"), str) \
+            or not source.get("tenant_id") \
+            or target.get("tenant_id") != source.get("tenant_id") \
+            or source.get("is_trial") or target.get("is_trial") \
+            or not source.get("official") \
+            or not target.get("official") \
+            or source.get("connection_id") \
+            == target.get("connection_id"):
+        return "evidence_invalid"
+    src_pool, tgt_pool = (source.get("account_pool_id"),
+                          target.get("account_pool_id"))
+    if not isinstance(src_pool, str) or not src_pool \
+            or not isinstance(tgt_pool, str) or not tgt_pool \
+            or src_pool == tgt_pool:
+        return "evidence_invalid"
+    src_canonical = canonical_provider(source.get("provider_canonical"))
+    tgt_canonical = canonical_provider(target.get("provider_canonical"))
+    registered = {canonical_provider(row[0])
+                  for row in SAME_PROVIDER_EXCEPTION_REGISTRY
+                  if isinstance(row, (list, tuple)) and row}
+    if src_canonical is None or tgt_canonical is None \
+            or (src_canonical == tgt_canonical
+                and tgt_canonical not in registered):
+        return "evidence_invalid"
+    if target.get("connection_id") not in {
+            c.get("connection_id") for c in candidates
+            if isinstance(c, dict)
+            and isinstance(c.get("connection_id"), str)}:
+        return "evidence_invalid"
+    raw_required = source.get("required_labels")
+    required = set(raw_required) if isinstance(raw_required, list) \
+        and all(isinstance(x, str) for x in raw_required) \
+        else {"\x00invalid-required-labels"} \
+        if raw_required is not None else set()
+    ev = target.get("evidence")
+    raw_labels = ev.get("equivalence_labels") \
+        if isinstance(ev, dict) else None
+    labels = set(raw_labels) if isinstance(raw_labels, list) \
+        and all(isinstance(x, str) for x in raw_labels) else set()
+    if not required <= labels:
         return "evidence_invalid"
     for conn in (source, target):
-        if not isinstance(conn, dict) \
-                or conn.get("status") != "Active" \
+        if conn.get("status") != "Active" \
                 or not evidence_valid(
                     conn.get("evidence"),
                     tenant_id=conn.get("tenant_id"),
@@ -452,13 +517,23 @@ def reconcile_orphans(decisions, outcomes, *, now, timeout_seconds=120):
     timeout = _finite_number(timeout_seconds)
     if now_num is None or timeout is None:
         return []
+    def _key(a, seq):
+        if not isinstance(a, str) or not a \
+                or isinstance(seq, bool) \
+                or not isinstance(seq, int):
+            return None
+        return (a, seq)
     done = set()
     for o in outcomes if isinstance(outcomes, list) else []:
         if isinstance(o, (list, tuple)) and len(o) >= 2:
-            done.add((o[0], o[1]))
+            key = _key(o[0], o[1])
+            if key is not None:
+                done.add(key)
     out = []
     for row in decisions if isinstance(decisions, list) else []:
         if not isinstance(row, (list, tuple)) or len(row) < 3:
+            continue
+        if _key(row[0], row[1]) is None:
             continue
         a, seq, ts = row[0], row[1], _finite_number(row[2])
         if ts is not None and (a, seq) not in done \
@@ -487,7 +562,10 @@ class ObserveRecorder:
         if decision.get("probe_only"):
             self.probe_total += 1
             return None
-        key = (signal.get("signal_class"), decision.get("reason_code"))
+        sig = signal.get("signal_class")
+        reason = decision.get("reason_code")
+        key = (sig if sig in SIGNAL_CLASSES else "unknown",
+               reason if reason in TERMINAL_CODES else None)
         self.observe_total[key] = self.observe_total.get(key, 0) + 1
         detail = audit_detail(
             signal=signal, decision=decision, source=source,

@@ -320,3 +320,153 @@ def test_wiring_classify_only_typed_transport(monkeypatch):
     n = len(seen)
     api_adapter._failover_observe("t1", "a1", adapter, TimeoutError())
     assert len(seen) == n
+
+
+def test_pool_binding_degraded_matrix():
+    for bad_pool in (None, "", 123, ["pool-b"], {"p": 1}):
+        cand = conn("dst", pool="pool-b")
+        cand["account_pool_id"] = bad_pool
+        out = decide(candidates=[cand])
+        assert out["reason_code"] != "switched", bad_pool
+        assert out["would_switch_to"] is None
+    # source pool None, evidence pool-a, candidate pool-a: no bypass
+    src = conn("src", provider="openai", pool="pool-a")
+    src["account_pool_id"] = None
+    out = decide(source=src, candidates=[conn("dst", pool="pool-a")])
+    assert out["reason_code"] == "evidence_invalid"
+    # candidate pool None, evidence pool-b
+    cand = conn("dst", pool="pool-b"); cand["account_pool_id"] = None
+    assert decide(candidates=[cand])["would_switch_to"] is None
+    # evidence_valid direct: missing pool param invalid
+    assert not cf.evidence_valid(
+        ev("dst"), tenant_id="t1", connection_id="dst",
+        provider_canonical="anthropic", now=NOW)
+    assert cf.evidence_valid(
+        ev("dst"), tenant_id="t1", connection_id="dst",
+        provider_canonical="anthropic", now=NOW,
+        account_pool_id="pool-b")
+
+
+def test_canonical_compare_bypass_matrix():
+    # OpenAI source vs openai candidate (same canonical, cross-pool)
+    src = conn("src", provider="OpenAI", pool="pool-a",
+               evidence=ev("src", "OpenAI", "pool-a"))
+    cand = conn("dst", provider="openai", pool="pool-z",
+                evidence=ev("dst", "openai", "pool-z"))
+    assert decide(source=src, candidates=[cand])[
+        "reason_code"] == "no_official_connection"
+    # anthropic vs Claude
+    src2 = conn("src", provider="anthropic", pool="pool-a",
+                evidence=ev("src", "anthropic", "pool-a"))
+    cand2 = conn("dst", provider="Claude", pool="pool-z",
+                 evidence=ev("dst", "Claude", "pool-z"))
+    assert decide(source=src2, candidates=[cand2])[
+        "would_switch_to"] is None
+    # 429 same-canonical case variant
+    sig = {"signal_class": "rate_limited", "conflict": False}
+    assert decide(signal=sig, source=src, candidates=[cand])[
+        "would_switch_to"] is None
+    # legit different canonical alias still switches
+    cand3 = conn("dst", provider="Claude", pool="pool-z",
+                 evidence=ev("dst", "Claude", "pool-z"))
+    assert decide(source=src, candidates=[cand3])[
+        "reason_code"] == "switched"
+
+
+def test_transport_generic_urlerror_unknown():
+    import socket
+    import ssl
+    import urllib.error
+    from app import api_adapter
+    for exc in (urllib.error.URLError("unknown url type"),
+                urllib.error.URLError(ValueError("x")),
+                urllib.error.URLError("timed out"),
+                urllib.error.URLError(None)):
+        assert api_adapter._transport_error(exc) is None, exc
+    assert api_adapter._transport_error(
+        urllib.error.URLError(TimeoutError())) == "timeout"
+    assert api_adapter._transport_error(
+        urllib.error.URLError(ConnectionRefusedError())) \
+        == "connect_refused"
+    assert api_adapter._transport_error(
+        urllib.error.URLError(ConnectionResetError())) == "reset"
+    assert api_adapter._transport_error(
+        urllib.error.URLError(socket.gaierror())) == "dns"
+    assert api_adapter._transport_error(
+        urllib.error.URLError(ssl.SSLError("x"))) == "tls"
+    # unregistered provider + transport stays unknown
+    assert cf.classify("gemini", None,
+                       transport_error="connect_refused")[
+        "signal_class"] == "unknown"
+    assert cf.classify(None, None, transport_error="timeout")[
+        "signal_class"] == "unknown"
+    assert cf.classify("openai", None, transport_error="reset")[
+        "signal_class"] == "connection_failure"
+    assert cf.classify("openai", None,
+                       transport_error=["x"])[
+        "signal_class"] == "unknown"
+
+
+def test_nonobject_residual_matrix():
+    # reconcile unhashable rows/keys skipped, never raise
+    assert cf.reconcile_orphans(
+        [(["a"], 1, NOW - 200), ("a", [1], NOW - 200),
+         ({"a": 1}, 1, NOW - 200), ("a", True, NOW - 200)],
+        [(["a"], 1), ("a", [1]), None, "x"], now=NOW) == []
+    out = cf.reconcile_orphans(
+        [("a", 1, NOW - 200)], [(["a"], 1)], now=NOW)
+    assert out[0]["outcome"] == "unknown_aborted"
+    # recorder unhashable signal/reason
+    rec = cf.ObserveRecorder()
+    detail = rec.observe(
+        signal={"signal_class": ["x"]},
+        decision={"reason_code": {"x": 1},
+                  "excluded": {"trial": {"nested": 1},
+                               "same_pool": "2", "evil": 9},
+                  "would_switch_to": ["dst"],
+                  "candidate_snapshot_hash": {"h": 1}},
+        source={"connection_id": ["src"]},
+        agent_id=["a"], attempt_seq=[1], coalesced_count={"c": 1})
+    assert detail["signal_class"] is None
+    assert detail["reason_code"] is None
+    assert detail["from_connection_id"] is None
+    assert detail["to_connection_id"] is None
+    assert detail["agent_id"] is None
+    assert detail["candidate_snapshot_hash"] is None
+    assert detail["exclusion_summary"] == {
+        "trial": 0, "same_pool": 0, "same_canonical": 0,
+        "evidence_invalid": 0, "not_official": 0,
+        "not_equivalent": 0, "cross_tenant": 0}
+    assert list(rec.observe_total) == [("unknown", None)]
+
+
+def test_reverify_incomplete_matrix():
+    def rv(source, target, cands=None):
+        cands = [target] if cands is None else cands
+        return cf.reverify_before_switch(
+            snapshot_hash=cf._snapshot_hash(cands), source=source,
+            target=target, candidates=cands, now=NOW)
+    assert rv(SRC, conn("dst")) is None
+    # trial target / trial source
+    assert rv(SRC, conn("dst", is_trial=True)) == "evidence_invalid"
+    assert rv(conn("src", provider="openai", pool="pool-a",
+                   is_trial=True), conn("dst")) == "evidence_invalid"
+    # same pool
+    assert rv(SRC, conn("dst", pool="pool-a")) == "evidence_invalid"
+    # cross-tenant (evidence bound to its own tenant)
+    xt = conn("dst", tenant_id="t2",
+              evidence=ev("dst", tenant="t2"))
+    assert rv(SRC, xt) == "evidence_invalid"
+    # same canonical alias
+    same = conn("dst", provider="OpenAI", pool="pool-z",
+                evidence=ev("dst", "OpenAI", "pool-z"))
+    assert rv(SRC, same) == "evidence_invalid"
+    # not official / degraded pool / target not in snapshot
+    assert rv(SRC, conn("dst", official=False)) == "evidence_invalid"
+    bad = conn("dst"); bad["account_pool_id"] = None
+    assert rv(SRC, bad) == "evidence_invalid"
+    assert rv(SRC, conn("other"),
+              cands=[conn("dst")]) == "evidence_invalid"
+    # labels not covering
+    noeq = conn("dst", evidence=ev("dst", labels=("vision",)))
+    assert rv(SRC, noeq) == "evidence_invalid"

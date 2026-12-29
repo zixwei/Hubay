@@ -654,8 +654,11 @@ def _transport_error(exc):
         return "dns"
     if isinstance(reason, ssl.SSLError):
         return "tls"
-    if isinstance(exc, urllib.error.URLError):
-        return "connect_refused"
+    if isinstance(reason, (ConnectionResetError,
+                           ConnectionAbortedError)):
+        return "reset"
+    # Any other URLError reason (string/ValueError/unknown type)
+    # is not a typed transport failure: unknown, never triggers.
     return None
 
 
