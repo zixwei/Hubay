@@ -1337,9 +1337,12 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
         final Iterable<Approval> pending = _approvals.where(
           (Approval a) => a.status == 'pending' && a.target == agent.agentId,
         );
-        return pending.isEmpty
-            ? tr('还没连上: 发连接码给它')
-            : trf('等批准: {0}', <Object?>[pending.first.operation]);
+        final String hbLabel = lastHeartbeatLabel(agent);
+        final String hbSuffix = hbLabel.isEmpty ? '' : ' · $hbLabel';
+        return (pending.isEmpty
+                ? tr('还没连上: 发连接码给它')
+                : trf('等批准: {0}', <Object?>[pending.first.operation])) +
+            hbSuffix;
       case AgentState.offline:
         final String hbLabel = lastHeartbeatLabel(agent);
         final String hbSuffix = hbLabel.isEmpty ? '' : ' · $hbLabel';
@@ -1363,10 +1366,14 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
           final String hbLabel = lastHeartbeatLabel(agent);
           return tr('空闲 · 旧运行状态已过期') + (hbLabel.isEmpty ? '' : ' · $hbLabel');
         }
+        final String hbLabel = lastHeartbeatLabel(agent);
+        final String hbSuffix = hbLabel.isEmpty ? '' : ' · $hbLabel';
         if (hasActiveLease(agent) && agent.leaseAttemptId.isNotEmpty) {
-          return trf('在线 · 持有租约 {0}', <Object?>[agent.leaseAttemptId]);
+          return trf('在线 · 持有租约 {0}', <Object?>[agent.leaseAttemptId]) +
+              hbSuffix;
         }
-        return agent.presenceState == 'online' ? tr('在线 · 空闲') : tr('空闲');
+        return (agent.presenceState == 'online' ? tr('在线 · 空闲') : tr('空闲')) +
+            hbSuffix;
     }
   }
 
