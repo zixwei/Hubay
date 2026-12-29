@@ -2373,7 +2373,10 @@ const Map<String, String> kEnglishStrings = <String, String>{
   '影响': 'impact',
   '结论绑定': 'Conclusion binding',
   '尚无结论': 'No conclusion yet',
-  '{0} · {1} · 指令 v{2}{3}': '{0} · {1} · instruction v{2}{3}',
+  '{0} · {1} · {2} · 指令 v{3}{4}':
+      '{0} · {1} · {2} · instruction v{3}{4}',
+  '指令来源不明 · 指令 v{0}': 'Instruction source unknown · instruction v{0}',
+  '缺失': 'missing',
   '暂无快照': 'No snapshot',
   '尝试 ({0})': 'Attempts ({0})',
   '事件 ({0})': 'Events ({0})',

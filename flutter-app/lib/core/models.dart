@@ -2582,16 +2582,32 @@ class FleetTask {
 
   /// 四创建字段齐全才算六字段卡; 全空是旧卡; 部分有是残缺卡
   /// (规格第 3 节 fail-closed, 界面明示不冒充完整)。
-  bool get hasSixField =>
+  bool _pairOk(Map<String, dynamic> m, String howKey) =>
+      m['text'] is String &&
+      (m['text'] as String).trim().isNotEmpty &&
+      m[howKey] is String &&
+      (m[howKey] as String).trim().isNotEmpty;
+  bool get _instructionOk =>
       instructionText.trim().isNotEmpty &&
+      ((instructionKind == 'original' &&
+              (instructionSource == 'user' || instructionSource == 'owner')) ||
+          (instructionKind == 'relay' &&
+              instructionSource.trim().isNotEmpty));
+  bool get hasSixField =>
+      _instructionOk &&
       deliverables.isNotEmpty &&
       acceptanceCriteria.isNotEmpty &&
-      nonGoals.isNotEmpty;
+      acceptanceCriteria.every(
+          (Map<String, dynamic> c) => _pairOk(c, 'check')) &&
+      nonGoals.isNotEmpty &&
+      nonGoals.every((Map<String, dynamic> n) => _pairOk(n, 'judge'));
   bool get isLegacyCard =>
       instructionText.trim().isEmpty &&
       deliverables.isEmpty &&
       acceptanceCriteria.isEmpty &&
-      nonGoals.isEmpty;
+      nonGoals.isEmpty &&
+      changeLog.isEmpty &&
+      instructionVersion <= 1;
   bool get isPartialSixField => !hasSixField && !isLegacyCard;
   final Map<String, dynamic> snapshot;
   final List<Map<String, dynamic>> attempts;

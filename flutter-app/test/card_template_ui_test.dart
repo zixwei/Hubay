@@ -21,7 +21,13 @@ Map<String, dynamic> sixFieldJson() => <String, dynamic>{
         <String, dynamic>{'text': '不放松 audit', 'judge': 'diff 无阈值变更'},
       ],
       'change_log': <Map<String, dynamic>>[
-        <String, dynamic>{'change': 'initial', 'impact': 'new card'},
+        <String, dynamic>{
+          'change': 'initial',
+          'impact': 'new card',
+          'at': '2026-12-29T00:00:00Z',
+          'by': 'muse',
+          'instruction_version': 2,
+        },
       ],
       'conclusion': <String, dynamic>{
         'instruction_version': 2,
@@ -79,6 +85,49 @@ void main() {
     expect(find.textContaining('不放松 audit'), findsOneWidget);
     expect(find.textContaining('initial'), findsOneWidget);
     expect(find.textContaining('accepted'), findsOneWidget);
+    expect(find.textContaining('wuse'), findsOneWidget);
+    expect(find.textContaining('muse'), findsWidgets);
+  });
+
+  test('malformed entries and bad instruction source are partial', () {
+    Map<String, dynamic> variant(void Function(Map<String, dynamic>) edit) {
+      final Map<String, dynamic> j = sixFieldJson();
+      edit(j);
+      return j;
+    }
+
+    final List<Map<String, dynamic>> bad = <Map<String, dynamic>>[
+      variant((Map<String, dynamic> j) =>
+          j['acceptance_criteria'] = <Map<String, dynamic>>[
+            <String, dynamic>{}
+          ]),
+      variant((Map<String, dynamic> j) =>
+          j['acceptance_criteria'] = <Map<String, dynamic>>[
+            <String, dynamic>{'text': 'x'}
+          ]),
+      variant((Map<String, dynamic> j) =>
+          j['non_goals'] = <Map<String, dynamic>>[
+            <String, dynamic>{'text': 'x', 'judge': '  '}
+          ]),
+      variant((Map<String, dynamic> j) => j['instruction'] =
+          <String, dynamic>{'text': 'x', 'kind': 'original', 'source': 'muse'}),
+      variant((Map<String, dynamic> j) => j['instruction'] =
+          <String, dynamic>{'text': 'x', 'kind': 'relay', 'source': ''}),
+      variant((Map<String, dynamic> j) => j['instruction'] =
+          <String, dynamic>{'text': 'x', 'kind': 'weird', 'source': 'muse'}),
+    ];
+    for (final Map<String, dynamic> j in bad) {
+      final FleetTask t = FleetTask.fromJson(j);
+      expect(t.hasSixField, isFalse);
+      expect(t.isPartialSixField, isTrue);
+    }
+    final FleetTask wiped = FleetTask.fromJson(<String, dynamic>{
+      'task_id': 'T4',
+      'status': 'open',
+      'instruction_version': 3,
+    });
+    expect(wiped.isLegacyCard, isFalse);
+    expect(wiped.isPartialSixField, isTrue);
   });
 
   testWidgets('legacy card says no six fields', (WidgetTester tester) async {

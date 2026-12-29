@@ -1748,9 +1748,23 @@ class FleetCardTemplateSection extends StatelessWidget {
           child: Text(s, style: theme.textTheme.titleSmall),
         );
     String pair(Map<String, dynamic> m, String k, String howLabel) {
-      final String text = '${m['text'] ?? ''}';
-      final String how = '${m[k] ?? ''}';
-      return how.isEmpty ? text : '$text ($howLabel: $how)';
+      final String text = m['text'] is String ? m['text'] as String : '';
+      final String how = m[k] is String ? m[k] as String : '';
+      final String shown = text.trim().isEmpty ? tr('缺失') : text;
+      return how.trim().isEmpty ? shown : '$shown ($howLabel: $how)';
+    }
+
+    String changeLine(Map<String, dynamic> c) {
+      String s(String k) => c[k] is String ? c[k] as String : '';
+      final List<String> meta = <String>[
+        if (s('at').isNotEmpty) s('at'),
+        if (s('by').isNotEmpty) s('by'),
+        if (c['instruction_version'] is num)
+          'v${(c['instruction_version'] as num).toInt()}',
+      ];
+      final String base =
+          '· ${s('change')} (${tr('影响')}: ${s('impact')})';
+      return meta.isEmpty ? base : '$base · ${meta.join(' · ')}';
     }
 
     if (task.isLegacyCard) {
@@ -1771,12 +1785,18 @@ class FleetCardTemplateSection extends StatelessWidget {
         head(tr('指令')),
         Text(task.instructionText),
         Text(
-          task.instructionKind == 'original'
+          task.instructionKind == 'original' &&
+                  (task.instructionSource == 'user' ||
+                      task.instructionSource == 'owner')
               ? trf('主人原话 · 指令 v{0}', <Object?>[task.instructionVersion])
-              : trf('转述自 {0} · 指令 v{1}', <Object?>[
-                  task.instructionSource,
-                  task.instructionVersion,
-                ]),
+              : task.instructionKind == 'relay' &&
+                      task.instructionSource.trim().isNotEmpty
+                  ? trf('转述自 {0} · 指令 v{1}', <Object?>[
+                      task.instructionSource,
+                      task.instructionVersion,
+                    ])
+                  : trf('指令来源不明 · 指令 v{0}',
+                      <Object?>[task.instructionVersion]),
           style: theme.textTheme.bodySmall,
         ),
         head(tr('交付物')),
@@ -1790,13 +1810,14 @@ class FleetCardTemplateSection extends StatelessWidget {
         head(tr('变更记录')),
         if (task.changeLog.isEmpty) Text(tr('无变更')),
         for (final Map<String, dynamic> c in task.changeLog)
-          Text('· ${c['change'] ?? ''} (${tr('影响')}: ${c['impact'] ?? ''})'),
+          Text(changeLine(c)),
         head(tr('结论绑定')),
         if (task.conclusionVerdict == null)
           Text(tr('尚无结论'))
         else
-          Text(trf('{0} · {1} · 指令 v{2}{3}', <Object?>[
+          Text(trf('{0} · {1} · {2} · 指令 v{3}{4}', <Object?>[
             task.conclusionVerdict ?? '',
+            task.conclusionBy ?? '-',
             task.conclusionHead ?? '',
             task.conclusionVersion ?? '-',
             task.conclusionStale ? tr(' · 已过期') : '',
