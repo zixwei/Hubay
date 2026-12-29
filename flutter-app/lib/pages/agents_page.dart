@@ -3140,8 +3140,8 @@ class _SectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(AppSpacing.groupInner,
-          AppSpacing.groupGap, AppSpacing.groupInner, AppSpacing.groupInner),
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.groupInner, AppSpacing.sm, AppSpacing.groupInner, AppSpacing.xs),
       child: Text(text, style: Theme.of(context).textTheme.labelMedium),
     );
   }
