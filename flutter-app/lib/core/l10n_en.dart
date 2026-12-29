@@ -2443,6 +2443,8 @@ const Map<String, String> kEnglishStrings = <String, String>{
   '状态未知': 'Status unknown',
   '状态未知, 等最新报告': 'Status unknown, waiting for the latest report',
   '状态已过期': 'Status stale',
+  '成员状态未知': 'Member status unknown',
+  '成员状态已过期': 'Member status stale',
   '状态时间未知': 'Status time unknown',
   '截至 {0}-{1} {2}:{3}': 'As of {0}-{1} {2}:{3}',
   '状态未知 {0} 张, 等最新报告: {1}':

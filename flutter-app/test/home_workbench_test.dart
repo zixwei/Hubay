@@ -140,6 +140,52 @@ class _FakeHomeApi extends ApiClient {
   }
 }
 
+class _StaleHomeApi extends ApiClient {
+  _StaleHomeApi() : super(authStore: AuthStore());
+
+  bool failTasks = false;
+  bool failAgents = false;
+
+  @override
+  Future<List<HomeTaskItem>> listHomeTasks() async {
+    if (failTasks) throw Exception('boom');
+    return <HomeTaskItem>[
+      HomeTaskItem(
+        taskId: 't-stale',
+        title: '旧报告的卡',
+        view: 'active',
+        status: 'in_progress',
+        reason: 'xuse在做',
+        holder: 'xuse',
+        truthFreshness: 'stale',
+        truthAsOf: DateTime.utc(2026, 12, 29, 18, 0),
+      ),
+      const HomeTaskItem(
+        taskId: 't-fresh',
+        title: '新报告的卡',
+        view: 'active',
+        status: 'in_progress',
+        reason: 'xuse在做',
+        holder: 'xuse',
+        truthFreshness: 'reported',
+      ),
+    ];
+  }
+
+  @override
+  Future<List<Agent>> listAgents() async {
+    if (failAgents) throw Exception('boom');
+    return <Agent>[
+      const Agent(
+        agentId: 'muse',
+        name: 'muse',
+        role: '总协调',
+        presenceState: 'online',
+      ),
+    ];
+  }
+}
+
 void main() {
   test(
       'partition: in_review only in review column, done hidden, '
@@ -328,5 +374,64 @@ void main() {
     expect(detail.deliverables, <String>['x']);
     expect(detail.criteria, contains('t (c)'));
     expect(detail.attempts, isEmpty);
+  });
+
+  test('truthLabel: stale says expired, missing envelope unknown', () {
+    final HomeTaskItem stale = HomeTaskItem(
+      taskId: 's',
+      truthFreshness: 'stale',
+      truthAsOf: DateTime.utc(2026, 12, 29, 18, 0),
+    );
+    expect(stale.isStale, isTrue);
+    expect(stale.truthLabel, contains('状态已过期'));
+    expect(stale.truthLabel, contains('截至'));
+    const HomeTaskItem bare = HomeTaskItem(taskId: 'b');
+    expect(bare.isTruthUnknown, isTrue);
+    expect(bare.truthLabel, contains('状态未知'));
+    final HomeTaskItem fresh = HomeTaskItem(
+      taskId: 'f',
+      truthFreshness: 'reported',
+      truthAsOf: DateTime.utc(2026, 12, 29, 18, 0),
+    );
+    expect(fresh.truthLabel, contains('截至'));
+    expect(fresh.truthLabel, isNot(contains('过期')));
+  });
+
+  testWidgets(
+      'stale card labelled; refresh failure keeps last-good '
+      'with banner, agents failure says unknown',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final _StaleHomeApi api = _StaleHomeApi();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: <Override>[apiClientProvider.overrideWithValue(api)],
+        child: const MaterialApp(home: Scaffold(body: HomeWorkbenchPage())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // stale 卡明说过期+截至, 不当现行状态。
+    expect(find.textContaining('状态已过期'), findsOneWidget);
+    expect(find.byKey(const Key('home-stale-banner')), findsNothing);
+
+    // 刷新失败: 旧列保留 + stale 横幅, 不整页报错。
+    api.failTasks = true;
+    await tester.tap(find.byKey(const Key('home-refresh')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('home-stale-banner')), findsOneWidget);
+    expect(find.textContaining('显示的是上次数据'), findsOneWidget);
+    expect(find.text('旧报告的卡'), findsOneWidget);
+    expect(find.text('新报告的卡'), findsOneWidget);
+
+    // 成员拉取失败: 明说过期, 不静默清空。
+    api.failTasks = false;
+    api.failAgents = true;
+    await tester.tap(find.byKey(const Key('home-stale-retry')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('home-stale-banner')), findsNothing);
+    expect(find.byKey(const Key('home-agents-unknown')), findsOneWidget);
+    expect(find.textContaining('成员状态已过期'), findsOneWidget);
   });
 }
