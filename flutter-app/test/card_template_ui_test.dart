@@ -147,12 +147,12 @@ void main() {
           j['deliverables'] = <dynamic>['PR CI green', null]),
       variant((Map<String, dynamic> j) => j['deliverables'] = 'PR CI green'),
       // acceptance/non_goals/change_log 好条目混非对象条目
-      variant((Map<String, dynamic> j) =>
-          (j['acceptance_criteria'] as List<dynamic>).add('bad')),
-      variant((Map<String, dynamic> j) =>
-          (j['non_goals'] as List<dynamic>).add(7)),
-      variant((Map<String, dynamic> j) =>
-          (j['change_log'] as List<dynamic>).add(null)),
+      variant((Map<String, dynamic> j) => j['acceptance_criteria'] =
+          <dynamic>[...(j['acceptance_criteria'] as List<dynamic>), 'bad']),
+      variant((Map<String, dynamic> j) => j['non_goals'] =
+          <dynamic>[...(j['non_goals'] as List<dynamic>), 7]),
+      variant((Map<String, dynamic> j) => j['change_log'] =
+          <dynamic>[...(j['change_log'] as List<dynamic>), null]),
       variant((Map<String, dynamic> j) => j['acceptance_criteria'] = 'bad'),
       // instruction 非对象 / 字段非字符串
       variant((Map<String, dynamic> j) => j['instruction'] = '修 Deploy'),
