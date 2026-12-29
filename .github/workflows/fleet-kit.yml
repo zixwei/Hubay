@@ -7,6 +7,8 @@ on:
       - "fleet-kit/**"
       - "octopus/**"
       - "tests/test_taskflow_step1.py"
+      - "tests/test_fleet_p0.py"
+      - "prototype/**"
       - ".github/workflows/fleet-kit.yml"
       - "docs/**"
   push:
@@ -15,6 +17,8 @@ on:
       - "fleet-kit/**"
       - "octopus/**"
       - "tests/test_taskflow_step1.py"
+      - "tests/test_fleet_p0.py"
+      - "prototype/**"
       - ".github/workflows/fleet-kit.yml"
       - "docs/**"
 
@@ -40,6 +44,12 @@ jobs:
       - name: Root taskflow tests
         working-directory: .
         run: python -m unittest tests.test_taskflow_step1 -v
+      - name: Root fleet P0 tests
+        working-directory: .
+        run: python -m unittest tests.test_fleet_p0 -v
+      - name: Prototype tests
+        working-directory: .
+        run: python -m pytest prototype/tests/ -q
       - name: Green-path demo (no model keys)
         env:
           FLEET_SKIP_PIP: "1"
