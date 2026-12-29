@@ -2509,6 +2509,7 @@ class FleetTask {
     this.changeLog = const <Map<String, dynamic>>[],
     this.conclusionBy,
     this.conclusionVersion,
+    this.sixFieldMalformed = false,
     this.snapshot = const <String, dynamic>{},
     this.attempts = const <Map<String, dynamic>>[],
     this.events = const <Map<String, dynamic>>[],
@@ -2580,6 +2581,11 @@ class FleetTask {
   final String? conclusionBy;
   final int? conclusionVersion;
 
+  /// 六字段原始形状有坏条目 (混合坏条目/非列表/指令非对象等):
+  /// 解析时过滤展示, 但必须 fail-closed 判残缺, 不静默当完整
+  /// 或旧卡 (#519 post-merge 复核 B1/B2)。
+  final bool sixFieldMalformed;
+
   /// 四创建字段齐全才算六字段卡; 全空是旧卡; 部分有是残缺卡
   /// (规格第 3 节 fail-closed, 界面明示不冒充完整)。
   bool _pairOk(Map<String, dynamic> m, String howKey) =>
@@ -2594,6 +2600,7 @@ class FleetTask {
           (instructionKind == 'relay' &&
               instructionSource.trim().isNotEmpty));
   bool get hasSixField =>
+      !sixFieldMalformed &&
       _instructionOk &&
       deliverables.isNotEmpty &&
       acceptanceCriteria.isNotEmpty &&
@@ -2602,7 +2609,10 @@ class FleetTask {
       nonGoals.isNotEmpty &&
       nonGoals.every((Map<String, dynamic> n) => _pairOk(n, 'judge'));
   bool get isLegacyCard =>
+      !sixFieldMalformed &&
       instructionText.trim().isEmpty &&
+      instructionKind.trim().isEmpty &&
+      instructionSource.trim().isEmpty &&
       deliverables.isEmpty &&
       acceptanceCriteria.isEmpty &&
       nonGoals.isEmpty &&
@@ -2642,6 +2652,24 @@ class FleetTask {
     List<Map<String, dynamic>> mapList(Object? v) => v is List
         ? v.whereType<Map>().map(asJsonMap).toList()
         : const <Map<String, dynamic>>[];
+    // 六字段坏形状检测: 字段在场但形状不对/含坏条目即残缺,
+    // 不因过滤后剩下好条目而冒充完整, 也不冒充旧卡。
+    bool badStrList(Object? v) =>
+        v != null &&
+        (v is! List ||
+            v.any((Object? e) => e is! String || e.trim().isEmpty));
+    bool badMapList(Object? v) =>
+        v != null && (v is! List || v.any((Object? e) => e is! Map));
+    final Object? rawInstruction = json['instruction'];
+    final bool badInstruction = rawInstruction != null &&
+        (rawInstruction is! Map ||
+            <String>['text', 'kind', 'source'].any((String k) =>
+                rawInstruction[k] != null && rawInstruction[k] is! String));
+    final bool sixFieldMalformed = badInstruction ||
+        badStrList(json['deliverables']) ||
+        badMapList(json['acceptance_criteria']) ||
+        badMapList(json['non_goals']) ||
+        badMapList(json['change_log']);
     return FleetTask(
       taskId: readString(json, 'task_id') ?? '',
       title: readString(json, 'title') ?? '',
@@ -2686,6 +2714,7 @@ class FleetTask {
       changeLog: mapList(json['change_log']),
       conclusionBy: readString(conclusion, 'by'),
       conclusionVersion: readInt(conclusion, 'instruction_version'),
+      sixFieldMalformed: sixFieldMalformed,
       snapshot: snapshot,
       attempts: mapList(json['attempts']),
       events: mapList(json['events']),
