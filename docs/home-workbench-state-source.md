@@ -1,7 +1,7 @@
 # 首页工作台: 后台单一状态源 + 验收前置清单 + 输入框三态接口
 
 状态: 设计定版待复核 (xuse 主建, 2026-12-29)。真界面首页在 guse 预览过 muse 验收后按本文实现; 预览未过不写真界面代码。
-模型: LightVela deepseek-v4-pro-202606 实质二读起草 (5575 tokens), xuse 纠正三态派生口径后定版。
+模型: LightVela deepseek-v4-pro-202606 实质二读起草 (5575 tokens), xuse 纠正三态派生口径后定版; muse FAIL 三态三处返工同模型二读 PASS (8107 tokens, 首试 reasoning 吃满改 max_tokens 后通)。
 
 ## 1. 单一状态源
 
@@ -25,10 +25,12 @@
 | 4 | status=in_review 且 reviewer=me | 待我定 | 等你验收 |
 | 5 | status=blocked 且卡点等待对象=me (含 R-01 操作卡待确认) | 待我定 | 卡在哪: <原因>, 等你<动作> |
 | 6 | status=suspended 且恢复决定人=me | 待我定 | 已挂起, 等你定恢复或关闭 |
-| 7 | 其余活跃态 (open/pending_handoff/claimed/in_progress/blocked/in_review 非 me 验收) | 进行中 | 谁在做 + 最新进展一句 |
-| 8 | conclusion.verdict=returned (退回重做) | 进行中 | 已打回, <负责人>重做中 |
+| 7 | status=done 且 conclusion.verdict 非 accepted (returned/delivered/空/无 conclusion) | 进行中 | 已交付待验收确认 (verdict=returned 时: 已打回待重开), 不算已完成 |
+| 8 | conclusion.verdict=returned 且 status in (open/pending_handoff/claimed/in_progress/blocked) | 进行中 | 已打回, <负责人>重做中 (blocked 时附卡在哪等谁) |
+| 9 | status=suspended 且恢复决定人非 me | 进行中 | 已挂起, 等<恢复决定人>定恢复或关闭 |
+| 10 | 其余活跃态 (open/pending_handoff/claimed/in_progress/blocked/in_review 非 me 验收) | 进行中 | 谁在做 + 最新进展一句 |
 
-注: open/pending_handoff 不自动进待我定, 只有需要主人本人动作时才进; 否则主人又成巡查员。
+注: open/pending_handoff 不自动进待我定, 只有需要主人本人动作时才进; 否则主人又成巡查员。序 3-6 待我定优先于序 7-10: blocked+returned 且等待对象=me 仍进待我定 (先要主人动作), in_review 带旧 returned verdict 按验收人归属 (序 4/10), suspended+returned 按恢复决定人归属 (序 6/9)。九态全覆盖: done 由序 1/7, void 由序 2, suspended 由序 6/9, 其余五态由序 3-5/8/10, 无无归属组合。
 
 ## 3. 验收前置清单 (进 in_review 前后端强制)
 
@@ -70,7 +72,10 @@
 
 | 规则 | 测试名 |
 |---|---|
-| 三态派生 8 条序 | test_home_view_derivation_matrix |
+| 三态派生 10 条序 | test_home_view_derivation_matrix |
+| returned 活跃态命中序 8 不被序 10 吞 (open/blocked 非 me) | test_returned_active_hits_before_generic |
+| done 非 accepted (returned/delivered/空) 进进行中不算已完成 | test_done_non_accepted_is_active |
+| suspended 恢复决定人非 me 进进行中 | test_suspended_non_me_is_active |
 | open 不进待我定 | test_open_task_not_needs_me |
 | in_review reviewer=me 才待我定 | test_in_review_only_reviewer_needs_me |
 | 前置清单 8 项逐项缺项 422 | test_in_review_checklist_missing_each |
