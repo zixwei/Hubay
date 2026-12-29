@@ -241,7 +241,7 @@ class Board:
         self.questions[qid] = Question(
             qid, attempt_id or f"{t.id}#0", actor, text,
             {"reassign": "改派给指定成员 (人工指定, 不自动)",
-             "abandon": "作废这张卡"},
+             "abandon": "取消这张卡"},
             "reassign", resolver, False, None, None, raised_at=now,
             expires_at=now + QUESTION_EXPIRES_AFTER)
         t.status = TaskStatus.BLOCKED
@@ -615,7 +615,7 @@ class Board:
                 raise FleetError(
                     f"{task_id} is {t.status.value} ({TASK_STATUS_LABELS[t.status]}), "
                     f"already claimed by {t.holder}" if t.holder else
-                    f"{task_id} is {t.status.value} ({TASK_STATUS_LABELS[t.status]}), not open （待领）")
+                    f"{task_id} is {t.status.value} ({TASK_STATUS_LABELS[t.status]}), not open （等人接）")
             missing = [d for d in t.depends_on if not self._dep_done(d)]
             if missing:
                 raise FleetError(f"{task_id} has unfinished deps {missing}")
@@ -1157,7 +1157,7 @@ class Board:
             t = self._task(task_id)
             if t.status != TaskStatus.SUSPENDED:
                 self.check_transition(t, TaskStatus.OPEN)  # raises with the table
-                raise FleetError(f"{task_id} is {t.status.value}, not suspended （挂起）")
+                raise FleetError(f"{task_id} is {t.status.value}, not suspended （先放一放）")
             # S-F3: mirror suspend's guard; an unrelated agent must not
             # resurrect a dispatcher-suspended card.
             if role not in {self._norm(t.dispatcher), self._norm(t.reviewer)} \

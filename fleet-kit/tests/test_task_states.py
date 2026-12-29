@@ -112,7 +112,7 @@ def test_nine_states_labels_and_legacy_migration():
         "open", "pending_handoff", "claimed", "in_progress", "blocked",
         "in_review", "done", "suspended", "void"]
     assert [TASK_STATUS_LABELS[s] for s in TaskStatus] == [
-        "待领", "待接手", "已领", "进行中", "卡住", "待审", "完成", "挂起", "作废"]
+        "等人接", "待接手", "已有人接", "进行中", "卡住", "等验收", "完成", "先放一放", "已取消"]
     assert migrate_task_status("submitted") is TaskStatus.OPEN
     assert migrate_task_status("working") is TaskStatus.IN_PROGRESS
     assert migrate_task_status("completed") is TaskStatus.DONE
@@ -209,14 +209,14 @@ def test_board_return_expired_keeps_attempts_and_illegal_transitions():
 
 def test_http_full_lifecycle_and_complete_guard(client, clock):
     t = _add(client, "T-100", reviewer="reviewer")
-    assert t["status"] == "open" and t["status_label"] == "待领"
+    assert t["status"] == "open" and t["status_label"] == "等人接"
     assert t["dispatcher"] == "user" and t["reviewer"] == "reviewer"
 
     r = client.post("/fleet/tasks/T-100/claim", json={"lease_minutes": 30},
                     headers=CODER)
     assert r.status_code == 200, r.text
     attempt = r.json()["attempt_id"]
-    assert r.json()["task"]["status_label"] == "已领"
+    assert r.json()["task"]["status_label"] == "已有人接"
     assert r.json()["task"]["lease_minutes"] == 30
     # already claimed -> conflict
     r2 = client.post("/fleet/tasks/T-100/claim", json=None, headers=RESEARCHER)
@@ -236,7 +236,7 @@ def test_http_full_lifecycle_and_complete_guard(client, clock):
     d = client.post(f"/fleet/attempts/{quote(attempt, safe='')}/deliver",
                     json={"output_ref": "pr#1"}, headers=CODER)
     assert d.status_code == 200 and d.json()["in_review"] is True
-    assert _task(client, "T-100")["status_label"] == "待审"
+    assert _task(client, "T-100")["status_label"] == "等验收"
     # executor cannot complete; a bystander agent cannot either
     assert client.post("/fleet/tasks/T-100/complete", json={},
                        headers=CODER).status_code == 409
@@ -279,10 +279,10 @@ def test_http_handoff_pending_and_illegal_transition(client):
     # suspend + resume via transition
     assert client.post("/fleet/tasks/T-101/transition",
                        json={"target": "suspended"}, headers=ADMIN).status_code == 200
-    assert _task(client, "T-101")["status_label"] == "挂起"
+    assert _task(client, "T-101")["status_label"] == "先放一放"
     assert client.post("/fleet/tasks/T-101/transition",
                        json={"target": "open"}, headers=ADMIN).status_code == 200
-    assert _task(client, "T-101")["status_label"] == "待领"
+    assert _task(client, "T-101")["status_label"] == "等人接"
 
 
 def test_http_lease_expiry_return_and_tenant_isolation(client, clock):

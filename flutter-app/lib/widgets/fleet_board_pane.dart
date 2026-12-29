@@ -224,10 +224,10 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
   }
 
   String _viewLabel(FleetBoardView view) => switch (view) {
-        FleetBoardView.claimable => tr('待领'),
+        FleetBoardView.claimable => tr('等人接'),
         FleetBoardView.inProgress => tr('进行中'),
         FleetBoardView.pendingHandoff => tr('待接手'),
-        FleetBoardView.inReview => tr('待审'),
+        FleetBoardView.inReview => tr('等验收'),
         FleetBoardView.owner => tr('待主人决定'),
       };
 
@@ -655,7 +655,7 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
             TextField(
                 controller: assigneeCtl,
                 decoration:
-                    InputDecoration(labelText: tr('指派给 (空=待领池)'))),
+                    InputDecoration(labelText: tr('指派给 (空=等人接)'))),
             TextField(
                 controller: reviewerCtl,
                 decoration: InputDecoration(labelText: tr('验收人'))),
@@ -818,7 +818,7 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
         );
 
     Widget deleteBtn() => Tooltip(
-          message: tr('后端无删除舰队卡接口 (无 DELETE /fleet 路由), 请用取消/作废代替'),
+          message: tr('后端无删除舰队卡接口 (无 DELETE /fleet 路由), 请用取消代替'),
           child: OutlinedButton(
             key: ValueKey<String>('fleet-act-delete-${task.taskId}'),
             onPressed: null,
@@ -827,11 +827,11 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
         );
 
     final String claimReason =
-        tr('领取只认 agent 本人 key, 主人身份不能代领; 页面接 agent 通道后可用');
+        tr('接卡只认 agent 本人 key, 主人身份不能替他接; 页面接 agent 通道后可用');
     switch (task.status) {
       case 'open':
         return <Widget>[
-          btn(tr('领取'), FleetTaskAction.claim, tr('已领取'),
+          btn(tr('接这张'), FleetTaskAction.claim, tr('已接下'),
               disabledReason: widget.onTaskAction == null ? claimReason : null),
           reassignBtn(),
           editBtn(),
@@ -844,7 +844,7 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
           btn(tr('接受接手'), FleetTaskAction.acceptHandoff, tr('已接受'),
               disabledReason: widget.onTaskAction == null ? claimReason : null),
           btn(tr('拒绝接手'), FleetTaskAction.rejectHandoff,
-              tr('已退回待领'),
+              tr('已退回等人接'),
               confirm: true),
           reassignBtn(),
           btn(tr('催办'), FleetTaskAction.urge, tr('已催办')),
@@ -860,13 +860,13 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
               confirm: true),
           reassignBtn(),
           btn(tr('催办'), FleetTaskAction.urge, tr('已催办')),
-          btn(tr('挂起'), FleetTaskAction.suspend, tr('已挂起'),
+          btn(tr('先放一放'), FleetTaskAction.suspend, tr('已先放一放'),
               confirm: true),
           editBtn(),
         ];
       case 'suspended':
         return <Widget>[
-          btn(tr('恢复'), FleetTaskAction.restore, tr('已恢复到待领')),
+          btn(tr('恢复'), FleetTaskAction.restore, tr('已恢复到等人接')),
           btn(tr('取消任务'), FleetTaskAction.cancel, tr('已取消'),
               confirm: true),
           editBtn(),
@@ -885,7 +885,7 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
       case 'void':
         return <Widget>[
           Tooltip(
-            message: tr('已完成/已作废为终态, 后端不许恢复; 需要重做请新建副本'),
+            message: tr('已完成/已取消不能恢复; 需要重做请新建副本'),
             child: OutlinedButton(
               key: ValueKey<String>('fleet-act-restore-${task.taskId}'),
               onPressed: null,
@@ -946,7 +946,7 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
           message: (widget.onOpenNamedAcks == null &&
                   widget.namedAcksLoader == null)
               ? tr('页面未接未回清单通道')
-              : tr('点开未回清单, 可催办/作废'),
+              : tr('点开未回清单, 可催办/取消'),
           child: ActionChip(
             key: const ValueKey<String>('fleet-named-acks-chip'),
             avatar: const Icon(Icons.mark_email_unread_outlined, size: 16),
@@ -975,14 +975,14 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
               _showReadOnlyList(context, tr('已完成'), _filtered(views.done)),
         ),
         ActionChip(
-          label: Text(trf('已作废 {0}', <Object?>[views.voided.length])),
+          label: Text(trf('已取消 {0}', <Object?>[views.voided.length])),
           onPressed: () =>
-              _showReadOnlyList(context, tr('已作废'), _filtered(views.voided)),
+              _showReadOnlyList(context, tr('已取消'), _filtered(views.voided)),
         ),
         if (widget.stale)
           Chip(
             avatar: const Icon(Icons.cloud_off_outlined, size: 16),
-            label: Text(tr('任务验收待审没拉到, 可能还有待处理事项')),
+            label: Text(tr('等验收的任务没拉到, 可能还有待处理事项')),
           ),
         // B-2: action_cards 单区 stale 点渲染在状态条。
         if (widget.staleFields.contains('action_cards') ||
@@ -1285,56 +1285,56 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
         final FleetFieldState state = board.fieldState('claimable');
         final List<Widget Function()> items = <Widget Function()>[];
         if (state == FleetFieldState.missing) {
-          items.add(() => _banner(tr('可领状态未知 (Hub 版本过旧), 下面是全部待领卡')));
+          items.add(() => _banner(tr('能不能接还不知道 (Hub 版本过旧), 下面是全部等人接的卡')));
           final List<FleetTask> open = board.tasks
               .where((FleetTask t) => t.status == 'open')
               .toList()
             ..sort((FleetTask a, FleetTask b) => a.taskId.compareTo(b.taskId));
           for (final FleetTask t in _filtered(open)) {
-            items.add(() => _card(context, t, extraMark: tr('可领状态未知')));
+            items.add(() => _card(context, t, extraMark: tr('能不能接还不知道')));
           }
-          if (open.isEmpty) items.add(() => _empty(tr('暂无待领卡')));
+          if (open.isEmpty) items.add(() => _empty(tr('暂无等人接的卡')));
           return items;
         }
         if (state == FleetFieldState.bad &&
             !widget.retainedFields.contains('claimable')) {
-          items.add(() => _banner(tr('可领数据异常, 下面是全部待领卡')));
+          items.add(() => _banner(tr('能不能接的数据异常, 下面是全部等人接的卡')));
           final List<FleetTask> open = board.tasks
               .where((FleetTask t) => t.status == 'open')
               .toList()
             ..sort((FleetTask a, FleetTask b) => a.taskId.compareTo(b.taskId));
           for (final FleetTask t in _filtered(open)) {
-            items.add(() => _card(context, t, extraMark: tr('可领状态未知')));
+            items.add(() => _card(context, t, extraMark: tr('能不能接还不知道')));
           }
-          if (open.isEmpty) items.add(() => _empty(tr('暂无待领卡')));
+          if (open.isEmpty) items.add(() => _empty(tr('暂无等人接的卡')));
           return items;
         }
         if (state == FleetFieldState.bad) {
-          items.add(() => _banner(tr('可领数据没拉到最新, 显示上次数据')));
+          items.add(() => _banner(tr('能不能接的数据没拉到最新, 显示上次数据')));
         }
         items.add(() =>
-            _section(trf('可领 ({0})', <Object?>[views.claimableTasks.length])));
+            _section(trf('能接 ({0})', <Object?>[views.claimableTasks.length])));
         if (views.claimableTasks.isEmpty) {
-          items.add(() => _empty(tr('暂无可领卡')));
+          items.add(() => _empty(tr('暂无能接的卡')));
         }
         for (final FleetTask t in _filtered(views.claimableTasks)) {
           items.add(() => _card(context, t));
         }
         items.add(() =>
-            _section(trf('暂不可领 ({0})', <Object?>[views.unclaimable.length])));
+            _section(trf('暂时不能接 ({0})', <Object?>[views.unclaimable.length])));
         if (views.unclaimable.isEmpty) {
-          items.add(() => _empty(tr('暂无暂不可领卡')));
+          items.add(() => _empty(tr('暂无暂时不能接的卡')));
         }
         for (final UnclaimableCard c in views.unclaimable.where((UnclaimableCard c) => _matches(c.task))) {
           final String mark = switch (c.reason) {
-            UnclaimableReason.frozen => tr('暂不可领: 领取冻结'),
+            UnclaimableReason.frozen => tr('暂时不能接: 已冻结'),
             UnclaimableReason.blockingRelease =>
-              trf('暂不可领: 堵版, 等 {0}', <Object?>[c.blockingId]),
-            UnclaimableReason.waitingQuestion => tr('暂不可领: 等决议 Q'),
+              trf('暂时不能接: 等 {0} 先发版', <Object?>[c.blockingId]),
+            UnclaimableReason.waitingQuestion => tr('暂时不能接: 等问题定下来'),
             UnclaimableReason.waitingDependency => c.dependencyKnown
-                ? trf('暂不可领: 等依赖 {0}', <Object?>[c.dependencyId])
-                : trf('暂不可领: 依赖未知 {0}', <Object?>[c.dependencyId]),
-            UnclaimableReason.backendExcluded => tr('暂不可领 (后端未列入 claimable)'),
+                ? trf('暂时不能接: 等 {0} 先做完', <Object?>[c.dependencyId])
+                : trf('暂时不能接: 前置任务未知 {0}', <Object?>[c.dependencyId]),
+            UnclaimableReason.backendExcluded => tr('暂时不能接 (后端没列入可接清单)'),
           };
           items.add(() => _card(context, c.task, extraMark: mark));
         }
@@ -1395,7 +1395,7 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
               ));
         }
         if (views.inReview.isEmpty) {
-          items.add(() => _empty(tr('暂无待审卡')));
+          items.add(() => _empty(tr('暂无等验收的卡')));
         }
         for (final FleetTask t in _filtered(views.inReview)) {
           items.add(() => _card(context, t));
@@ -1488,9 +1488,9 @@ class FleetTaskCard extends StatelessWidget {
     final String? category = fleetCategoryLabel(task.category);
     final List<String> marks = <String>[
       if (extraMark != null) extraMark!,
-      if (task.claimFrozen) tr('领取冻结'),
+      if (task.claimFrozen) tr('暂时不能接'),
       if (task.status == 'blocked') tr('卡住'),
-      if (task.status == 'suspended') tr('挂起'),
+      if (task.status == 'suspended') tr('先放一放'),
       if (task.reassignedFrom.isNotEmpty)
         trf('已改派 (原 {0})', <Object?>[task.reassignedFrom.join(', ')]),
       if (task.conclusionStale) tr('结论已过期'),
@@ -1935,9 +1935,9 @@ class _NamedAcksSheetState extends State<_NamedAcksSheet> {
     final bool? ok = await showDialog<bool>(
       context: context,
       builder: (BuildContext d) => AlertDialog(
-        title: Text(tr('作废此条未回')),
+        title: Text(tr('取消此条未回')),
         content: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
-          Text(trf('{0} 的未回记录将作废, 不再计数。', <Object?>[r.namedFor])),
+          Text(trf('{0} 的未回记录将取消, 不再计数。', <Object?>[r.namedFor])),
           TextField(
             controller: ctl,
             decoration: InputDecoration(labelText: tr('原因 (可空)')),
@@ -1949,7 +1949,7 @@ class _NamedAcksSheetState extends State<_NamedAcksSheet> {
               child: Text(tr('取消'))),
           FilledButton(
               onPressed: () => Navigator.pop(d, true),
-              child: Text(tr('确认作废'))),
+              child: Text(tr('确认取消'))),
         ],
       ),
     );
@@ -1960,7 +1960,7 @@ class _NamedAcksSheetState extends State<_NamedAcksSheet> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(trf('作废失败: {0}', <Object?>[e]))));
+            SnackBar(content: Text(trf('取消失败: {0}', <Object?>[e]))));
       }
     }
   }
@@ -2001,7 +2001,7 @@ class _NamedAcksSheetState extends State<_NamedAcksSheet> {
                 Navigator.pop(d);
                 _void(context, r);
               },
-              child: Text(tr('作废此条')),
+              child: Text(tr('取消此条')),
             ),
           FilledButton(
               onPressed: () => Navigator.pop(d), child: Text(tr('关闭'))),
@@ -2119,7 +2119,7 @@ class _NamedAcksSheetState extends State<_NamedAcksSheet> {
                                                       'fleet-ack-void-${r.namedFor}'),
                                                   icon: const Icon(
                                                       Icons.block_outlined),
-                                                  tooltip: tr('作废此条'),
+                                                  tooltip: tr('取消此条'),
                                                   onPressed: () =>
                                                       _void(context, r),
                                                 ),

@@ -1359,7 +1359,7 @@ void main() {
     await tester.tap(find.textContaining('任务板 (agent 视图)'));
     await tester.pump(const Duration(milliseconds: 200));
     // taskflow 第 3 步五视图 (宽屏五列): 旧四分区口径作废。
-    expect(find.text('待审 1'), findsOneWidget);
+    expect(find.text('等验收 1'), findsOneWidget);
     expect(find.text('七工具报告'), findsOneWidget);
     expect(find.text('进行中 1'), findsOneWidget);
     expect(find.text('迁移表'), findsOneWidget);
@@ -1370,7 +1370,7 @@ void main() {
     expect(find.text('交接卡'), findsOneWidget);
     expect(find.textContaining('-> wuse'), findsOneWidget);
     // fake board 无 claimable 字段: 待领徽标显 ? 不显 0 (B7)。
-    expect(find.text('待领 ?'), findsOneWidget);
+    expect(find.text('等人接 ?'), findsOneWidget);
     expect(find.text('待领卡'), findsOneWidget);
     expect(find.text('卡点: Q-007'), findsOneWidget);
     // Hub 任务列表照常显示。
@@ -1444,15 +1444,15 @@ void main() {
         <String, dynamic>{'tasks': <dynamic>[]});
     expect(empty.tasks, isEmpty);
     expect(fleetHeartbeatLabel('lost'), '失联');
-    expect(fleetTaskStatusLabel('in_review'), '待审');
+    expect(fleetTaskStatusLabel('in_review'), '等验收');
     expect(fleetTaskStatusLabel('pending_handoff'), '待接手');
-    expect(fleetTaskStatusLabel('open'), '待领');
-    expect(fleetTaskStatusLabel('claimed'), '已领');
+    expect(fleetTaskStatusLabel('open'), '等人接');
+    expect(fleetTaskStatusLabel('claimed'), '已有人接');
     expect(fleetTaskStatusLabel('in_progress'), '进行中');
     expect(fleetTaskStatusLabel('blocked'), '卡住');
     expect(fleetTaskStatusLabel('done'), '完成');
-    expect(fleetTaskStatusLabel('suspended'), '挂起');
-    expect(fleetTaskStatusLabel('void'), '作废');
+    expect(fleetTaskStatusLabel('suspended'), '先放一放');
+    expect(fleetTaskStatusLabel('void'), '已取消');
     final DateTime now = DateTime.utc(2026, 12, 11, 8, 0);
     expect(fleetLeaseText(null, now: now), '无租约');
     expect(fleetLeaseText(now.subtract(const Duration(minutes: 1)), now: now),
