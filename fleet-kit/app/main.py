@@ -273,6 +273,10 @@ Endpoints (all except /health require X-API-Key; /ops/* take the operator key):
   PUT  /secrets/{name}/grants        replace which agents may read it (tenant admin)
   POST /secrets/rotate               re-encrypt all secrets under the current master
                                      key (tenant admin; master-key rotation)
+  GET  /tenants/me/export            full export of own tenant (tenant admin;
+                                     secrets metadata only, manifest sha256)
+  DELETE /tenants/me                 delete own tenant (tenant admin; explicit
+                                     confirmation; receipt discloses retention)
   GET  /agent/secrets                names granted to the calling agent (agent key)
   GET  /agent/secrets/{name}         read one granted secret (agent key; 403 when not
                                      granted or nonexistent; audited by name only)
@@ -1516,6 +1520,61 @@ def revoke_all_browser_sessions(auth=Depends(require_tenant_auth)):
     except Exception:
         pass
     return {"revoked": n}
+
+
+# --- Tenant export / deletion (data-responsibility threshold 4) -----
+@app.get("/tenants/me/export")
+def export_my_tenant(auth=Depends(require_tenant_auth)):
+    """Full export of the caller's own tenant (tenant-admin only).
+
+    The tenant comes from the auth principal; there is no tenant
+    parameter to point at another tenant. Secrets export as metadata
+    only (values/ciphertext redacted); the manifest carries row
+    counts and a sha256 over the canonical payload.
+    """
+    from app import tenant_export_delete as _ted
+
+    payload = _ted.export_tenant(auth["tenant_id"])
+    audit.record(auth["tenant_id"], "tenant.export", auth["tenant_id"],
+                 {"total_rows": payload["manifest"]["total_rows"],
+                  "shared_file_count":
+                      payload["manifest"]["shared_file_count"],
+                  "sha256": payload["manifest"]["sha256"],
+                  "principal": audit.principal(auth)})
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
+
+@app.delete("/tenants/me")
+def delete_my_tenant(body: dict = Body(...),
+                     auth=Depends(require_tenant_auth)):
+    """Delete the caller's own tenant (tenant-admin only).
+
+    Explicit confirmation: the body must echo the tenant id and the
+    word DELETE ({"confirm_tenant_id": ..., "confirm": "DELETE"}).
+    Purges every tenant-scoped table and the shared-file bytes,
+    revokes sessions and tombstones the tenant key hashes; the
+    receipt discloses what is retained (audit tombstone, revocation
+    records, backup snapshots until rotation).
+    """
+    from app import tenant_export_delete as _ted
+
+    if (not isinstance(body, dict)
+            or body.get("confirm") != "DELETE"
+            or body.get("confirm_tenant_id") != auth["tenant_id"]):
+        raise HTTPException(
+            status_code=400,
+            detail="confirmation required: "
+                   "{\"confirm_tenant_id\": <your tenant id>, "
+                   "\"confirm\": \"DELETE\"}")
+    receipt = _ted.delete_tenant(auth["tenant_id"])
+    audit.record(auth["tenant_id"], "tenant.delete", auth["tenant_id"],
+                 {"total_rows_purged": receipt["total_rows_purged"],
+                  "shared_files_removed": receipt["shared_files_removed"],
+                  "sessions_revoked": receipt["sessions_revoked"],
+                  "backup_retention_snapshots":
+                      _ted.BACKUP_RETENTION_SNAPSHOTS,
+                  "principal": audit.principal(auth)})
+    return JSONResponse(receipt, headers={"Cache-Control": "no-store"})
 
 
 # --- Google + ChatGPT login identity (login-identity-design C1-C8) --
