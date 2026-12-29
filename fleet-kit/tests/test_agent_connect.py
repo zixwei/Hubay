@@ -1354,3 +1354,202 @@ def test_fetch_tasks_paged_propagates_failure(monkeypatch):
         lambda *a, **kw: (0, {"detail": "cannot reach Hub"}))
     status, payload = mod._fetch_tasks_paged()
     assert status == 0 and "detail" in payload
+
+
+def _etag_opener(mod, monkeypatch, seen):
+    import urllib.error
+
+    class FakeResp:
+        status = 200
+        headers = {"ETag": 'W/"abc"'}
+
+        def read(self):
+            return b'{"v": 1}'
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    class FakeOpener:
+        def open(self, req, timeout=None):
+            headers = dict(req.header_items())
+            seen.append(headers)
+            if headers.get("If-none-match") == 'W/"abc"':
+                raise urllib.error.HTTPError(
+                    req.full_url, 304, "Not Modified", {}, None)
+            return FakeResp()
+
+    monkeypatch.setattr(
+        mod.urllib.request, "build_opener",
+        lambda *a, **k: FakeOpener())
+
+
+def test_etag_cache_persists_across_processes(monkeypatch, tmp_path):
+    """#jty691: one-shot inbox processes must reuse the ETag a
+    previous process stored beside the state file, so the first
+    GET of a fresh process already sends If-None-Match."""
+    cache_file = tmp_path / "state.json.etag-cache.json"
+    monkeypatch.setenv("OCTOPUS_ETAG_CACHE_FILE", str(cache_file))
+    seen = []
+    mod = _load()
+    _etag_opener(mod, monkeypatch, seen)
+    assert mod.request(
+        "GET", "/tasks", hub="https://hub.example",
+        key="key-a") == (200, {"v": 1})
+    assert "If-none-match" not in seen[0]
+    assert cache_file.exists()
+    assert oct(cache_file.stat().st_mode)[-3:] == "600"
+    assert "key-a" not in cache_file.read_text()
+    # Fresh module instance = fresh process: INM on first GET.
+    mod2 = _load()
+    _etag_opener(mod2, monkeypatch, seen)
+    assert mod2.request(
+        "GET", "/tasks", hub="https://hub.example",
+        key="key-a") == (200, {"v": 1})
+    assert seen[1].get("If-none-match") == 'W/"abc"'
+
+
+def test_etag_cache_corrupt_file_fails_open(monkeypatch, tmp_path):
+    cache_file = tmp_path / "cache.json"
+    cache_file.write_text("{not json")
+    monkeypatch.setenv("OCTOPUS_ETAG_CACHE_FILE", str(cache_file))
+    seen = []
+    mod = _load()
+    _etag_opener(mod, monkeypatch, seen)
+    assert mod.request(
+        "GET", "/tasks", hub="https://hub.example",
+        key="key-a") == (200, {"v": 1})
+    # Corrupt file was replaced by a valid cache on persist.
+    assert json.loads(cache_file.read_text())["etag"]
+
+
+def test_request_429_get_retries_after_retry_after(monkeypatch):
+    """#jty691: GET 429 waits Retry-After (capped, jittered) and
+    retries; write requests never retry on 429."""
+    import urllib.error
+    mod = _load()
+    sleeps = []
+    monkeypatch.setattr(mod.time, "sleep", sleeps.append)
+    calls = {"n": 0}
+
+    class FakeResp:
+        status = 200
+        headers = {}
+
+        def read(self):
+            return b'{"ok": true}'
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    class FakeOpener:
+        def open(self, req, timeout=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url, 429, "Too Many",
+                    {"Retry-After": "2"}, None)
+            return FakeResp()
+
+    monkeypatch.setattr(
+        mod.urllib.request, "build_opener",
+        lambda *a, **k: FakeOpener())
+    assert mod.request("GET", "/tasks", hub="https://hub.example") == (200, {"ok": True})
+    assert calls["n"] == 2
+    assert len(sleeps) == 1 and 2.0 <= sleeps[0] <= 2.4
+    # No Retry-After header: exponential 1s base.
+    calls["n"] = 0
+    sleeps.clear()
+
+    class NoHeaderOpener(FakeOpener):
+        def open(self, req, timeout=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url, 429, "Too Many", {}, None)
+            return FakeResp()
+
+    monkeypatch.setattr(
+        mod.urllib.request, "build_opener",
+        lambda *a, **k: NoHeaderOpener())
+    assert mod.request("GET", "/tasks", hub="https://hub.example") == (200, {"ok": True})
+    assert len(sleeps) == 1 and 1.0 <= sleeps[0] <= 1.2
+
+
+def test_inbox_incremental_messages_merge(monkeypatch, tmp_path):
+    """#jty691: second inbox run fetches ?since=<cursor> only and
+    merges fresh messages into cached history, output shape and
+    order unchanged, no _seq leaking."""
+    monkeypatch.setenv(
+        "OCTOPUS_ETAG_CACHE_FILE", str(tmp_path / "cache.json"))
+    mod = _load()
+    mod.HUB_URL = "https://hub.example"
+    mod.AGENT_KEY = "key-a"
+    calls = []
+    full = [
+        {"seq": 1, "sender_agent_id": "muse",
+         "recipient_agent_id": "xuse", "event_type": "dm",
+         "payload": {"text": "one"}},
+        {"seq": 2, "sender_agent_id": "xuse",
+         "recipient_agent_id": "muse", "event_type": "dm",
+         "payload": {"text": "two"}},
+    ]
+
+    def fake_request(method, path, body=None, hub=None, key=None):
+        calls.append(path)
+        if path == "/tasks/t1/messages":
+            return 200, full
+        if path == "/tasks/t1/messages?since=2":
+            return 200, {
+                "messages": [
+                    {"seq": 3, "sender_agent_id": "muse",
+                     "recipient_agent_id": "xuse",
+                     "event_type": "dm",
+                     "payload": {"text": "three"}}],
+                "total": 3, "has_more": False, "next_cursor": 3}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(mod, "request", fake_request)
+    task = {"task_id": "t1", "status": "submitted"}
+    status, entry = mod._task_with_messages(task, incremental=True)
+    assert status == 200
+    assert [m["text"] for m in entry["messages"]] == ["one", "two"]
+    # Fresh process: cursor + history come from disk.
+    mod2 = _load()
+    mod2.HUB_URL = "https://hub.example"
+    mod2.AGENT_KEY = "key-a"
+    monkeypatch.setattr(mod2, "request", fake_request)
+    status, entry = mod2._task_with_messages(task, incremental=True)
+    assert status == 200
+    assert [m["text"] for m in entry["messages"]] == [
+        "one", "two", "three"]
+    assert all("_seq" not in m for m in entry["messages"])
+    assert calls == ["/tasks/t1/messages",
+                     "/tasks/t1/messages?since=2"]
+
+
+def test_inbox_incremental_old_hub_bare_list_downgrades(
+        monkeypatch, tmp_path):
+    """Old Hub ignoring ?since= answers a bare list: replace
+    history, never duplicate."""
+    monkeypatch.setenv(
+        "OCTOPUS_ETAG_CACHE_FILE", str(tmp_path / "cache.json"))
+    mod = _load()
+    mod.HUB_URL = "https://hub.example"
+    mod.AGENT_KEY = "key-a"
+    msgs = [{"seq": 1, "sender_agent_id": "muse",
+             "recipient_agent_id": "xuse", "event_type": "dm",
+             "payload": {"text": "one"}}]
+    monkeypatch.setattr(
+        mod, "request", lambda *a, **k: (200, msgs))
+    task = {"task_id": "t1", "status": "submitted"}
+    assert mod._task_with_messages(
+        task, incremental=True)[0] == 200
+    status, entry = mod._task_with_messages(task, incremental=True)
+    assert status == 200
+    assert [m["text"] for m in entry["messages"]] == ["one"]

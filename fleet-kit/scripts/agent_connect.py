@@ -233,20 +233,120 @@ def save_state(path, state):
     os.chmod(path, 0o600)
 
 
-# #jty691 INM0 fix: process-local ETag cache for polling GETs.
-# Script pollers that never send If-None-Match re-download full
-# bodies every cycle and drown the Hub 304 accounting. Keyed by
-# hub + path + credential hash, so a cached body can only be
-# replayed inside the identity scope that fetched it; the raw
-# key is never stored. Bounded; oldest entry evicted first.
+# #jty691 INM0 fix: ETag cache for polling GETs, persisted across
+# processes. Script pollers that never send If-None-Match
+# re-download full bodies every cycle and drown the Hub 304
+# accounting; the first cut kept the cache in a process-local
+# dict, but inbox runs as a one-shot process, so every run
+# started empty and INM stayed 0 (2026-12-29 root cause). The
+# cache now lives beside the state file (<state>.etag-cache.json,
+# 0600, atomic replace), keyed by hub + path + credential hash,
+# so a cached body can only be replayed inside the identity
+# scope that fetched it; the raw key is never stored. Bounded;
+# oldest entry evicted first. Every disk touch is fail-open: a
+# missing/corrupt/unwritable cache file degrades to the old
+# process-local behaviour, never a crash. The same file holds
+# inbox message cursors (see _task_with_messages).
 _ETAG_CACHE: dict[tuple, tuple[str, object]] = {}
 _ETAG_CACHE_MAX = 256
+_ETAG_ENTRY_MAX_BYTES = 512 * 1024
+_ETAG_CACHE_FILE: str | None = None
+_ETAG_CACHE_LOADED = False
+_INBOX_CURSORS: dict[str, dict] = {}
 
 
 def _etag_cache_key(hub_url: str, path: str, api_key: str):
     scope = hashlib.sha256(
         (api_key or "").encode()).hexdigest()[:16]
     return (hub_url, path, scope)
+
+
+def _cache_file_path() -> str | None:
+    override = os.environ.get("OCTOPUS_ETAG_CACHE_FILE", "")
+    if override:
+        return override
+    return _ETAG_CACHE_FILE
+
+
+def _load_persisted_cache() -> None:
+    """Merge the on-disk cache into memory once per process.
+    In-memory entries win (they are at least as fresh)."""
+    global _ETAG_CACHE_LOADED
+    if _ETAG_CACHE_LOADED:
+        return
+    _ETAG_CACHE_LOADED = True
+    path = _cache_file_path()
+    if not path:
+        return
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return
+    if not isinstance(data, dict):
+        return
+    entries = data.get("etag")
+    if isinstance(entries, list):
+        for e in entries[-_ETAG_CACHE_MAX:]:
+            if (isinstance(e, list) and len(e) == 5
+                    and all(isinstance(x, str) for x in e[:4])):
+                _ETAG_CACHE.setdefault(
+                    (e[0], e[1], e[2]), (e[3], e[4]))
+    cursors = data.get("inbox_cursors")
+    if isinstance(cursors, dict):
+        for scope_key, per_task in cursors.items():
+            if isinstance(per_task, dict):
+                _INBOX_CURSORS.setdefault(scope_key, per_task)
+
+
+def _persist_cache() -> None:
+    """Atomic 0600 write of ETag entries + inbox cursors.
+    Re-reads and merges other processes' entries first so
+    concurrent one-shot runs clobber as little as possible;
+    last writer still wins per key. Fail-open throughout."""
+    path = _cache_file_path()
+    if not path:
+        return
+    try:
+        merged: dict[tuple, tuple[str, object]] = {}
+        cursors: dict[str, dict] = {}
+        try:
+            with open(path, encoding="utf-8") as f:
+                old = json.load(f)
+            if isinstance(old, dict):
+                for e in old.get("etag") or []:
+                    if (isinstance(e, list) and len(e) == 5
+                            and all(isinstance(x, str)
+                                    for x in e[:4])):
+                        merged[(e[0], e[1], e[2])] = (e[3], e[4])
+                if isinstance(old.get("inbox_cursors"), dict):
+                    cursors = old["inbox_cursors"]
+        except (OSError, ValueError):
+            pass
+        merged.update(_ETAG_CACHE)
+        for scope_key, per_task in _INBOX_CURSORS.items():
+            cursors.setdefault(scope_key, {}).update(per_task)
+        entries = []
+        for (hub_url, req_path, scope), (etag, payload) in (
+                list(merged.items())[-_ETAG_CACHE_MAX:]):
+            try:
+                size = len(json.dumps(payload).encode("utf-8"))
+            except (TypeError, ValueError):
+                continue
+            if size <= _ETAG_ENTRY_MAX_BYTES:
+                entries.append(
+                    [hub_url, req_path, scope, etag, payload])
+        blob = json.dumps(
+            {"etag": entries, "inbox_cursors": cursors})
+        tmp = f"{path}.tmp{os.getpid()}"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                     0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(blob)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except (OSError, TypeError, ValueError):
+        pass
 
 
 # GET 截断容错 (2026-12-29 现网探针): /tasks gzip CL=7130 正确,
@@ -259,6 +359,34 @@ _GET_RETRY_DELAYS = (0.5, 1.0, 2.0, 3.5, 5.0)
 
 def _retry_sleep(delay: float) -> None:
     time.sleep(delay * random.uniform(0.6, 1.4))
+
+
+# #jty691 429 fix: Hub 应用层 token bucket 只扣非 304 的 200,
+# 429 带 Retry-After。GET 幂等: 按 Retry-After 退避重试至多
+# 3 次 (上限 60s, 加小抖动防全队同秒重试); 无头时指数退避
+# 1/2/4s。写请求不重试, 429 原样回调用方。
+_RATE_LIMIT_MAX_RETRIES = 3
+_RATE_LIMIT_MAX_WAIT = 60.0
+
+
+def _rate_limit_wait(exc, attempt: int) -> float:
+    raw = None
+    headers = getattr(exc, "headers", None) or getattr(
+        exc, "hdrs", None)
+    if headers is not None:
+        try:
+            raw = headers.get("Retry-After")
+        except AttributeError:
+            raw = None
+    wait = None
+    if raw is not None:
+        try:
+            wait = float(raw)
+        except (TypeError, ValueError):
+            wait = None
+    if wait is None or wait < 0:
+        wait = float(2 ** attempt)
+    return min(wait, _RATE_LIMIT_MAX_WAIT) * random.uniform(1.0, 1.2)
 
 
 def request(method: str, path: str, body: dict | None = None,
@@ -278,6 +406,7 @@ def request(method: str, path: str, body: dict | None = None,
         headers["X-API-Key"] = api_key
     cache_key = None
     if method == "GET":
+        _load_persisted_cache()
         cache_key = _etag_cache_key(hub or HUB_URL, path, api_key)
         cached = _ETAG_CACHE.get(cache_key)
         if cached is not None:
@@ -293,6 +422,7 @@ def request(method: str, path: str, body: dict | None = None,
     # 未知不重试。每次尝试新建 Request, 不复用已掐断的请求对象。
     delays = _GET_RETRY_DELAYS if method == "GET" else ()
     attempt = 0
+    rate_attempt = 0
     while True:
         req = urllib.request.Request(
             f"{hub or HUB_URL}{path}",
@@ -316,10 +446,12 @@ def request(method: str, path: str, body: dict | None = None,
                                and cache_key not in _ETAG_CACHE):
                             _ETAG_CACHE.pop(next(iter(_ETAG_CACHE)))
                         _ETAG_CACHE[cache_key] = (etag, payload)
+                        _persist_cache()
                     else:
                         # 200 without ETag: old entry guards the
                         # old body, never replay it later.
-                        _ETAG_CACHE.pop(cache_key, None)
+                        if _ETAG_CACHE.pop(cache_key, None) is not None:
+                            _persist_cache()
                 return resp.status, payload
         except urllib.error.HTTPError as exc:
             # urllib raises for 304: replay the cached body the
@@ -328,6 +460,11 @@ def request(method: str, path: str, body: dict | None = None,
                 cached = _ETAG_CACHE.get(cache_key)
                 if cached is not None:
                     return 200, cached[1]
+            if (exc.code == 429 and method == "GET"
+                    and rate_attempt < _RATE_LIMIT_MAX_RETRIES):
+                time.sleep(_rate_limit_wait(exc, rate_attempt))
+                rate_attempt += 1
+                continue
             # 错误体读取也可能被中继掐断 (IncompleteRead 等):
             # 状态码已拿到, 读不到体就回占位 detail, 不崩 (F2c)。
             try:
@@ -558,27 +695,107 @@ def _message_text(payload):
     return payload
 
 
-def _normalized_messages(msgs):
-    return [
-        {
+def _normalized_messages(msgs, keep_seq=False):
+    out = []
+    for m in msgs if isinstance(msgs, list) else []:
+        if not isinstance(m, dict):
+            continue
+        entry = {
             "sender_agent_id": m.get("sender_agent_id"),
             "recipient_agent_id": m.get("recipient_agent_id"),
             "event_type": m.get("event_type"),
             "text": _message_text(m.get("payload")),
         }
-        for m in msgs if isinstance(msgs, list)
-    ]
+        if keep_seq:
+            try:
+                entry["_seq"] = int(m.get("seq") or 0)
+            except (TypeError, ValueError):
+                entry["_seq"] = 0
+        out.append(entry)
+    return out
 
 
-def _task_with_messages(t):
+def _inbox_scope_key() -> str:
+    return "|".join(_etag_cache_key(HUB_URL, "/inbox", AGENT_KEY))
+
+
+def _task_with_messages(t, incremental=False):
     """(status, task+messages) -- a DM's text lives in the task.body
     message and a reply in a later message, so listing tasks alone
-    cannot show what was said either way."""
-    task = urllib.parse.quote(str(t.get("task_id", "")), safe="")
-    status, msgs = request("GET", f"/tasks/{task}/messages")
-    if status != 200:
-        return status, msgs
-    return 200, {**t, "messages": _normalized_messages(msgs)}
+    cannot show what was said either way.
+
+    incremental=True (#jty691): the Hub messages endpoint takes
+    ?since=<seq> and returns {messages, next_cursor}; the cursor
+    plus normalized history persist beside the state file, so a
+    one-shot inbox only downloads messages newer than the last
+    run and merges them into the cached history (output shape
+    unchanged). An old Hub that answers a bare list to ?since=
+    degrades to full replace; 400/404/422 falls back to one full
+    fetch; 403 and other errors surface unchanged."""
+    task_id = str(t.get("task_id", ""))
+    task = urllib.parse.quote(task_id, safe="")
+    if not incremental:
+        status, msgs = request("GET", f"/tasks/{task}/messages")
+        if status != 200:
+            return status, msgs
+        return 200, {**t, "messages": _normalized_messages(msgs)}
+    _load_persisted_cache()
+    scope = _INBOX_CURSORS.setdefault(_inbox_scope_key(), {})
+    saved = scope.get(task_id)
+    if not (isinstance(saved, dict)
+            and isinstance(saved.get("cursor"), int)
+            and saved["cursor"] > 0
+            and isinstance(saved.get("messages"), list)):
+        # cursor 0 = messages carried no seq; since semantics
+        # cannot be trusted, stay on full fetch.
+        saved = None
+    if saved is None:
+        status, msgs = request("GET", f"/tasks/{task}/messages")
+        if status != 200 or not isinstance(msgs, list):
+            return status, msgs
+        history = _normalized_messages(msgs, keep_seq=True)
+        cursor = max([m["_seq"] for m in history], default=0)
+    else:
+        status, data = request(
+            "GET", f"/tasks/{task}/messages?since={saved['cursor']}")
+        if status in (400, 404, 422):
+            status, data = request("GET", f"/tasks/{task}/messages")
+            if status != 200 or not isinstance(data, list):
+                return status, data
+            history = _normalized_messages(data, keep_seq=True)
+            cursor = max([m["_seq"] for m in history], default=0)
+        elif status != 200:
+            return status, data
+        elif isinstance(data, list):
+            # Old Hub ignoring ?since=: full list, replace.
+            history = _normalized_messages(data, keep_seq=True)
+            cursor = max([m["_seq"] for m in history], default=0)
+        elif isinstance(data, dict) and isinstance(
+                data.get("messages"), list):
+            history = [m for m in saved["messages"]
+                       if isinstance(m, dict)]
+            seen_seq = {m.get("_seq") for m in history}
+            for m in _normalized_messages(
+                    data["messages"], keep_seq=True):
+                if m["_seq"] not in seen_seq:
+                    history.append(m)
+                    seen_seq.add(m["_seq"])
+            history.sort(key=lambda m: m.get("_seq") or 0)
+            try:
+                cursor = int(data.get("next_cursor")
+                             or saved["cursor"])
+            except (TypeError, ValueError):
+                cursor = saved["cursor"]
+            cursor = max(cursor, saved["cursor"])
+        else:
+            return status, data
+    scope[task_id] = {"cursor": cursor, "messages": history}
+    while len(scope) > _ETAG_CACHE_MAX:
+        scope.pop(next(iter(scope)))
+    _persist_cache()
+    public = [{k: v for k, v in m.items() if k != "_seq"}
+              for m in history]
+    return 200, {**t, "messages": public}
 
 
 def cmd_ack(args) -> int:
@@ -654,6 +871,16 @@ def _fetch_tasks_paged(hub=None, key=None, total=50, page_size=10):
 
 
 def cmd_inbox(args) -> int:
+    # #jty691 错峰: 全队 patrol 同一分钟齐发 inbox 会叠成突发
+    # 打满 token bucket。启动随机错开 0-1s (env
+    # OCTOPUS_INBOX_JITTER_MAX 可调, 0 关闭)。
+    try:
+        jitter_max = float(os.environ.get(
+            "OCTOPUS_INBOX_JITTER_MAX", "1.0"))
+    except ValueError:
+        jitter_max = 1.0
+    if jitter_max > 0:
+        time.sleep(random.uniform(0, jitter_max))
     status, tasks = _fetch_tasks_paged()
     if status != 200:
         return emit(status, tasks)
@@ -676,7 +903,7 @@ def cmd_inbox(args) -> int:
         if t.get("task_id") in seen:
             continue
         seen.add(t.get("task_id"))
-        m_status, entry = _task_with_messages(t)
+        m_status, entry = _task_with_messages(t, incremental=True)
         if m_status != 200:
             return emit(m_status, entry)
         bucket.append(entry)
@@ -1865,7 +2092,8 @@ def cmd_secrets_get(args) -> int:
 
 def resolve_identity(state_path: str) -> None:
     """Environment wins; the redeem state file fills any gaps."""
-    global HUB_URL, AGENT_ID, AGENT_KEY
+    global HUB_URL, AGENT_ID, AGENT_KEY, _ETAG_CACHE_FILE
+    _ETAG_CACHE_FILE = state_path + ".etag-cache.json"
     HUB_URL = os.environ.get("FLEET_HUB_URL", "").rstrip("/")
     AGENT_ID = os.environ.get("FLEET_AGENT_ID", "")
     AGENT_KEY = os.environ.get("FLEET_AGENT_KEY") or os.environ.get(
