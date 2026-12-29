@@ -1127,6 +1127,13 @@ void main() {
     final double chipDy =
         tester.getCenter(find.byKey(const Key('only-unread-chip'))).dy;
     expect(searchDy, lessThan(countDy)); // search pinned top above coordinator/count
+    // 主人 2026-12-29 定版: 搜索框在项目行下面、主 agent 上面。
+    final double projectDy =
+        tester.getCenter(find.byKey(const Key('project-pill-all'))).dy;
+    final double mainDy =
+        tester.getCenter(find.byKey(const Key('main-slot-card'))).dy;
+    expect(searchDy, greaterThan(projectDy));
+    expect(searchDy, lessThan(mainDy));
     expect((chipDy - searchDy).abs(), lessThan(24));
     expect(find.byKey(const Key('main-slot-pin')), findsOneWidget);
     expect(
