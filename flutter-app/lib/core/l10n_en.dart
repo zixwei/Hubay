@@ -975,6 +975,8 @@ const Map<String, String> kEnglishStrings = <String, String>{
   '待核验 ({0})': 'Pending verification ({0})',
   '待确认': 'Pending confirmation',
   '待领': 'To claim',
+  '只验收下面这些由你验收、等验收的任务; 验收人是别人的和高风险动作不在内。': 'Only tasks waiting for your acceptance are accepted below; tasks reviewed by others and high-risk actions are excluded.',
+  '任务板 (agent 视图) 等验收 {0} · 待接手 {1} · 租约中 {2}': 'Task board (agent view) waiting for acceptance {0} · handoff {1} · leased {2}',
   '等人接': 'Waiting for someone to pick it up',
   '已有人接': 'Picked up',
   '等验收': 'Waiting for acceptance',

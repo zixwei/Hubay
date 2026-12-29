@@ -510,7 +510,7 @@ class _TasksPageState extends ConsumerState<TasksPage> {
         title: Text(trf('一键验收 ({0})', <Object?>[tasks.length])),
         content: SingleChildScrollView(
           child: Text(
-            tr('只验收下面这些由你验收的待审任务; 验收人是别人的和高风险动作不在内。') +
+            tr('只验收下面这些由你验收、等验收的任务; 验收人是别人的和高风险动作不在内。') +
                 '\n\n' +
                 lines.join('\n'),
           ),
@@ -1371,7 +1371,7 @@ class _TasksPageState extends ConsumerState<TasksPage> {
                 child: Row(children: <Widget>[
                   Icon(_boardExpanded ? Icons.expand_less : Icons.expand_more),
                   const SizedBox(width: AppSpacing.sm),
-                  Expanded(child: Text(trf('任务板 (agent 视图) 待审 {0} · 待接手 {1} · 租约中 {2}',
+                  Expanded(child: Text(trf('任务板 (agent 视图) 等验收 {0} · 待接手 {1} · 租约中 {2}',
                       <Object?>[_fleet.inReviewTasks.length, _fleet.pendingHandoffTasks.length, _fleet.leasedTasks.length]))),
                   if (_fleetStale) Text(tr('任务验收待审没拉到, 可能还有待处理事项')),
                 ]),

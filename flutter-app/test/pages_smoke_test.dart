@@ -1359,7 +1359,7 @@ void main() {
     await tester.tap(find.textContaining('任务板 (agent 视图)'));
     await tester.pump(const Duration(milliseconds: 200));
     // taskflow 第 3 步五视图 (宽屏五列): 旧四分区口径作废。
-    expect(find.text('待审 1'), findsOneWidget);
+    expect(find.text('等验收 1'), findsOneWidget);
     expect(find.text('七工具报告'), findsOneWidget);
     expect(find.text('进行中 1'), findsOneWidget);
     expect(find.text('迁移表'), findsOneWidget);
@@ -1370,7 +1370,7 @@ void main() {
     expect(find.text('交接卡'), findsOneWidget);
     expect(find.textContaining('-> wuse'), findsOneWidget);
     // fake board 无 claimable 字段: 待领徽标显 ? 不显 0 (B7)。
-    expect(find.text('待领 ?'), findsOneWidget);
+    expect(find.text('等人接 ?'), findsOneWidget);
     expect(find.text('待领卡'), findsOneWidget);
     expect(find.text('卡点: Q-007'), findsOneWidget);
     // Hub 任务列表照常显示。
