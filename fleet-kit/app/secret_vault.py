@@ -607,7 +607,7 @@ def _merge_keep_sensitive(tenant_id: str, name: str, value: str) -> str:
     row = db.get_secret(tenant_id, name)
     if row is None:
         return value
-    keys = [current_master_key(), *_old_master_keys()]
+    keys = _master_keys(tenant_id)
     return _merge_keep_sensitive_values(
         _decrypt(keys, tenant_id, name, row), value)
 
@@ -698,8 +698,13 @@ def _counter(event: str, tenant_id: str, name: str) -> None:
                 event, tenant_id, name)
 
 
-def _master_keys() -> list[bytes]:
-    return [current_master_key(), *_old_master_keys()]
+def _tenant_key(root: bytes, tenant_id: str) -> bytes:
+    import hmac
+    return hmac.new(root, b"hubay-tenant-key-v1\x00"+tenant_id.encode(), hashlib.sha256).digest()
+def _master_keys(tenant_id=None) -> list[bytes]:
+    roots=[current_master_key(), *_old_master_keys()]
+    if tenant_id is None: return roots
+    return [_tenant_key(r,tenant_id) for r in roots]+roots
 
 
 def _identity_fields(data) -> dict:
@@ -847,7 +852,7 @@ def _ensure_backfill(tenant_id: str) -> bool:
     identifies the identity and updated_at carries the stamp."""
     if db.get_secret_vault_meta(tenant_id, BACKFILL_META_KEY) is not None:
         return False
-    keys = _master_keys()
+    keys = _master_keys(tenant_id)
 
     def build(rows, meta):
         if BACKFILL_META_KEY in meta:
@@ -949,7 +954,7 @@ def _fold_tombstone(tenant_id, suffix, incoming=None,
     cred_name = _connector_sibling(suffix, "credential")
     tomb_name = _connector_sibling(suffix, "tombstone")
     cleared_name = _connector_sibling(suffix, "cleared")
-    keys = _master_keys()
+    keys = _master_keys(tenant_id)
     incoming_stamp = None
     if isinstance(incoming, dict) and "cleared_stamp" in incoming:
         incoming_stamp = incoming["cleared_stamp"]
@@ -1028,7 +1033,7 @@ def _put_tombstone(tenant_id, name, suffix, data):
     if data.get("deleted") is not True:
         raise VaultError("invalid_secret_value")
     cleared_name = _connector_sibling(suffix, "cleared")
-    keys = _master_keys()
+    keys = _master_keys(tenant_id)
 
     def build(rows, meta):
         by_name = {row["name"]: row for row in rows}
@@ -1089,7 +1094,7 @@ def _put_cleared(tenant_id, name, suffix, data):
     if _cleared_pair(data) is None:
         raise VaultError("invalid_secret_value")
     tomb_name = _connector_sibling(suffix, "tombstone")
-    keys = _master_keys()
+    keys = _master_keys(tenant_id)
 
     def build(rows, meta):
         by_name = {row["name"]: row for row in rows}
@@ -1157,7 +1162,7 @@ def _put_connector_credential(tenant_id, name, suffix, value, agent_ids,
         grants = _validate_grant_agents(tenant_id, agent_ids)
     _ensure_backfill(tenant_id)
     cleared_name = _connector_sibling(suffix, "cleared")
-    keys = _master_keys()
+    keys = _master_keys(tenant_id)
 
     def build(rows, meta):
         by_name = {row["name"]: row for row in rows}
@@ -1264,7 +1269,7 @@ def put_secret(tenant_id: str, name: str, value: str,
         # credential to that agent. Force zero grants on every write.
         grants = []
     nonce, ciphertext, kid = _encrypt(
-        current_master_key(), tenant_id, name, value)
+        _tenant_key(current_master_key(), tenant_id), tenant_id, name, value)
     now = now_iso()
     created = db.upsert_secret(
         tenant_id, name, nonce, ciphertext, kid, now,
@@ -1301,7 +1306,7 @@ def get_detail(tenant_id: str, name: str) -> dict:
         row = rows.get(name)
         if row is None:
             raise VaultError("secret_not_found")
-        keys = _master_keys()
+        keys = _master_keys(tenant_id)
         pair = _pair_fields(
             tenant_id, rows.get(names[1]), rows.get(names[2]), keys,
             cred_row=rows.get(names[3]))
@@ -1309,7 +1314,7 @@ def get_detail(tenant_id: str, name: str) -> dict:
         row = db.get_secret(tenant_id, name)
         if row is None:
             raise VaultError("secret_not_found")
-        keys = [current_master_key(), *_old_master_keys()]
+        keys = _master_keys(tenant_id)
     data = _parse_json_object(_decrypt(keys, tenant_id, name, row))
     detail = _metadata_full(tenant_id, row)
     if data is None:
@@ -1416,9 +1421,9 @@ def rename_secret(tenant_id: str, name: str, new_name: str) -> dict:
     if db.get_secret(tenant_id, new_name) is not None:
         raise VaultError("secret_name_exists")
     value = _decrypt(
-        [current_master_key(), *_old_master_keys()], tenant_id, name, row)
+        _master_keys(tenant_id), tenant_id, name, row)
     nonce, ciphertext, kid = _encrypt(
-        current_master_key(), tenant_id, new_name, value)
+        _tenant_key(current_master_key(), tenant_id), tenant_id, new_name, value)
     status = db.rename_secret(
         tenant_id, name, new_name, nonce, ciphertext, kid, now_iso())
     if status == "not_found":
@@ -1511,7 +1516,7 @@ def get_for_agent(tenant_id: str, agent_id: str, name: str, requester_tenant_id=
         # oracle, and the key stops working the moment any of
         # those states lands.
         raise VaultError("secret_not_granted")
-    keys = [current_master_key(), *_old_master_keys()]
+    keys = _master_keys(tenant_id)
     value = _decrypt(keys, tenant_id, name, row)
     db.touch_secret_access(tenant_id, name, agent_id, now_iso())
     return value
@@ -1531,7 +1536,7 @@ def get_for_hub(tenant_id: str, name: str) -> str | None:
     if (row is None or _is_expired(row)
             or not (row.get("enabled") is None or row.get("enabled"))):
         return None
-    keys = [current_master_key(), *_old_master_keys()]
+    keys = _master_keys(tenant_id)
     return _decrypt(keys, tenant_id, name, row)
 
 
@@ -1539,8 +1544,8 @@ def rotate(tenant_id: str) -> dict:
     """Re-encrypt every row of this tenant under the current master
     key (decrypting with current + old keys). Rows that decrypt under
     neither are left untouched and reported by name."""
-    current = current_master_key()
-    keys = [current, *_old_master_keys()]
+    current = _tenant_key(current_master_key(), tenant_id)
+    keys = _master_keys(tenant_id)
     rotated, failed = 0, []
     for row in db.list_secrets(tenant_id, with_ciphertext=True):
         try:
