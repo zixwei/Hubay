@@ -450,14 +450,17 @@ def test_route_template_label_no_raw_id_in_health(client):
         routes = [h["route"] for h in health["db_pool"]["hold_by_route"]]
         assert "POST /deliveries/{delivery_id}/ack" in routes, routes
         assert uuids[0] not in str(health["db_pool"]["hold_by_route"])
-        keys_before = len(pool._hold_stats)
+        keys_before = set(pool._hold_stats)
         for uid in uuids[1:]:
             client.post(f"/deliveries/{uid}/ack", headers=agent_headers)
         health = client.get("/health").json()
         blob = str(health["db_pool"]["hold_by_route"])
         for uid in uuids:
             assert uid not in blob
-        assert len(pool._hold_stats) == keys_before
+            assert uid not in str(pool._hold_stats)
+        # Distinct ids must not grow keys; a background task may
+        # legitimately add the fixed "(background)" label mid-test.
+        assert set(pool._hold_stats) - keys_before <= {"(background)"}
     finally:
         pool._reset_for_tests()
 
