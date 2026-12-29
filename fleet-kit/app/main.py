@@ -1003,6 +1003,29 @@ _CARDS_HEALTH, _CARDS_CONFIRM = cards_wiring.make_production(
     approvals_service, logger)
 
 
+def _migrate_old_kid_secrets():
+    """Key-per-tenant migration entry (production wiring): at Hub
+    startup, re-encrypt every old-kid secret row onto its tenant
+    key and log the full-table old-kid count before/after plus
+    failed tenant/name (never values). A vault failure must not
+    take startup down; rows stay dual-readable and the next start
+    (or POST /secrets/rotate) retries."""
+    try:
+        result = vault_service.reencrypt_old_kids()
+    except Exception:
+        logger.exception(
+            "secret vault old-kid migration failed at startup; "
+            "rows remain dual-readable, will retry next start")
+        return None
+    if result["old_kid_before"] or result["failed"]:
+        logger.info(
+            "secret vault old-kid migration: before=%d after=%d "
+            "tenants=%s failed=%s",
+            result["old_kid_before"], result["old_kid_after"],
+            result["tenants"], result["failed"])
+    return result
+
+
 @app.on_event("startup")
 def startup():
     # Refuse to start on a malformed key configuration (e.g. a tenant id that
@@ -1011,6 +1034,7 @@ def startup():
     if problems:
         raise RuntimeError("invalid key configuration: " + "; ".join(problems))
     db.init_db()
+    _migrate_old_kid_secrets()
     with db.connect() as _conn:
         thin_client_service.ensure_tables(_conn)
     # Internal-messaging approval backlog void (owner 2026-12-19:
@@ -2319,12 +2343,19 @@ def get_secret_detail(name: str, auth=Depends(require_tenant_auth)):
 @app.post("/secrets/rotate")
 def rotate_secrets(auth=Depends(require_tenant_auth)):
     try:
+        old_kid_before = vault_service.old_kid_count(auth["tenant_id"])
         result = vault_service.rotate(auth["tenant_id"])
+        result = {**result,
+                  "old_kid_before": old_kid_before,
+                  "old_kid_after": vault_service.old_kid_count(
+                      auth["tenant_id"])}
     except vault_service.VaultError as exc:
         raise _vault_http(exc)
     audit.record(auth["tenant_id"], "secret.rotate", auth["tenant_id"],
                  {"rotated": result["rotated"],
                   "failed": result["failed"],
+                  "old_kid_before": result["old_kid_before"],
+                  "old_kid_after": result["old_kid_after"],
                   "principal": audit.principal(auth)})
     return result
 

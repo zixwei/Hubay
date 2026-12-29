@@ -348,7 +348,7 @@ def test_embedded_backup_snippet_real(hub_data_dir):
     with tarfile.open(fileobj=io.BytesIO(proc.stdout), mode="r:gz") as tar:
         names = tar.getnames()
         assert "data/fleet.db" in names
-        assert "data/secret-master.key" in names
+        assert "data/keys/secret-master.key" in names
         assert "data/shared-files/tenant-a/note.txt" in names
         assert not any(n.endswith(("-wal", "-shm")) for n in names)
         restored = tar.extractfile("data/fleet.db").read()
@@ -499,17 +499,17 @@ def test_backup_symlinked_master_key_content_included(
     """wuse F4: secret-master.key symlinked outside /data must back
     up the key bytes, not a dangling link entry."""
     tmp_path, _, env = hub_data_dir
-    key = tmp_path / "secret-master.key"
+    key = tmp_path / "keys" / "secret-master.key"
     key_bytes = key.read_bytes()
     outside_key = _outside_dir(tmp_path) / "master.key"
     outside_key.write_bytes(key_bytes)
     key.unlink()
     key.symlink_to(outside_key if absolute
-                   else Path("..") / outside_key.parent.name
+                   else Path("..") / ".." / outside_key.parent.name
                    / "master.key")
     members, contents = _backup_members(_run_backup_snippet(env))
-    assert members["data/secret-master.key"].isfile()
-    assert contents["data/secret-master.key"] == key_bytes
+    assert members["data/keys/secret-master.key"].isfile()
+    assert contents["data/keys/secret-master.key"] == key_bytes
 
 
 def test_backup_symlinked_files_dir_content_included(hub_data_dir):

@@ -275,7 +275,8 @@ def test_rotate_and_hard_delete(client):
 
     r = client.post("/secrets/rotate", headers=CURRENT)
     assert r.status_code == 200, r.text
-    assert r.json() == {"rotated": 1, "failed": []}
+    assert r.json() == {"rotated": 1, "failed": [],
+                        "old_kid_before": 0, "old_kid_after": 0}
 
 # Stock-DB migration: old secrets shape gains the new columns -------
 

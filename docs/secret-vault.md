@@ -18,7 +18,7 @@ agent 用自己的钥匙取用, 没授权的一律 403。程序里「密钥库�
 | `GET /secrets/{name}` | 租户钥匙 | 脱敏详情: 结构化值的非密码字段 (白名单) 回显 + 敏感字段名/`password_set` 标记; 密码、未知字段、纯文本值永不回显 |
 | `PUT /secrets/{name}/grants` | 租户钥匙 | 替换授权名单; 名单里有未接入成员整单拒绝 |
 | `DELETE /secrets/{name}` | 租户钥匙 | 删除密钥与全部授权 |
-| `POST /secrets/rotate` | 租户钥匙 | 主密钥轮换: 全部条目重加密到当前主密钥 |
+| `POST /secrets/rotate` | 租户钥匙 | 主密钥轮换: 全部条目重加密到当前主密钥, 返回失败名单与本租户旧 kid 计数 before/after |
 | `GET /agent/secrets` | agent 钥匙 | 我被授权的名字清单 (没授权的看不见) |
 | `GET /agent/secrets/{name}` | agent 钥匙 | 取原文; 未授权与不存在同为 403, 不泄露存在性 |
 
@@ -79,8 +79,13 @@ KEY=$(agent_connect.py secrets get groq-api-key)   # 原文只进调用方变量
   HKDF-SHA256(root 主密钥, salt=None,
   info=b"hubay-secret-vault:v1:" + tenant_id, length=32), 新写
   `key_id` 为 `{tenant_id}:v1`; 旧行 `key_id` 是 root 主密钥指纹
-  (SHA-256 前 16 位十六进制), 双读旧行、新写一律新 kid,
-  `POST /secrets/rotate` / `reencrypt_old_kids()` 重加密至旧 kid
+  (SHA-256 前 16 位十六进制), 双读旧行、新写一律新 kid。
+  解密时 kid 必须精确验证: 等于 `{tenant_id}:v1` 才派生解密,
+  等于某个候选 root 的指纹才用该 root 原样解密, 其余
+  (异租户/异版本/garbage/非字符串) 一律 fail closed, 改库里
+  的 key_id 不能改道解密或降级到 root。Hub 启动时自动跑全库
+  旧 kid 迁移并记日志 (迁移前/后计数 + 失败租户/名字),
+  `POST /secrets/rotate` 返回本租户 `old_kid_before/after`;
   全库扫描计数 = 0 才算迁移完成。明文不落库、不进审计、不进日志、
   不在任何管理接口回显 -- 主人自己的租户钥匙也读不回原文,
   改值只能覆盖写入。
@@ -92,8 +97,11 @@ KEY=$(agent_connect.py secrets get groq-api-key)   # 原文只进调用方变量
      (key/DB 分离, 不与数据库文件同目录): 首次使用时自动生成,
      目录 0700、文件 0600。旧版留在数据库同目录的
      `secret-master.key` 只读兼容 (防已存密钥变砖, 不再在那里
-     生成), 部署方应把它移到环境变量指定的独立目录。已有文件
-     若权限过宽, Hub 会收紧到 0600 并记一条警告日志 (只记路径)。
+     生成), 部署方应把它移到环境变量指定的独立目录。两处文件
+     同时存在且内容不同时 fail closed 拒绝选钥 (静默选一把会让
+     另一把加密的行变砖), 内容相同则用 `keys/` 那把。已有文件
+     若权限过宽, Hub 会收紧到 0600 并记一条警告日志 (只记路径);
+     预先存在的 `keys/` 目录权限过宽同样收紧到 0700。
 - 主密钥文件已存在但内容不合法时 fail closed: 拒绝使用、
   绝不自动重新生成覆盖 (新钥匙会让全部已存密钥变砖)。
   环境变量设了但不合法同样拒绝, 密钥库接口返回 503

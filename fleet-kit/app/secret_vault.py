@@ -34,13 +34,20 @@ Master key (32 bytes, base64url), first match wins:
      first use with 0600 permissions. A legacy secret-master.key
      sitting next to the database (pre-separation installs) is still
      read so existing secrets are not orphaned; new keys are never
-     generated there. Operators should move it to an env-specified
-     independent directory (option 2).
+     generated there. If both files exist and hold different keys
+     the vault fails closed (never silently picks one and orphans
+     the other's rows); identical copies are fine. Operators
+     should move it to an env-specified independent directory
+     (option 2).
 An existing but unreadable/invalid key file fails closed: it is never
 regenerated over, because that would orphan every stored secret.
 AI_FLEET_SECRET_MASTER_KEYS_OLD (comma-separated, decrypt-only) holds
 previous master keys during rotation; POST /secrets/rotate re-encrypts
-every row under the current key. See docs/secret-vault.md for the
+every row under the current key and reports the tenant's old-kid
+count before/after. Hub startup runs the full-table old-kid
+migration (reencrypt_old_kids) and logs before/after counts plus
+any failed tenant/name, so the scan=0 acceptance is reachable in
+production, not only from tests. See docs/secret-vault.md for the
 threat model and the rotation procedure.
 
 Audit: every create/update/delete/grant change/rotation and every
@@ -79,6 +86,7 @@ sending null clears it (never expires).
 import base64
 import binascii
 import hashlib
+import hmac
 import json
 import logging
 import math
@@ -253,6 +261,11 @@ def _legacy_master_key_path() -> Path:
     return Path(config.DATABASE_PATH).parent / MASTER_KEY_FILENAME
 
 
+def _separated_master_key_path() -> Path:
+    return (Path(config.DATABASE_PATH).parent
+            / MASTER_KEY_DIRNAME / MASTER_KEY_FILENAME)
+
+
 def _master_key_path() -> Path:
     configured = os.environ.get(MASTER_KEY_FILE_ENV, "").strip()
     if configured:
@@ -261,9 +274,10 @@ def _master_key_path() -> Path:
     # directory, never in the database file's directory. A legacy
     # key file next to the database is read (never generated) so a
     # pre-separation install keeps decrypting until the operator
-    # moves it behind MASTER_KEY_FILE_ENV.
-    separated = (Path(config.DATABASE_PATH).parent
-                 / MASTER_KEY_DIRNAME / MASTER_KEY_FILENAME)
+    # moves it behind MASTER_KEY_FILE_ENV. When both exist,
+    # current_master_key() verifies they agree (fail closed on
+    # conflict) instead of silently orphaning one side's rows.
+    separated = _separated_master_key_path()
     if not separated.exists() and _legacy_master_key_path().exists():
         logger.warning(
             "secret vault root key still in the database directory; "
@@ -272,8 +286,27 @@ def _master_key_path() -> Path:
     return separated
 
 
+def _tighten_keys_dir(path: Path) -> None:
+    """A keys/ directory holding the root key is 0700 (posix),
+    whether we created it or it pre-existed with wider modes.
+    Only the dedicated keys/ directory is tightened -- an
+    operator-chosen MASTER_KEY_FILE_ENV directory is theirs."""
+    if os.name != "posix" or path.parent.name != MASTER_KEY_DIRNAME:
+        return
+    try:
+        mode = path.parent.stat().st_mode & 0o777
+    except OSError:
+        return
+    if mode != 0o700:
+        logger.warning(
+            "secret vault keys directory %s had mode %o; "
+            "tightening to 0700", path.parent, mode)
+        os.chmod(path.parent, 0o700)
+
+
 def _load_or_create_key_file(path: Path) -> bytes:
     if path.exists():
+        _tighten_keys_dir(path)
         try:
             raw = path.read_text(encoding="utf-8")
         except OSError:
@@ -299,8 +332,10 @@ def _load_or_create_key_file(path: Path) -> bytes:
     key = _secrets.token_bytes(32)
     if not path.parent.exists():
         path.parent.mkdir(parents=True, mode=0o700)
-        if os.name == "posix":
+        if os.name == "posix" and path.parent.name == MASTER_KEY_DIRNAME:
             os.chmod(path.parent, 0o700)
+    else:
+        _tighten_keys_dir(path)
     # Publish atomically: write a private temp file, fsync, then hard
     # link it into place. A concurrent reader sees either no key file
     # or the complete one, never a half-written key; if another
@@ -339,6 +374,23 @@ def current_master_key() -> bytes:
                 "secret vault unavailable", MASTER_KEY_ENV)
             raise VaultError("secret_vault_unavailable")
         return key
+    if not os.environ.get(MASTER_KEY_FILE_ENV, "").strip():
+        separated = _separated_master_key_path()
+        legacy = _legacy_master_key_path()
+        if separated.exists() and legacy.exists():
+            separated_key = _load_or_create_key_file(separated)
+            legacy_key = _load_or_create_key_file(legacy)
+            if not hmac.compare_digest(separated_key, legacy_key):
+                # Both locations hold a root key and they differ:
+                # picking either silently orphans rows encrypted
+                # under the other. Fail closed until the operator
+                # removes/moves one (or sets MASTER_KEY_FILE_ENV).
+                logger.error(
+                    "secret vault root key conflict: %s and legacy %s "
+                    "hold different keys; refusing to pick one",
+                    separated, legacy)
+                raise VaultError("secret_vault_unavailable")
+            return separated_key
     return _load_or_create_key_file(_master_key_path())
 
 
@@ -371,13 +423,23 @@ def derive_tenant_key(root_key: bytes, tenant_id: str) -> bytes:
     ).derive(root_key)
 
 
-def _is_tenant_kid(kid) -> bool:
-    """New-format kid f"{tenant}:v{ver}" (any tenant/version). Old
-    kids are 16-hex root-key fingerprints and never match."""
-    if not isinstance(kid, str):
-        return False
-    tenant, sep, ver = kid.rpartition(":v")
-    return bool(sep and tenant and ver.isdigit() and int(ver) >= 1)
+def _kid_candidates(keys: list[bytes], tenant_id: str, kid):
+    """Decryption keys a stored kid authorizes, or None (fail
+    closed). The kid is verified, never just shape-matched:
+    - exactly tenant_key_id(tenant_id) -> HKDF-derived tenant key
+      from each root candidate (current + old roots);
+    - exactly key_id(root) for a candidate root -> that raw root
+      only (pre-migration dual-read);
+    - anything else (other tenant/version, garbage, non-string)
+      authorizes nothing, so a DB rewrite of key_id cannot reroute
+      decryption or downgrade a tenant row to the raw root."""
+    if not isinstance(kid, str) or not kid:
+        return None
+    if hmac.compare_digest(kid, tenant_key_id(tenant_id)):
+        return [derive_tenant_key(root, tenant_id) for root in keys]
+    matching = [root for root in keys
+                if hmac.compare_digest(kid, key_id(root))]
+    return matching or None
 
 
 def _encrypt(root_key: bytes, tenant_id: str, name: str, value: str):
@@ -397,14 +459,12 @@ def _decrypt(keys: list[bytes], tenant_id: str, name: str, row) -> str:
             row["ciphertext"] + "=" * (-len(row["ciphertext"]) % 4))
     except (binascii.Error, ValueError):
         raise VaultError("secret_decrypt_failed") from None
-    # Dual-read: tenant-kid rows derive from each root candidate;
-    # old-kid rows decrypt under the raw root/old keys as before.
-    # A tenant kid naming another tenant derives this tenant's key
-    # and fails the tag check -- never falls back to the raw root.
-    if _is_tenant_kid(row.get("key_id") if hasattr(row, "get") else None):
-        candidates = [derive_tenant_key(root, tenant_id) for root in keys]
-    else:
-        candidates = list(keys)
+    # Dual-read with a verified kid (see _kid_candidates): exact
+    # tenant kid derives, exact root fingerprint raw-reads with
+    # that root only, everything else fails closed below.
+    candidates = _kid_candidates(
+        keys, tenant_id,
+        row.get("key_id") if hasattr(row, "get") else None) or []
     for key in candidates:
         try:
             plaintext = AESGCM(key).decrypt(
