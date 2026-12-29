@@ -3127,23 +3127,23 @@ String fleetHeartbeatLabel(String status) {
 String fleetTaskStatusLabel(String status) {
   switch (status) {
     case 'open':
-      return tr('待领');
+      return tr('等人接');
     case 'pending_handoff':
       return tr('待接手');
     case 'claimed':
-      return tr('已领');
+      return tr('已有人接');
     case 'in_progress':
       return tr('进行中');
     case 'blocked':
       return tr('卡住');
     case 'in_review':
-      return tr('待审');
+      return tr('等验收');
     case 'done':
       return tr('完成');
     case 'suspended':
-      return tr('挂起');
+      return tr('先放一放');
     case 'void':
-      return tr('作废');
+      return tr('已取消');
     default:
       return status;
   }

@@ -229,7 +229,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
       unawaited(_loadPendingMembers());
       unawaited(_loadGrants());
       unawaited(_loadPermsExtras());
-      // 决策收件箱: 任务验收待审与权限批准同屏 (操作卡详情也靠它)。
+      // 决策收件箱: 等验收的任务与权限批准同屏 (操作卡详情也靠它)。
       unawaited(_loadFleet());
     } catch (e) {
       if (!mounted || generation != _loadGeneration) return;
@@ -297,10 +297,10 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
     if (_loading || _error != null) return null;
     if (_allDoneClaimable) return tr('全部处理完了');
     if (_fleetStale) {
-      return tr('任务验收待审没拉到, 可能还有待处理事项');
+      return tr('等验收的任务没拉到, 可能还有待处理事项');
     }
     if (!_fleetLoadedOnce && _pendingCount == 0) {
-      return tr('任务验收待审加载中, 还不能确认全部处理完');
+      return tr('等验收的任务加载中, 还不能确认全部处理完');
     }
     switch (_membersState) {
       case _MembersState.loading:
@@ -503,7 +503,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(remaining > 0
-              ? trf('已批准 {0} 项, 仍有 {1} 项待审需逐项处理',
+              ? trf('已批准 {0} 项, 仍有 {1} 项等验收需逐项处理',
                   <Object?>[ok, remaining])
               : trf('已批准 {0} 项', <Object?>[ok])),
         ),
@@ -576,7 +576,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
     );
   }
 
-  // ---- 决策收件箱: 任务验收待审分组 ----
+  // ---- 决策收件箱: 等验收的任务分组 ----
   // 与权限批准同屏但不混批: 验收绑交付证据, 只收主人本人能验收
   // 的卡 (ownerCanReview)。
   // muse 2026-12-27 定版: 不能操作的待审不进权限页, 只显示能
@@ -631,7 +631,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
         title: Text(trf('一键验收 ({0})', <Object?>[tasks.length])),
         content: SingleChildScrollView(
           child: Text(
-            tr('只验收下面这些由你验收的待审任务; 验收人是别人的和高风险动作不在内。') +
+            tr('只验收下面这些由你验收、等验收的任务; 验收人是别人的和高风险动作不在内。') +
                 '\n\n' +
                 lines.join('\n'),
           ),
@@ -698,7 +698,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
           children: <Widget>[
             Row(children: <Widget>[
               Expanded(
-                child: Text(trf('任务验收待审 ({0})', <Object?>[tasks.length]),
+                child: Text(trf('等验收的任务 ({0})', <Object?>[tasks.length]),
                     style: theme.textTheme.titleMedium),
               ),
               if (mine > 0)
@@ -1807,7 +1807,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
             ],
             if (_fleetStale) ...[
               const SizedBox(height: AppSpacing.xs),
-              Text(tr('任务验收待审没拉到, 可能还有待处理事项'),
+              Text(tr('等验收的任务没拉到, 可能还有待处理事项'),
                   style: theme.textTheme.bodySmall),
             ],
             if (_grantsStale) ...[
@@ -1919,7 +1919,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
             children: [
               const CircularProgressIndicator(),
               const SizedBox(height: AppSpacing.sm),
-              Text(tr('任务验收待审加载中…')),
+              Text(tr('等验收的任务加载中…')),
             ],
           ),
         ),
@@ -1950,7 +1950,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
           icon: Icons.verified_outlined,
           title: tr('暂无审批'),
           hint: _fleetStale
-              ? tr('任务验收待审没拉到, 可能还有待处理事项')
+              ? tr('等验收的任务没拉到, 可能还有待处理事项')
               : (_approvalsStale || _membersStale)
                   ? tr('列表可能不是最新, 刷新成功后自动更新')
                   : tr('需要你批准的事项会出现在这里'),

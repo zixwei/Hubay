@@ -917,7 +917,7 @@ testWidgets('审批先渲染, 慢 /agents 不阻塞整页', (WidgetTester tester
     await tester.pump(const Duration(milliseconds: 100));
     // muse 2026-12-27 定版: 不能操作的待审不进权限页, 别人验收
     // 的卡不显示 (任务页仍可见), 只显示能批/拒的主人卡。
-    expect(find.text('任务验收待审 (1)'), findsOneWidget);
+    expect(find.text('等验收的任务 (1)'), findsOneWidget);
     expect(find.text('一键验收 (1)'), findsOneWidget);
     expect(find.text('等 antigravity 验收'), findsNothing);
     expect(find.text('别人验收的卡'), findsNothing);
@@ -977,7 +977,7 @@ testWidgets('审批先渲染, 慢 /agents 不阻塞整页', (WidgetTester tester
     client.agentCalls.single.complete(<Agent>[]);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('任务验收待审 (1)'), findsOneWidget);
+    expect(find.text('等验收的任务 (1)'), findsOneWidget);
     expect(find.text('QA卡: 验收流程'), findsNothing);
     expect(find.text('真实主人卡'), findsOneWidget);
     expect(find.text('验收通过'), findsOneWidget);
@@ -1154,7 +1154,7 @@ testWidgets('审批先渲染, 慢 /agents 不阻塞整页', (WidgetTester tester
     client.fleetFails = true;
     await pumpInbox(tester, client, <Approval>[]);
     expect(find.text('全部处理完了'), findsNothing);
-    expect(find.textContaining('任务验收待审没拉到'), findsWidgets);
+    expect(find.textContaining('等验收的任务没拉到'), findsWidgets);
   });
 
   // P2: degraded 批量响应不报伪造数字不乐观标记。
@@ -1252,7 +1252,7 @@ testWidgets('审批先渲染, 慢 /agents 不阻塞整页', (WidgetTester tester
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('暂无审批'), findsNothing);
     expect(find.text('全部处理完了'), findsNothing);
-    expect(find.text('任务验收待审加载中…'), findsOneWidget);
+    expect(find.text('等验收的任务加载中…'), findsOneWidget);
     expect(find.textContaining('还不能确认全部处理完'), findsOneWidget);
     client.fleetCalls.single.complete(FleetBoard.empty);
     await tester.pump();
@@ -1267,7 +1267,7 @@ testWidgets('审批先渲染, 慢 /agents 不阻塞整页', (WidgetTester tester
     client.fleetRawJson = raw;
     await pumpInbox(tester, client, <Approval>[]);
     expect(find.text('全部处理完了'), findsNothing);
-    expect(find.textContaining('任务验收待审没拉到'), findsWidgets);
+    expect(find.textContaining('等验收的任务没拉到'), findsWidgets);
   }
 
   // B-P1-R2 肢2: degraded 板走 stale, 不宣称全部处理完。
@@ -1388,7 +1388,7 @@ testWidgets('审批先渲染, 慢 /agents 不阻塞整页', (WidgetTester tester
     ]));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.textContaining('任务验收待审'), findsNothing);
+    expect(find.textContaining('等验收的任务'), findsNothing);
     expect(find.text('旧板复活卡'), findsNothing);
     for (final Completer<List<Agent>> c in client.agentCalls) {
       if (!c.isCompleted) c.complete(<Agent>[]);
@@ -1459,7 +1459,7 @@ testWidgets('审批先渲染, 慢 /agents 不阻塞整页', (WidgetTester tester
     await tester.pumpWidget(wrapTasks(client));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.textContaining('任务验收待审没拉到'), findsOneWidget);
+    expect(find.textContaining('等验收的任务没拉到'), findsOneWidget);
   });
 
   Future<void> pumpBulkDegraded(
