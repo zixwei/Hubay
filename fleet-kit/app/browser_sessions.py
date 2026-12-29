@@ -477,6 +477,7 @@ COOKIE_WRITE_MATRIX = frozenset({
     ("POST", "/deliveries/{delivery_id}/reply-state"),
     ("POST", "/dispatch/import-history"),
     ("POST", "/dispatch/quota-sync"),
+    ("POST", "/dispatch/quota/adapters/refresh"),
     ("POST", "/files"),
     ("POST", "/files/url"),
     ("DELETE", "/files/{file_id}"),

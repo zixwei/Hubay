@@ -114,8 +114,14 @@ WAKE_SMTP_SECRET_NAME = "octopus-wake-smtp"
 # app/fcm_sender.py): same Hub-only caliber -- owner-written in the
 # app, read only by Hub code at send time, never grantable.
 FCM_SERVICE_ACCOUNT_SECRET_NAME = "hubay-fcm-service-account"
+# Quota-adapter pilot credentials (app/quota_adapters.py): same
+# Hub-only caliber -- owner-written, read only by Hub code at fetch
+# time, never grantable. xAI value is JSON {management_key, team_id}.
+QUOTA_ADAPTER_SECRET_NAMES = frozenset({
+    "hubay-quota-manus", "hubay-quota-deepseek", "hubay-quota-xai"})
 HUB_ONLY_SECRETS = frozenset({
-    WAKE_SMTP_SECRET_NAME, FCM_SERVICE_ACCOUNT_SECRET_NAME})
+    WAKE_SMTP_SECRET_NAME, FCM_SERVICE_ACCOUNT_SECRET_NAME}
+    | QUOTA_ADAPTER_SECRET_NAMES)
 
 # Connector cloud-sync names (#342): connector.<esc cid>.<esc aid>
 # is the credential, connector-tombstone.<...> the disconnect
