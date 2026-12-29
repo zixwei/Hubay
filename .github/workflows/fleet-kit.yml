@@ -48,6 +48,11 @@ jobs:
         # G8: 只出覆盖率报告不设门 (无 --cov-fail-under), 基线出来
         # 再议门槛 (docs/testing.md)。范围 fleet-kit/app; 根目录
         # unittest 与 prototype 套件不在此报告内。
+        # COVERAGE_CORE=sysmon: Python 3.12 sys.monitoring 低开销
+        # tracer; 默认 C tracer 实测把单测拖慢一倍以上 (PR #530
+        # 首跑 unit 步 >14 分钟, 无覆盖率时 test job 全程约 7.4 分钟)。
+        env:
+          COVERAGE_CORE: sysmon
         run: python -m pytest tests/ -q --cov=app --cov-report=term --cov-report=xml:coverage.xml --cov-report=json:coverage.json
       - name: Coverage summary (report only, no gate)
         if: always()
