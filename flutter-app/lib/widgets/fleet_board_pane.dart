@@ -1745,7 +1745,7 @@ class FleetCardTemplateSection extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     Widget head(String s) => Padding(
           padding: const EdgeInsets.only(top: AppSpacing.sm),
-          child: Text(tr(s), style: theme.textTheme.titleSmall),
+          child: Text(s, style: theme.textTheme.titleSmall),
         );
     String pair(Map<String, dynamic> m, String k, String howLabel) {
       final String text = '${m['text'] ?? ''}';
@@ -1756,19 +1756,19 @@ class FleetCardTemplateSection extends StatelessWidget {
     if (task.isLegacyCard) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[head('卡模板'), Text(tr('旧卡, 无六字段'))],
+        children: <Widget>[head(tr('卡模板')), Text(tr('旧卡, 无六字段'))],
       );
     }
     return Column(
       key: const Key('fleet-card-template'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        head('卡模板'),
+        head(tr('卡模板')),
         if (task.isPartialSixField)
           Text(tr('六字段不完整, 不能验收'),
               style: theme.textTheme.bodyMedium
                   ?.copyWith(color: theme.colorScheme.error)),
-        head('指令'),
+        head(tr('指令')),
         Text(task.instructionText),
         Text(
           task.instructionKind == 'original'
@@ -1779,19 +1779,19 @@ class FleetCardTemplateSection extends StatelessWidget {
                 ]),
           style: theme.textTheme.bodySmall,
         ),
-        head('交付物'),
+        head(tr('交付物')),
         for (final String d in task.deliverables) Text('· $d'),
-        head('验收标准'),
+        head(tr('验收标准')),
         for (final Map<String, dynamic> c in task.acceptanceCriteria)
           Text('· ${pair(c, 'check', tr('怎么验'))}'),
-        head('不做'),
+        head(tr('不做')),
         for (final Map<String, dynamic> n in task.nonGoals)
           Text('· ${pair(n, 'judge', tr('怎么判'))}'),
-        head('变更记录'),
+        head(tr('变更记录')),
         if (task.changeLog.isEmpty) Text(tr('无变更')),
         for (final Map<String, dynamic> c in task.changeLog)
           Text('· ${c['change'] ?? ''} (${tr('影响')}: ${c['impact'] ?? ''})'),
-        head('结论绑定'),
+        head(tr('结论绑定')),
         if (task.conclusionVerdict == null)
           Text(tr('尚无结论'))
         else
