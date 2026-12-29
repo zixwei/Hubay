@@ -497,6 +497,13 @@ def _check_client_key(request: Request, x_api_key: str) -> dict:
         except Exception:
             entry = None  # DB not initialised yet: fail closed
     tenant_id = keyhash.find(presented, _hashed_entries(_tenant_key_map()))
+    if tenant_id is None:
+        try:
+            from app import tenant_key_rotate as _tkr
+
+            tenant_id = _tkr.find_rotated_tenant(list(presented.values()))
+        except Exception:
+            tenant_id = None
     single = _single_key_hash()
     single_ok = keyhash.find(presented, [(single, True)] if single else []) is True
     # Agent keys first: they carry the acting identity.
