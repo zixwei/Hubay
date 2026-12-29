@@ -50,6 +50,8 @@ Color agentStateColor(AgentState s) {
       return AppColors.statusAmber;
     case AgentState.offline:
       return AppColors.statusRed;
+    case AgentState.unknown:
+      return AppColors.statusAmber;
   }
 }
 
@@ -1352,6 +1354,16 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
         }
         return (agent.isNativeVerified ? tr('本体已握手 · 会话未在线') : tr('离线')) +
             hbSuffix;
+      case AgentState.unknown:
+        // 状态真实性: 无报告显未知, 过期显截至时间, 不显空闲。
+        final DateTime? asOf =
+            agent.truthAsOf ?? agent.heartbeatAt ?? agent.lastSeenAt;
+        if (agent.presenceState == 'stale' ||
+            agent.truthFreshness == 'stale') {
+          final String hbLabel = lastHeartbeatLabel(agent);
+          return tr('状态已过期') + (hbLabel.isEmpty ? '' : ' · $hbLabel');
+        }
+        return asOf == null ? tr('状态未知, 等最新报告') : tr('状态未知');
       case AgentState.idle:
         // 旧 working 任务/自报 working 已过期降空闲时明说, 带最后心跳。
         final bool staleWorking = _tasks.any((TaskItem t) =>
@@ -1471,6 +1483,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
             <Object?>[counts[AgentState.running], counts[AgentState.idle]]) +
         trf('{0} 等批准 · {1} 离线',
             <Object?>[counts[AgentState.waiting], counts[AgentState.offline]]) +
+        trf(' · {0} 未知', <Object?>[counts[AgentState.unknown]]) +
         (_unreadTotal > 0 ? trf(' · {0} 未读', <Object?>[_unreadTotal]) : '');
   }
 

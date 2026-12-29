@@ -4747,7 +4747,7 @@ def _timeline_payload(tenant_id, task_id, fleet_task_obj=None,
         hb = board.status_table.get(holder)
         if hb is not None:
             heartbeat = fleet_service.heartbeat_view(
-                hb, fleet_service._utc_now())
+                hb, fleet_service._utc_now(), tenant_id)
     targets = [task_id] + ([fleet_id] if fleet_id and fleet_id != task_id
                            else [])
     # Fleet ledger rows are written under the fleet task id, hub rows
@@ -8725,7 +8725,8 @@ def fleet_heartbeat(body: FleetHeartbeatIn, auth=Depends(require_api_key)):
     hb = _fleet_call(fleet_service.heartbeat, auth["tenant_id"], auth, body.status,
                      body.attempt_id, body.progress)
     from datetime import datetime as _dt, timezone as _tz
-    view = fleet_service.heartbeat_view(hb, _dt.now(_tz.utc))
+    view = fleet_service.heartbeat_view(hb, _dt.now(_tz.utc),
+                                        auth["tenant_id"])
     # Normal wakes batch to the next heartbeat (merged, still un-ACKed).
     pending = db.watch_deliveries(auth["tenant_id"], auth["agent_id"],
                                   since=0, limit=50)

@@ -930,7 +930,7 @@ void main() {
     // 主聊名走 TextEffect 逐字渲染, 整词在 Semantics label 上。
     expect(find.bySemanticsLabel(RegExp('未连接')), findsWidgets);
     expect(find.text('还没有连接 agent'), findsNWidgets(2));
-    expect(find.text('0 运行中 · 0 空闲 · 0 等批准 · 0 离线'), findsOneWidget);
+    expect(find.text('0 运行中 · 0 空闲 · 0 等批准 · 0 离线 · 0 未知'), findsOneWidget);
     expect(find.text('添加成员'), findsOneWidget);
     semantics.dispose();
   });
@@ -1111,7 +1111,7 @@ void main() {
     expect(find.text('console'), findsNothing);
     expect(find.text('orchestrator'), findsNothing);
     expect(find.text('worker'), findsNothing);
-    expect(find.text('0 运行中 · 1 空闲 · 0 等批准 · 0 离线'), findsOneWidget);
+    expect(find.text('0 运行中 · 0 空闲 · 0 等批准 · 0 离线 · 1 未知'), findsOneWidget);
     // 添加成员入口不丢 (底部行)。
     expect(find.text('添加成员'), findsOneWidget);
     // muse 2026-12-26 两行头: 计数+排序下拉同一行, 搜索+只看

@@ -3,7 +3,7 @@ import 'l10n.dart';
 
 /// 两端统一的四种 agent 状态 (§4.3), 全 app 单一规则 (#hm5vqj):
 /// 成员行文字/状态点/计数/项目看板 chip 都从这里派生, 不许各写一份。
-enum AgentState { running, idle, waiting, offline }
+enum AgentState { running, idle, waiting, offline, unknown }
 
 String agentStateLabel(AgentState s) {
   switch (s) {
@@ -15,6 +15,8 @@ String agentStateLabel(AgentState s) {
       return tr('等批准');
     case AgentState.offline:
       return tr('离线');
+    case AgentState.unknown:
+      return tr('未知');
   }
 }
 
@@ -115,6 +117,13 @@ AgentState deriveAgentState(
       (agent.presenceState.isEmpty && agent.presence == 'offline')) {
     return AgentState.offline;
   }
+  // 状态真实性契约: stale/unknown 证据不判空闲。stale 是
+  // last-good 带 as_of, unknown 是无报告; 两者都显未知, 除非
+  // 下面有新鲜心跳/租约/在线任务作证 (那些路径先于默认返回)。
+  final bool truthUnknown = agent.presenceState == 'stale' ||
+      agent.presenceState == 'unknown' ||
+      agent.truthFreshness == 'unknown' ||
+      agent.truthFreshness == 'stale';
   final bool working = tasks.any(
     (TaskItem t) => t.agentId == agent.agentId && t.status == 'working',
   );
@@ -135,7 +144,7 @@ AgentState deriveAgentState(
         hasActiveLease(agent, now: now)) {
       return AgentState.running;
     }
-    return AgentState.idle;
+    return truthUnknown ? AgentState.unknown : AgentState.idle;
   }
   // 无 Hub working 任务时靠 fleet 心跳: 必须新鲜且带当前任务
   // (progress/attempt), 光自报 working 不带任务不判运行。
@@ -147,6 +156,15 @@ AgentState deriveAgentState(
   }
   if (hasActiveLease(agent, now: now) && !hbFreshIdle) {
     return AgentState.running;
+  }
+  // 空闲必须有证据: 在线 (last_seen 新鲜) 或新鲜 idle/done
+  // 心跳。无证据/旧 Hub 缺字段一律未知, 不默认空闲。
+  if (hbFreshIdle || agent.presenceState == 'online') {
+    return AgentState.idle;
+  }
+  if (truthUnknown ||
+      (agent.presenceState.isEmpty && agent.presence.isEmpty)) {
+    return AgentState.unknown;
   }
   return AgentState.idle;
 }

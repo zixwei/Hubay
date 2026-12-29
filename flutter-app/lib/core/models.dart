@@ -77,6 +77,10 @@ class Agent {
     this.runtimeLocation = '',
     this.modelName = '',
     this.modelProvider = '',
+    this.truthFreshness = '',
+    this.truthState = '',
+    this.truthAsOf,
+    this.truthGeneration,
   });
 
   final String agentId;
@@ -126,6 +130,14 @@ class Agent {
   /// model_provider); 空 = 未上报。
   final String modelName;
   final String modelProvider;
+
+  /// 状态真实性信封 (Hub status_truth): freshness
+  /// reported/stale/unknown + as_of + 服务端 generation。
+  /// 旧 Hub 缺失为空, 派生按未知处理, 不许默认空闲。
+  final String truthFreshness;
+  final String truthState;
+  final DateTime? truthAsOf;
+  final int? truthGeneration;
 
   String get runtimeLabel => switch (runtimeLocation) {
         'cloud' => tr('云端常驻'),
@@ -222,6 +234,19 @@ class Agent {
       runtimeLocation: readString(json, 'runtime_location') ?? '',
       modelName: readString(json, 'model_name') ?? '',
       modelProvider: readString(json, 'model_provider') ?? '',
+      truthFreshness: json['status_truth'] is Map
+          ? (json['status_truth']['freshness']?.toString() ?? '')
+          : '',
+      truthState: json['status_truth'] is Map
+          ? (json['status_truth']['state']?.toString() ?? '')
+          : '',
+      truthAsOf: json['status_truth'] is Map
+          ? _parseDateTime(json['status_truth']['as_of'])
+          : null,
+      truthGeneration: json['status_truth'] is Map &&
+              json['status_truth']['generation'] is num
+          ? (json['status_truth']['generation'] as num).toInt()
+          : null,
     );
   }
 

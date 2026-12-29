@@ -132,6 +132,7 @@ def _enrich_presence(row, board="unset"):
                        exc_info=True)
         row["presence"] = "offline"
     row["presence_state"] = row["presence"]
+    row["status_truth"] = None
     row["lease_expires_at"] = None
     row["lease_task_id"] = None
     row["lease_attempt_id"] = None
@@ -144,10 +145,9 @@ def _enrich_presence(row, board="unset"):
             from app import fleet as fleet_service
             board = fleet_service.read_board(row["tenant_id"])
         except Exception:  # noqa: BLE001 -- presence must never break listing
-            return row
-    if board is None:
-        return row
-    hb = board.status_table.get(row["agent_id"].lower())
+            board = None
+    hb = (board.status_table.get(row["agent_id"].lower())
+          if board is not None else None)
     if hb is not None:
         row["heartbeat_status"] = hb.status.value
         row["heartbeat_at"] = hb.at.isoformat() if hb.at else None
@@ -159,7 +159,7 @@ def _enrich_presence(row, board="unset"):
     now = datetime.now(timezone.utc)
     # Holding several cards: report the earliest-expiring lease, so an
     # expired one is never masked by a later-expiring card listed first.
-    held = [t for t in board.tasks.values()
+    held = [t for t in (board.tasks.values() if board is not None else [])
             if (t.holder or "").lower() == row["agent_id"].lower()
             and t.lease_expires]
     if held:
@@ -169,6 +169,43 @@ def _enrich_presence(row, board="unset"):
         row["lease_attempt_id"] = t.current_attempt
         if t.lease_expires <= now:
             row["presence_state"] = "lease_expired"
+    # Status-truth contract (docs/status-truth-contract.md): the
+    # envelope is the member-status truth; legacy presence
+    # online|offline stays for old clients only. Fleet heartbeat
+    # wins (it carries the reported work state + server
+    # generation); without one, last_seen is the only evidence;
+    # with neither, the member is unknown -- never idle, never
+    # offline asserted from absence, never 0.
+    from app.status_truth import truth_envelope
+    if hb is not None:
+        from octopus.fleet.constants import HEARTBEAT_MAX_GAP
+        truth = truth_envelope(
+            state=hb.status.value, as_of=hb.at,
+            tenant_id=row["tenant_id"], subject_type="member",
+            subject_id=row["agent_id"],
+            generation=getattr(hb, "generation", 0) or None,
+            source="fleet-heartbeat", now=now,
+            stale_after_seconds=int(HEARTBEAT_MAX_GAP.total_seconds()),
+            reported=getattr(hb, "reported", True))
+        if truth["freshness"] == "unknown":
+            row["heartbeat_status"] = None
+            row["heartbeat_at"] = None
+            row["heartbeat_progress"] = None
+    else:
+        truth = truth_envelope(
+            state="online", as_of=row.get("last_seen_at"),
+            tenant_id=row["tenant_id"], subject_type="member",
+            subject_id=row["agent_id"], generation=None,
+            source="last-seen", now=now,
+            stale_after_seconds=ONLINE_THRESHOLD_SECONDS)
+    row["status_truth"] = truth
+    if row["presence_state"] != "lease_expired":
+        if row["presence"] == "online" or truth["freshness"] == "reported":
+            row["presence_state"] = "online"
+        elif truth["freshness"] == "stale":
+            row["presence_state"] = "stale"
+        else:
+            row["presence_state"] = "unknown"
     return row
 
 

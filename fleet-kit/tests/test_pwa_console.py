@@ -99,7 +99,7 @@ const pend = [{ status: "pending", target: "guse" }];
 const work = [{ agent_id: "guse", status: "working" }];
 const cases = [
   // 四态基本例
-  [{ ...base }, [], [], "idle"],
+  [{ ...base }, [], [], "unknown"],
   [{ ...base, heartbeat_status: "working", heartbeat_at: iso(5) }, [], [], "running"],
   [{ ...base, status: "Pending" }, [], [], "waiting"],
   [{ ...base, presence_state: "offline" }, [], [], "offline"],
@@ -109,8 +109,8 @@ const cases = [
   [{ ...base, heartbeat_status: "working", heartbeat_at: iso(5) }, [], pend, "waiting"],
   [{ ...base, status: "Suspended" }, [], pend, "offline"],
   // B-WORK 两例
-  [{ ...base }, work, [], "running"],
-  [{ ...base, heartbeat_status: "working", heartbeat_at: iso(120) }, work, [], "running"],
+  [{ ...base, presence_state: "online" }, work, [], "running"],
+  [{ ...base, presence_state: "online", heartbeat_status: "working", heartbeat_at: iso(120) }, work, [], "running"],
   // presence/status 门
   [{ ...base, presence_state: "lease_expired" }, work, [], "offline"],
   [{ ...base, presence: "offline" }, [], [], "offline"],
@@ -118,20 +118,24 @@ const cases = [
   [{ ...base, status: "Disabled" }, [], [], "offline"],
   // 心跳窗 [-5,35] 与坏时间降级
   [{ ...base, heartbeat_status: "blocked", heartbeat_at: iso(35) }, [], [], "running"],
-  [{ ...base, heartbeat_status: "working", heartbeat_at: iso(36) }, [], [], "idle"],
+  [{ ...base, heartbeat_status: "working", heartbeat_at: iso(36) }, [], [], "unknown"],
   [{ ...base, heartbeat_status: "working", heartbeat_at: iso(-5) }, [], [], "running"],
-  [{ ...base, heartbeat_status: "working", heartbeat_at: iso(-6) }, [], [], "idle"],
-  [{ ...base, heartbeat_status: "working", heartbeat_at: "not-a-date" }, [], [], "idle"],
+  [{ ...base, heartbeat_status: "working", heartbeat_at: iso(-6) }, [], [], "unknown"],
+  [{ ...base, heartbeat_status: "working", heartbeat_at: "not-a-date" }, [], [], "unknown"],
   [{ ...base, heartbeat_status: "idle", heartbeat_at: iso(5) }, [], [], "idle"],
   // 租约
   [{ ...base, lease_task_id: "t1", lease_expires_at: iso(-10) }, [], [], "running"],
-  [{ ...base, lease_task_id: "t1", lease_expires_at: iso(10) }, [], [], "idle"],
-  [{ ...base, lease_task_id: "t1", lease_expires_at: "junk" }, [], [], "idle"],
-  [{ ...base, lease_expires_at: iso(-10) }, [], [], "idle"],
+  [{ ...base, lease_task_id: "t1", lease_expires_at: iso(10) }, [], [], "unknown"],
+  [{ ...base, lease_task_id: "t1", lease_expires_at: "junk" }, [], [], "unknown"],
+  [{ ...base, lease_expires_at: iso(-10) }, [], [], "unknown"],
   // 他人任务/已决批准不误判
-  [{ ...base }, [{ agent_id: "wuse", status: "working" }], [], "idle"],
-  [{ ...base }, [], [{ status: "approved", target: "guse" }], "idle"],
-  [{ ...base }, [], [{ status: "pending", target: "wuse" }], "idle"],
+  [{ ...base }, [{ agent_id: "wuse", status: "working" }], [], "unknown"],
+  [{ ...base }, [], [{ status: "approved", target: "guse" }], "unknown"],
+  [{ ...base }, [], [{ status: "pending", target: "wuse" }], "unknown"],
+  // 状态真实性: stale/unknown 不显空闲, 在线才空闲
+  [{ ...base, presence_state: "stale" }, [], [], "unknown"],
+  [{ ...base, presence_state: "unknown" }, [], [], "unknown"],
+  [{ ...base, presence_state: "online" }, [], [], "idle"],
 ];
 let bad = 0;
 cases.forEach(([a, t, ap, want], i) => {

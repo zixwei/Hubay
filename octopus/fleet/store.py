@@ -347,7 +347,9 @@ def _enc_board(board):
         "status_table": {k: {"role": v.role, "status": v.status.value,
                              "attempt_id": v.attempt_id, "at": _dt(v.at),
                              "lease_expires": _dt(v.lease_expires),
-                             "progress": v.progress}
+                             "progress": v.progress,
+                             "generation": getattr(v, "generation", 0) or 0,
+                             "reported": bool(getattr(v, "reported", True))}
                          for k, v in board.status_table.items()},
         "questions": {k: {"id": v.id, "attempt_id": v.attempt_id, "raised_by": v.raised_by,
                           "text": v.text, "options": v.options,
@@ -378,16 +380,26 @@ def _dec_heartbeat(key, v):
     role = _safe_str(v.get("role")) or key
     if not role.strip():
         return None
+    reported = v.get("reported") is not False
     try:
         status = AgentStatus(v.get("status"))
     except ValueError:
+        # Status-truth: a malformed status is unknown, not idle.
+        # The idle placeholder only keeps internal arithmetic safe;
+        # reported=False makes every view show unknown.
         status = AgentStatus.IDLE
+        reported = False
+    if _parse_dt(v.get("at")) is None:
+        reported = False
     return Heartbeat(role, status, _safe_opt_str(v.get("attempt_id")),
                      # S-F1: garbage at degrades to now, never None
-                     # (overdue_heartbeats subtracts it).
+                     # (overdue_heartbeats subtracts it); reported
+                     # above keeps views from calling it fresh.
                      _safe_dt(v.get("at")),
                      _parse_dt(v.get("lease_expires")),
-                     _safe_str(v.get("progress")))
+                     _safe_str(v.get("progress")),
+                     generation=_safe_int(v.get("generation"), 0, lo=0),
+                     reported=reported)
 
 
 def _dec_question(key, v):
