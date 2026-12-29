@@ -88,6 +88,9 @@ class AppTopBar extends StatelessWidget {
     return Container(
       key: const Key('app-top-bar'),
       height: height,
+      // 导航实底 (液态玻璃八点 #3): 顶栏用 surface 实色,
+      // 不铺液金/玻璃; 液金只给主按钮。
+      color: theme.colorScheme.surface,
       child: Row(
         children: <Widget>[
           if (leading != null) leading!,

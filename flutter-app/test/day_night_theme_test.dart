@@ -41,8 +41,11 @@ void main() {
     expect(AppTheme.dark.brightness, Brightness.dark);
     expect(AppTheme.dark.scaffoldBackgroundColor, Colors.transparent);
     expect(AppTheme.dark.appBarTheme.backgroundColor, Colors.transparent);
+    // 导航实底 (液态玻璃八点 #3): 液金只给主按钮, 导航用实色。
     expect(AppTheme.dark.navigationRailTheme.backgroundColor,
-        Colors.transparent);
+        AppColors.darkSurface);
+    expect(AppTheme.light.navigationRailTheme.backgroundColor,
+        AppColors.lightSurface);
   });
 
   testWidgets('夜间毛玻璃卡片低透明渐变, 与背景融合不突兀',

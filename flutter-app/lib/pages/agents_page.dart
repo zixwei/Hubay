@@ -2108,6 +2108,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                     SizedBox(
                       width: contactsWidth,
                       child: GlassPanel(
+                        solid: true,
                         padding: EdgeInsets.zero,
                         child: _buildContacts(
                           context,
@@ -2137,6 +2138,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                     ),
                     Expanded(
                       child: GlassPanel(
+                        solid: true,
                         padding: EdgeInsets.zero,
                         child: openChat != null
                             ? GroupChatPane(
@@ -2195,6 +2197,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                       SizedBox(
                         width: boardWidth,
                         child: GlassPanel(
+                          solid: true,
                           padding: EdgeInsets.zero,
                           child: GlobalBoardPane(
                             tasks: _tasks,
@@ -2978,8 +2981,8 @@ class _SectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-          AppSpacing.sm, AppSpacing.sm, AppSpacing.sm, AppSpacing.xs),
+      padding: const EdgeInsets.fromLTRB(AppSpacing.groupInner,
+          AppSpacing.groupGap, AppSpacing.groupInner, AppSpacing.groupInner),
       child: Text(text, style: Theme.of(context).textTheme.labelMedium),
     );
   }
