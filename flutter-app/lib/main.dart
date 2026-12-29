@@ -33,6 +33,7 @@ import 'core/thin_client.dart';
 import 'core/tunnel.dart';
 import 'core/window_bounds.dart';
 import 'pages/agents_page.dart';
+import 'pages/home_workbench_page.dart';
 import 'pages/approvals_page.dart';
 import 'pages/login_page.dart';
 import 'pages/search_page.dart';
@@ -1503,6 +1504,13 @@ class _MainShellState extends ConsumerState<MainShell> {
         pageIndex: 4,
         label: tr('连接器'),
         icon: Icons.electrical_services_outlined),
+    // 首页工作台 (#516/#518, 预览 muse PASS 后写真界面):
+    // pageIndex 追加 5 不动既有页索引, 导航默认序置首。
+    _NavEntry(
+        id: 'home',
+        pageIndex: 5,
+        label: tr('首页'),
+        icon: Icons.home_outlined),
   ];
 
   late int _selectedIndex;
@@ -1525,7 +1533,7 @@ class _MainShellState extends ConsumerState<MainShell> {
 
   /// 每顶层页的 visit 代际: 切回已保活页时 +1, 无 SSE 页靠
   /// 代际变化静默重拉 (B-FRESH), 不转圈不丢 State。
-  final List<int> _visitGenerations = List<int>.filled(5, 0);
+  final List<int> _visitGenerations = List<int>.filled(6, 0);
   Set<String>? _seenPending;
 
   final UpdateService _updates = UpdateService();
@@ -1540,6 +1548,8 @@ class _MainShellState extends ConsumerState<MainShell> {
     embeddedHub.addListener(_onEmbeddedHubChanged);
     final String start = appPrefs.value['startPage'] as String? ?? 'agents';
     switch (start) {
+      case 'home':
+        _selectedIndex = 5;
       case 'tasks':
         _selectedIndex = 1;
         _tasksInitialTab = 0;
@@ -1668,10 +1678,16 @@ class _MainShellState extends ConsumerState<MainShell> {
         .where((String s) => s.isNotEmpty)
         .toList();
     final List<String> all = _entries.map((_NavEntry e) => e.id).toList();
-    return <String>[
+    final List<String> ordered = <String>[
       ...saved.where(all.contains),
       ...all.where((String id) => !saved.contains(id)),
     ];
+    // 首页是新入口: 旧偏好里没有它时默认置首, 用户拖过
+    // 顺序 (saved 含 home) 后尊重用户顺序。
+    if (!saved.contains('home') && ordered.remove('home')) {
+      ordered.insert(0, 'home');
+    }
+    return ordered;
   }
 
   Set<String> get _navHiddenIds => prefString(appPrefs.value, 'navHidden')
@@ -2151,6 +2167,8 @@ class _MainShellState extends ConsumerState<MainShell> {
             initialTab: _assetsInitialTab,
             visitGeneration: _visitGenerations[3]),
 () => AdminHubPage(visitGeneration: _visitGenerations[4]),
+        () => HomeWorkbenchPage(
+            visitGeneration: _visitGenerations[5]),
       ],
     );
     // 快捷键切页: Ctrl+1..5 按可见导航序, Ctrl+Tab/Shift+Tab
@@ -2167,6 +2185,8 @@ class _MainShellState extends ConsumerState<MainShell> {
             () => _selectVisibleNav(3),
         const SingleActivator(LogicalKeyboardKey.digit5, control: true):
             () => _selectVisibleNav(4),
+        const SingleActivator(LogicalKeyboardKey.digit6, control: true):
+            () => _selectVisibleNav(5),
         const SingleActivator(LogicalKeyboardKey.tab, control: true):
             () => _cycleNav(1),
         const SingleActivator(LogicalKeyboardKey.tab,
@@ -2206,7 +2226,10 @@ class _MainShellState extends ConsumerState<MainShell> {
                     tunnelPhase: tunnel.phase,
                   );
                   return AppTopBar(
-                    pageTitle: _entries[_selectedIndex].label,
+                    pageTitle: _entries
+                        .firstWhere((_NavEntry e) =>
+                            e.pageIndex == _selectedIndex)
+                        .label,
                     orgName:
                         prefString(appPrefs.value, 'displayName'),
                     sseLabel: label,
