@@ -1300,7 +1300,7 @@ class Connector {
 String hubTaskStatusLabel(String status) {
   switch (status) {
     case 'submitted':
-      return tr('待处理');
+      return tr('已派发 · 等 agent 接');
     case 'working':
       return tr('进行中');
     case 'completed':
