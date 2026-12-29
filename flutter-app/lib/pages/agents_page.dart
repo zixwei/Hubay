@@ -2774,7 +2774,8 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
             ],
           ),
         ),
-        if (_fleet.heartbeats.isNotEmpty) _heartbeatStatusBar(theme),
+        // 主人 2026-12-29: 心跳表与成员状态栏重复, 合并删除;
+        // 状态灯 + 成员行心跳时间即全部信息, 数据保留给状态判定。
         if (_fallbackPolling)
           Padding(
             padding: const EdgeInsets.fromLTRB(

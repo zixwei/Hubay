@@ -1406,25 +1406,18 @@ void main() {
     expect(api.createdFleet?['reviewer'], 'user');
   });
 
-  testWidgets('AgentsPage heartbeat folded into status bar, tap expands',
+  testWidgets('AgentsPage heartbeat table merged into member status',
       (WidgetTester tester) async {
-    // 可连接 agent 目录变高后心跳表在默认首屏外, 用高视口一屏看全。
     tester.view.physicalSize = const Size(1400, 2600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(_wrap(const AgentsPage(), _FleetFakeApiClient()));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
-    // muse FAIL 整改: 心跳折进状态灯数值条默认收起,
-    // 只见一行汇总, 点击展开才见心跳行。
-    expect(find.byKey(const Key('heartbeat-status-bar')), findsOneWidget);
-    expect(find.textContaining('心跳表 · 2'), findsOneWidget);
-    expect(find.text('心跳 coder · 工作中 · T-043#1 · 心跳超时'), findsNothing);
-    await tester.tap(find.byKey(const Key('heartbeat-status-bar')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('心跳 coder · 工作中 · T-043#1 · 心跳超时'), findsOneWidget);
-    expect(find.text('心跳 researcher · 完成'), findsOneWidget);
+    // 主人 2026-12-29: 心跳表与成员状态栏重复, 整段删除,
+    // 状态灯 + 成员行心跳时间即全部信息。
+    expect(find.byKey(const Key('heartbeat-status-bar')), findsNothing);
+    expect(find.textContaining('心跳表'), findsNothing);
   });
 
   testWidgets('ApprovalsPage shows a P0 action card as a normal approval',
