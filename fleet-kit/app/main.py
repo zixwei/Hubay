@@ -6056,6 +6056,7 @@ def send_message(task_id: str, body: MessageIn, auth=Depends(require_task_auth))
 @app.get("/tasks/{task_id}/messages")
 def list_messages(task_id: str,
                   since: int | None = Query(default=None, ge=0, le=9223372036854775807),
+                  limit: int | None = Query(default=None, ge=1, le=200),
                   auth=Depends(require_api_key)):
     task = _get_task_for_tenant(task_id, auth["tenant_id"])
     messages = bus.list_for_task(task_id)
@@ -6076,13 +6077,24 @@ def list_messages(task_id: str,
     fresh = sorted(
         (m for m in messages if int(m.get("seq") or 0) > since),
         key=lambda m: int(m.get("seq") or 0))  # B8: seq order, not created_at
-    return {
-        "messages": fresh,
-        "total": len(messages),
-        "has_more": False,
+    # limit+since paging (inbox truncation fix): a first full fetch
+    # of a long task is one big body the relay truncates mid-stream
+    # (IncompleteRead, cursor never seeded). With limit, return one
+    # page, has_more tells the client to continue from next_cursor
+    # (this page's last seq). No limit: behavior unchanged.
+    has_more = limit is not None and len(fresh) > limit
+    page = fresh[:limit] if limit is not None else fresh
+    if has_more:
+        next_cursor = int(page[-1].get("seq") or since)
+    else:
         # M3: cursor never moves backwards when since > max.
-        "next_cursor": max([since] + [int(m.get("seq") or 0)
-                                      for m in messages]),
+        next_cursor = max([since] + [int(m.get("seq") or 0)
+                                     for m in messages])
+    return {
+        "messages": page,
+        "total": len(messages),
+        "has_more": has_more,
+        "next_cursor": next_cursor,
     }
 
 

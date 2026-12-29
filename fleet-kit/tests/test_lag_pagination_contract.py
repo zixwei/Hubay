@@ -134,6 +134,34 @@ def test_messages_since_dual_shape(client):
                           params={"since": bad}).status_code == 422
 
 
+def test_messages_limit_since_paging(client):
+    """limit+since: one page, real has_more, next_cursor is the
+    page's last seq; following it drains without dupes. No
+    limit keeps the old shape; bad limit 422."""
+    _seed_messages()
+    seqs = [m["seq"] for m in client.get("/tasks/task-0/messages").json()]
+    r = client.get("/tasks/task-0/messages",
+                   params={"since": 0, "limit": 2})
+    body = r.json()
+    assert [m["message_id"] for m in body["messages"]] == ["m0", "m1"]
+    assert body["has_more"] is True and body["total"] == 3
+    assert body["next_cursor"] == seqs[1]
+    r2 = client.get("/tasks/task-0/messages",
+                    params={"since": body["next_cursor"], "limit": 2})
+    body2 = r2.json()
+    assert [m["message_id"] for m in body2["messages"]] == ["m2"]
+    assert body2["has_more"] is False
+    assert body2["next_cursor"] == seqs[-1]
+    # since without limit unchanged: all fresh, has_more False.
+    r3 = client.get("/tasks/task-0/messages", params={"since": 0})
+    assert len(r3.json()["messages"]) == 3
+    assert r3.json()["has_more"] is False
+    for bad in ("0", "201", "-1", "abc"):
+        assert client.get("/tasks/task-0/messages",
+                          params={"since": 0,
+                                  "limit": bad}).status_code == 422
+
+
 def test_messages_since_403_unfiltered(client):
     _seed_messages()
     main.app.dependency_overrides[main.require_api_key] = lambda: {
