@@ -2374,7 +2374,6 @@ const Map<String, String> kEnglishStrings = <String, String>{
   '结论绑定': 'Conclusion binding',
   '尚无结论': 'No conclusion yet',
   '{0} · {1} · 指令 v{2}{3}': '{0} · {1} · instruction v{2}{3}',
-  ' · 已过期': ' · stale',
   '暂无快照': 'No snapshot',
   '尝试 ({0})': 'Attempts ({0})',
   '事件 ({0})': 'Events ({0})',
