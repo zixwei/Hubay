@@ -552,8 +552,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
   List<Agent> _agents = <Agent>[];
   List<TaskItem> _tasks = <TaskItem>[];
   List<Approval> _approvals = <Approval>[];
-  // P0 舰队心跳表 (GET /fleet/board): 单独拉, 失败不挡成员列表。
-  FleetBoard _fleet = FleetBoard.empty;
   // 卡4: #303 官方额度快照逐账号行 (只读展示, 失败保持空)。
   Map<String, List<QuotaSnapshotView>> _dispatchQuota =
       <String, List<QuotaSnapshotView>>{};
@@ -748,7 +746,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
       unawaited(_fillSubscriptionVendors());
       unawaited(_refreshGroupChats());
     unawaited(_refreshProjects());
-      unawaited(_refreshFleet());
       unawaited(_refreshDispatchQuota());
       unawaited(_refreshUnread());
     } catch (e) {
@@ -822,17 +819,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
       parts.add(trf('能力: {0}', <Object?>[agent.capabilities.join('/')]));
     }
     return parts.join(' · ');
-  }
-
-  Future<void> _refreshFleet() async {
-    try {
-      final FleetBoard board =
-          await ref.read(apiClientProvider).getFleetBoard();
-      if (!mounted) return;
-      setState(() => _fleet = board);
-    } catch (_) {
-      // 保持现有心跳表。
-    }
   }
 
   /// 群聊列表单独拉: 失败只保留旧列表, 不挡成员列表 (Hub 未升级时也不报错)。
