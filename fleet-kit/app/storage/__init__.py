@@ -8099,6 +8099,16 @@ def list_secrets(tenant_id, with_ciphertext=False):
     return [dict(r) for r in rows]
 
 
+def list_secret_key_ids():
+    """(tenant_id, name, key_id) for every secret row, all tenants.
+    Key-migration scan only: no nonce/ciphertext leaves storage."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT tenant_id, name, key_id FROM secrets"
+            " ORDER BY tenant_id, name").fetchall()
+    return [dict(r) for r in rows]
+
+
 def delete_secret(tenant_id, name):
     """Hard-delete the secret and its grants in one transaction."""
     with connect() as conn:

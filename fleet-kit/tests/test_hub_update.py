@@ -292,7 +292,7 @@ def test_empty_env_means_unset_for_vault_and_files(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATABASE_PATH", str(tmp_path / "fleet.db"))
     monkeypatch.setattr(config, "FILES_DIR", "")
     key = secret_vault.current_master_key()
-    assert (tmp_path / "secret-master.key").is_file()
+    assert (tmp_path / "keys" / "secret-master.key").is_file()
     assert secret_vault.current_master_key() == key
     assert secret_vault._old_master_keys() == []
     assert shared_files.files_root() == tmp_path / "shared-files"

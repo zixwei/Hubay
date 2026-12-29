@@ -14,17 +14,28 @@ the account does not mean re-typing the password.
 Encryption: AES-256-GCM (cryptography library), a fresh 96-bit random
 nonce per write, and the tenant id + secret name as additional
 authenticated data, so a ciphertext row copied to another tenant or
-name does not decrypt. Only nonce + ciphertext + a master-key
-fingerprint (key_id, a truncated SHA-256 of the key -- not the key)
-are stored. Plaintext never reaches the database, the audit log, or
-any log line; error details are fixed codes that never echo input.
+name does not decrypt. Each tenant encrypts under its own key,
+HKDF-SHA256(root key, salt=None,
+info=b"hubay-secret-vault:v1:" + tenant_id, length=32), stored
+key_id f"{tenant_id}:v1" (key-per-tenant design, muse定版
+2026-12-29). Rows written before that carry the old key_id (a
+truncated SHA-256 fingerprint of the root key) and dual-read under
+the raw root/old keys; every new write uses the tenant key, and
+rotate/reencrypt_old_kids re-encrypts old rows until the old-kid
+full-table scan counts 0. Plaintext never reaches the database, the
+audit log, or any log line; error details are fixed codes that
+never echo input.
 
 Master key (32 bytes, base64url), first match wins:
   1. AI_FLEET_SECRET_MASTER_KEY (environment; the deployment owns it)
   2. AI_FLEET_SECRET_MASTER_KEY_FILE (path to a key file)
-  3. secret-master.key next to the Hub database file -- generated on
-     first use with 0600 permissions (the embedded Hub already
-     restricts its whole data directory to the current user).
+  3. keys/secret-master.key under the Hub database directory -- a
+     directory separate from the database file itself, generated on
+     first use with 0600 permissions. A legacy secret-master.key
+     sitting next to the database (pre-separation installs) is still
+     read so existing secrets are not orphaned; new keys are never
+     generated there. Operators should move it to an env-specified
+     independent directory (option 2).
 An existing but unreadable/invalid key file fails closed: it is never
 regenerated over, because that would orphan every stored secret.
 AI_FLEET_SECRET_MASTER_KEYS_OLD (comma-separated, decrypt-only) holds
@@ -78,7 +89,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from app import config
 from app import storage as db
@@ -91,6 +104,13 @@ MASTER_KEY_ENV = "AI_FLEET_SECRET_MASTER_KEY"
 MASTER_KEY_FILE_ENV = "AI_FLEET_SECRET_MASTER_KEY_FILE"
 OLD_MASTER_KEYS_ENV = "AI_FLEET_SECRET_MASTER_KEYS_OLD"
 MASTER_KEY_FILENAME = "secret-master.key"
+# Root key default lives in its own directory, never the DB directory.
+MASTER_KEY_DIRNAME = "keys"
+# Per-tenant key derivation (muse定版 2026-12-29): HKDF-SHA256,
+# ikm=root key bytes, salt=None, info prefix + tenant_id, length=32;
+# new kid f"{tenant_id}:v{ver}", ver from 1.
+TENANT_KEY_VERSION = 1
+TENANT_KEY_INFO_PREFIX = b"hubay-secret-vault:v1:"
 
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 VALUE_MAX_BYTES = 64 * 1024
@@ -229,13 +249,27 @@ def key_id(key: bytes) -> str:
     return hashlib.sha256(key).hexdigest()[:16]
 
 
+def _legacy_master_key_path() -> Path:
+    return Path(config.DATABASE_PATH).parent / MASTER_KEY_FILENAME
+
+
 def _master_key_path() -> Path:
     configured = os.environ.get(MASTER_KEY_FILE_ENV, "").strip()
     if configured:
         return Path(configured).expanduser()
-    # Next to the database: same data directory, same protections (the
-    # embedded Hub ACL-restricts that directory to the current user).
-    return Path(config.DATABASE_PATH).parent / MASTER_KEY_FILENAME
+    # Key/DB separation: the default root key lives in its own keys/
+    # directory, never in the database file's directory. A legacy
+    # key file next to the database is read (never generated) so a
+    # pre-separation install keeps decrypting until the operator
+    # moves it behind MASTER_KEY_FILE_ENV.
+    separated = (Path(config.DATABASE_PATH).parent
+                 / MASTER_KEY_DIRNAME / MASTER_KEY_FILENAME)
+    if not separated.exists() and _legacy_master_key_path().exists():
+        logger.warning(
+            "secret vault root key still in the database directory; "
+            "move it to %s or set %s", separated, MASTER_KEY_FILE_ENV)
+        return _legacy_master_key_path()
+    return separated
 
 
 def _load_or_create_key_file(path: Path) -> bytes:
@@ -263,7 +297,10 @@ def _load_or_create_key_file(path: Path) -> bytes:
                 os.chmod(path, 0o600)
         return key
     key = _secrets.token_bytes(32)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.parent.exists():
+        path.parent.mkdir(parents=True, mode=0o700)
+        if os.name == "posix":
+            os.chmod(path.parent, 0o700)
     # Publish atomically: write a private temp file, fsync, then hard
     # link it into place. A concurrent reader sees either no key file
     # or the complete one, never a half-written key; if another
@@ -323,11 +360,33 @@ def _aad(tenant_id: str, name: str) -> bytes:
     return f"{tenant_id}\x00{name}".encode("utf-8")
 
 
-def _encrypt(key: bytes, tenant_id: str, name: str, value: str):
+def tenant_key_id(tenant_id: str, version: int = TENANT_KEY_VERSION) -> str:
+    return f"{tenant_id}:v{version}"
+
+
+def derive_tenant_key(root_key: bytes, tenant_id: str) -> bytes:
+    return HKDF(
+        algorithm=hashes.SHA256(), length=32, salt=None,
+        info=TENANT_KEY_INFO_PREFIX + tenant_id.encode("utf-8"),
+    ).derive(root_key)
+
+
+def _is_tenant_kid(kid) -> bool:
+    """New-format kid f"{tenant}:v{ver}" (any tenant/version). Old
+    kids are 16-hex root-key fingerprints and never match."""
+    if not isinstance(kid, str):
+        return False
+    tenant, sep, ver = kid.rpartition(":v")
+    return bool(sep and tenant and ver.isdigit() and int(ver) >= 1)
+
+
+def _encrypt(root_key: bytes, tenant_id: str, name: str, value: str):
+    """New writes always use the per-tenant derived key + tenant kid."""
     nonce = _secrets.token_bytes(_NONCE_BYTES)
-    ciphertext = AESGCM(key).encrypt(
+    ciphertext = AESGCM(derive_tenant_key(root_key, tenant_id)).encrypt(
         nonce, value.encode("utf-8"), _aad(tenant_id, name))
-    return (_encode_key(nonce), _encode_key(ciphertext), key_id(key))
+    return (_encode_key(nonce), _encode_key(ciphertext),
+            tenant_key_id(tenant_id))
 
 
 def _decrypt(keys: list[bytes], tenant_id: str, name: str, row) -> str:
@@ -338,7 +397,15 @@ def _decrypt(keys: list[bytes], tenant_id: str, name: str, row) -> str:
             row["ciphertext"] + "=" * (-len(row["ciphertext"]) % 4))
     except (binascii.Error, ValueError):
         raise VaultError("secret_decrypt_failed") from None
-    for key in keys:
+    # Dual-read: tenant-kid rows derive from each root candidate;
+    # old-kid rows decrypt under the raw root/old keys as before.
+    # A tenant kid naming another tenant derives this tenant's key
+    # and fails the tag check -- never falls back to the raw root.
+    if _is_tenant_kid(row.get("key_id") if hasattr(row, "get") else None):
+        candidates = [derive_tenant_key(root, tenant_id) for root in keys]
+    else:
+        candidates = list(keys)
+    for key in candidates:
         try:
             plaintext = AESGCM(key).decrypt(
                 nonce, ciphertext, _aad(tenant_id, name))
@@ -1536,9 +1603,11 @@ def get_for_hub(tenant_id: str, name: str) -> str | None:
 
 
 def rotate(tenant_id: str) -> dict:
-    """Re-encrypt every row of this tenant under the current master
-    key (decrypting with current + old keys). Rows that decrypt under
-    neither are left untouched and reported by name."""
+    """Re-encrypt every row of this tenant under its per-tenant key
+    derived from the current root key (decrypting tenant-kid rows via
+    derivation and old-kid rows via the raw current + old roots).
+    Rows that decrypt under neither are left untouched and reported
+    by name."""
     current = current_master_key()
     keys = [current, *_old_master_keys()]
     rotated, failed = 0, []
@@ -1562,6 +1631,30 @@ def rotate(tenant_id: str) -> dict:
             # current key (or a later rotation will catch it).
             failed.append(row["name"])
     return {"rotated": rotated, "failed": sorted(failed)}
+
+
+def old_kid_count(tenant_id: str | None = None) -> int:
+    """Full-table scan: rows not yet on their tenant kid. Migration
+    is complete only when this counts 0 (design acceptance)."""
+    return sum(
+        1 for row in db.list_secret_key_ids()
+        if (tenant_id is None or row["tenant_id"] == tenant_id)
+        and row["key_id"] != tenant_key_id(row["tenant_id"]))
+
+
+def reencrypt_old_kids() -> dict:
+    """Background migration: re-encrypt every tenant holding old-kid
+    rows (via rotate) until the old-kid scan counts 0. Rows that
+    fail to decrypt stay old and are reported by tenant+name."""
+    before = old_kid_count()
+    tenants = sorted({row["tenant_id"] for row in db.list_secret_key_ids()
+                      if row["key_id"] != tenant_key_id(row["tenant_id"])})
+    failed = []
+    for tenant_id in tenants:
+        result = rotate(tenant_id)
+        failed.extend(f"{tenant_id}/{name}" for name in result["failed"])
+    return {"old_kid_before": before, "old_kid_after": old_kid_count(),
+            "tenants": tenants, "failed": sorted(failed)}
 
 # --- Audit S3: metadata / enabled / temp grants / per-secret
 # audit. Management-only (tenant key) service

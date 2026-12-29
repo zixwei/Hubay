@@ -75,20 +75,25 @@ KEY=$(agent_connect.py secrets get groq-api-key)   # 原文只进调用方变量
 
 - 算法: AES-256-GCM (`cryptography` 库), 每条写入用新的
   96-bit 随机 nonce; 租户 id + 密钥名作附加认证数据 (AAD),
-  密文行被挪到别的租户或改名后解不开。库里只存 nonce +
-  密文 + 主密钥指纹 (`key_id`, 主密钥 SHA-256 前 16 位十六进制,
-  只是标识, 不是钥匙本身)。明文不落库、不进审计、不进日志、
+  密文行被挪到别的租户或改名后解不开。每租户一把独立密钥:
+  HKDF-SHA256(root 主密钥, salt=None,
+  info=b"hubay-secret-vault:v1:" + tenant_id, length=32), 新写
+  `key_id` 为 `{tenant_id}:v1`; 旧行 `key_id` 是 root 主密钥指纹
+  (SHA-256 前 16 位十六进制), 双读旧行、新写一律新 kid,
+  `POST /secrets/rotate` / `reencrypt_old_kids()` 重加密至旧 kid
+  全库扫描计数 = 0 才算迁移完成。明文不落库、不进审计、不进日志、
   不在任何管理接口回显 -- 主人自己的租户钥匙也读不回原文,
   改值只能覆盖写入。
 - 主密钥来源, 按顺序取第一个:
   1. 环境变量 `AI_FLEET_SECRET_MASTER_KEY` (base64url 编码的
      32 字节), 部署方自己保管;
   2. 环境变量 `AI_FLEET_SECRET_MASTER_KEY_FILE` 指向的钥匙文件;
-  3. Hub 数据库同目录的 `secret-master.key`: 首次使用时自动
-     生成, 权限 0600。内嵌 Hub 的数据目录本身已被限制为当前
-     用户可访问 (Windows ACL / POSIX 0700), 主密钥与数据库
-     同目录、同保护。已有文件若权限过宽, Hub 会收紧到 0600
-     并记一条警告日志 (只记路径)。
+  3. Hub 数据库目录下独立 `keys/` 目录里的 `secret-master.key`
+     (key/DB 分离, 不与数据库文件同目录): 首次使用时自动生成,
+     目录 0700、文件 0600。旧版留在数据库同目录的
+     `secret-master.key` 只读兼容 (防已存密钥变砖, 不再在那里
+     生成), 部署方应把它移到环境变量指定的独立目录。已有文件
+     若权限过宽, Hub 会收紧到 0600 并记一条警告日志 (只记路径)。
 - 主密钥文件已存在但内容不合法时 fail closed: 拒绝使用、
   绝不自动重新生成覆盖 (新钥匙会让全部已存密钥变砖)。
   环境变量设了但不合法同样拒绝, 密钥库接口返回 503
