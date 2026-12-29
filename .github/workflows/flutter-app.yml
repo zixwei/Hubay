@@ -35,8 +35,31 @@ jobs:
         run: flutter analyze --no-fatal-infos
         working-directory: flutter-app
       - name: Test
-        run: flutter test
+        # G8: --coverage 只出报告不设门, 基线出来再议门槛
+        # (docs/testing.md)。产物 flutter-app/coverage/lcov.info。
+        run: flutter test --coverage
         working-directory: flutter-app
+      - name: Coverage summary (report only, no gate)
+        if: always()
+        run: |
+          if [ -f flutter-app/coverage/lcov.info ]; then
+            awk -F: '/^LF:/{lf+=$2} /^LH:/{lh+=$2} END{
+              pct = (lf > 0) ? lh * 100 / lf : 0
+              printf "### Flutter coverage (report only)\n\n%.1f%% lines (%d/%d)\n", pct, lh, lf
+            }' flutter-app/coverage/lcov.info >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Flutter coverage" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "unavailable: lcov.info not generated" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload Flutter coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-flutter
+          path: flutter-app/coverage/lcov.info
+          if-no-files-found: warn
+          retention-days: 14
 
   build-windows:
     # Windows 真机编译验证: 本机是 Linux VM, 编译 Windows 只能靠 CI 的

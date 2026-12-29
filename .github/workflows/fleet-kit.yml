@@ -80,6 +80,67 @@ jobs:
           FLEET_HUB_URL=http://127.0.0.1:8766 python3 examples/http_quickstart.py
           pkill -f "uvicorn app.main:app --host 127.0.0.1 --port 8766" || true
 
+  coverage:
+    # G8: 覆盖率只出报告不设门 (无 --cov-fail-under), 基线出来再议
+    # 门槛 (docs/testing.md)。独立 job 与 test 并行: 带覆盖率的单测
+    # 实测拖慢一倍以上 (PR #530 首跑 unit 步 >14 分钟, sysmon 版
+    # >11 分钟未完; 无覆盖率 test job 全程约 7.4 分钟), 不拖慢
+    # test 信号。范围 fleet-kit/app; 根 unittest/prototype 不在内。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: fleet-kit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Install coverage tool (CI only)
+        # G8: pytest-cov 只装 CI, 不进 requirements.txt, 免得进内嵌
+        # Hub 载荷 (载荷排除逻辑只排除 pytest, 见 G4)。
+        run: python -m pip install "pytest-cov==7.1.0"
+      - name: Unit tests with coverage (report only, no gate)
+        # G8: 只出覆盖率报告不设门 (无 --cov-fail-under), 基线出来
+        # 再议门槛 (docs/testing.md)。范围 fleet-kit/app; 根目录
+        # unittest 与 prototype 套件不在此报告内。
+        # COVERAGE_CORE=sysmon: Python 3.12 sys.monitoring 低开销
+        # tracer; 默认 C tracer 实测把单测拖慢一倍以上 (PR #530
+        # 首跑 unit 步 >14 分钟, 无覆盖率时 test job 全程约 7.4 分钟)。
+        env:
+          COVERAGE_CORE: sysmon
+        run: python -m pytest tests/ -q --cov=app --cov-report=term --cov-report=xml:coverage.xml --cov-report=json:coverage.json
+      - name: Coverage summary (report only, no gate)
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os
+          try:
+              t = json.load(open("coverage.json"))["totals"]
+              line = (
+                  "### Python coverage (fleet-kit/app, report only)\n\n"
+                  f"{t['percent_covered']:.1f}% lines "
+                  f"({t['covered_lines']}/{t['num_statements']})\n"
+              )
+          except Exception as e:
+              line = f"### Python coverage\n\nunavailable: {e}\n"
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(line)
+          print(line)
+          PY
+      - name: Upload Python coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-python
+          path: |
+            fleet-kit/coverage.xml
+            fleet-kit/coverage.json
+          if-no-files-found: warn
+          retention-days: 14
+
   docker:
     # Item 16: build the Hub image, boot it with Compose, smoke-test the
     # live API, restart the stack and prove the data persisted.

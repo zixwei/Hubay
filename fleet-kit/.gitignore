@@ -7,6 +7,11 @@ __pycache__/
 .demo-out.txt
 *.db
 .pytest_cache/
+# Coverage reports (G8, CI artifacts; never commit)
+.coverage
+coverage.xml
+coverage.json
+htmlcov/
 # Generated demo keys (scripts/gen_keys.py demo): never commit.
 .demo-keys.env
 mcp-host.json
