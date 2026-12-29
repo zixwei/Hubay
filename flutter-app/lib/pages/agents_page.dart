@@ -444,7 +444,7 @@ double sanitizePaneWidth(double? value, double fallback, double maxWidth) {
 String taskStatusLabel(String status) {
   switch (status) {
     case 'submitted':
-      return tr('待处理');
+      return tr('已派发 · 等 agent 接');
     case 'working':
       return tr('进行中');
     case 'completed':
@@ -554,8 +554,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
   List<Agent> _agents = <Agent>[];
   List<TaskItem> _tasks = <TaskItem>[];
   List<Approval> _approvals = <Approval>[];
-  // P0 舰队心跳表 (GET /fleet/board): 单独拉, 失败不挡成员列表。
-  FleetBoard _fleet = FleetBoard.empty;
   // 卡4: #303 官方额度快照逐账号行 (只读展示, 失败保持空)。
   Map<String, List<QuotaSnapshotView>> _dispatchQuota =
       <String, List<QuotaSnapshotView>>{};
@@ -590,7 +588,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
   bool _connectableExpanded = false;
   // muse 2026-12-29 FAIL 整改: 心跳表折进状态灯悬浮数值条,
   // 默认收起只占一行, 点击展开心跳行, 不再单独一块占左栏。
-  bool _heartbeatExpanded = false;
 
   /// 全局看板抽屉展开覆盖: null 时宽屏 (>=980) 默认展开, 窄屏默认收起。
   bool? _boardVisibleOverride;
@@ -751,7 +748,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
       unawaited(_fillSubscriptionVendors());
       unawaited(_refreshGroupChats());
     unawaited(_refreshProjects());
-      unawaited(_refreshFleet());
       unawaited(_refreshDispatchQuota());
       unawaited(_refreshUnread());
     } catch (e) {
@@ -825,17 +821,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
       parts.add(trf('能力: {0}', <Object?>[agent.capabilities.join('/')]));
     }
     return parts.join(' · ');
-  }
-
-  Future<void> _refreshFleet() async {
-    try {
-      final FleetBoard board =
-          await ref.read(apiClientProvider).getFleetBoard();
-      if (!mounted) return;
-      setState(() => _fleet = board);
-    } catch (_) {
-      // 保持现有心跳表。
-    }
   }
 
   /// 群聊列表单独拉: 失败只保留旧列表, 不挡成员列表 (Hub 未升级时也不报错)。
@@ -1339,9 +1324,12 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
         final Iterable<Approval> pending = _approvals.where(
           (Approval a) => a.status == 'pending' && a.target == agent.agentId,
         );
-        return pending.isEmpty
-            ? tr('还没连上: 发连接码给它')
-            : trf('等批准: {0}', <Object?>[pending.first.operation]);
+        final String hbLabel = lastHeartbeatLabel(agent);
+        final String hbSuffix = hbLabel.isEmpty ? '' : ' · $hbLabel';
+        return (pending.isEmpty
+                ? tr('还没连上: 发连接码给它')
+                : trf('等批准: {0}', <Object?>[pending.first.operation])) +
+            hbSuffix;
       case AgentState.offline:
         final String hbLabel = lastHeartbeatLabel(agent);
         final String hbSuffix = hbLabel.isEmpty ? '' : ' · $hbLabel';
@@ -1375,10 +1363,14 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
           final String hbLabel = lastHeartbeatLabel(agent);
           return tr('空闲 · 旧运行状态已过期') + (hbLabel.isEmpty ? '' : ' · $hbLabel');
         }
+        final String hbLabel = lastHeartbeatLabel(agent);
+        final String hbSuffix = hbLabel.isEmpty ? '' : ' · $hbLabel';
         if (hasActiveLease(agent) && agent.leaseAttemptId.isNotEmpty) {
-          return trf('在线 · 持有租约 {0}', <Object?>[agent.leaseAttemptId]);
+          return trf('在线 · 持有租约 {0}', <Object?>[agent.leaseAttemptId]) +
+              hbSuffix;
         }
-        return agent.presenceState == 'online' ? tr('在线 · 空闲') : tr('空闲');
+        return (agent.presenceState == 'online' ? tr('在线 · 空闲') : tr('空闲')) +
+            hbSuffix;
     }
   }
 
@@ -1708,25 +1700,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
     }
   }
 
-  /// 心跳行催办: 按角色名匹配成员, 派一条催办任务; 匹配不到
-  /// 如实提示, 不乱派给别人。
-  Future<void> _nudgeHeartbeat(FleetHeartbeat h) async {
-    final String role = h.role.trim().toLowerCase();
-    Agent? target;
-    for (final Agent a in _allMembers) {
-      if (a.agentId.toLowerCase() == role ||
-          a.displayName.toLowerCase() == role ||
-          role.contains(a.agentId.toLowerCase())) {
-        target = a;
-        break;
-      }
-    }
-    if (target == null) {
-      _snack(trf('心跳角色 {0} 没匹配到成员, 无法催办', <Object?>[h.role]));
-      return;
-    }
-    await _nudgeMember(target, heartbeat: h);
-  }
 
   Future<void> _nudgeMember(Agent agent, {FleetHeartbeat? heartbeat}) async {
     final String detail = heartbeat == null
@@ -2053,83 +2026,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
   /// 心跳悬浮数值条 (muse FAIL 整改 + AMD DeepSeek 建议):
   /// 状态灯圆点 + 心跳数/超时数一行收起, 点击弹性展开心跳行
   /// (催办保留); 折进计数行下方, 不再左栏底部单独一块。
-  Widget _heartbeatStatusBar(ThemeData theme) {
-    final List<FleetHeartbeat> beats = _fleet.heartbeats;
-    final int alarms =
-        beats.where((FleetHeartbeat h) => h.overdue || h.status == 'lost').length;
-    final bool alarm = alarms > 0;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-          AppSpacing.md, AppSpacing.xs, AppSpacing.md, 0),
-      child: AnimatedSize(
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOutBack,
-        alignment: Alignment.topCenter,
-        child: Container(
-          decoration: BoxDecoration(
-            color: (alarm ? AppColors.statusRed : AppColors.accent)
-                .withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(AppRadius.small),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.45),
-              width: 1,
-            ),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              InkWell(
-                key: const Key('heartbeat-status-bar'),
-                borderRadius: BorderRadius.circular(AppRadius.small),
-                onTap: () =>
-                    setState(() => _heartbeatExpanded = !_heartbeatExpanded),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.sm, vertical: 6),
-                  child: Row(
-                    children: <Widget>[
-                      BreathingDot(
-                          color:
-                              alarm ? AppColors.statusRed : AppColors.statusGreen),
-                      const SizedBox(width: AppSpacing.sm),
-                      Expanded(
-                        child: Text(
-                          alarm
-                              ? trf('心跳表 · {0} · 超时 {1}',
-                                  <Object?>[beats.length, alarms])
-                              : trf('心跳表 · {0} · 正常',
-                                  <Object?>[beats.length]),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: alarm ? theme.colorScheme.error : null,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      Icon(
-                        _heartbeatExpanded
-                            ? Icons.expand_less
-                            : Icons.expand_more,
-                        size: 18,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              if (_heartbeatExpanded)
-                for (final FleetHeartbeat h in beats)
-                  _HeartbeatRow(
-                    heartbeat: h,
-                    onTap: () => _nudgeHeartbeat(h),
-                  ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   List<Widget> _connectableSection(bool compact) {
     final String q = _query.trim().toLowerCase();
     final List<ConnectableAgentDef> matches = connectableAgentCatalog
@@ -2486,57 +2382,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
             ),
           ),
           const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            flex: 2,
-            child: BorderBeam(
-              child: TextField(
-                key: const Key('agent-search-field'),
-                controller: _searchController,
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: tr('搜索成员 / 群聊 / 项目'),
-                  prefixIcon: const Icon(Icons.search, size: 18),
-                  suffixIcon: _query.isEmpty
-                      ? null
-                      : IconButton(
-                          key: const Key('agent-search-clear'),
-                          tooltip: tr('清除搜索'),
-                          iconSize: 16,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                              minWidth: 28, minHeight: 28),
-                          onPressed: () => setState(() {
-                            _query = '';
-                            _searchController.clear();
-                          }),
-                          icon: const Icon(Icons.clear),
-                        ),
-                ),
-                onChanged: (String v) => setState(() => _query = v),
-              ),
-            ),
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 108),
-            child: FilterChip(
-              key: const Key('only-unread-chip'),
-              visualDensity: VisualDensity.compact,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              labelPadding: const EdgeInsets.symmetric(horizontal: 2),
-              label: Text(
-                _unreadTotal > 0
-                    ? trf('只看未读 {0}', <Object?>[_unreadTotal])
-                    : tr('只看未读'),
-                maxLines: 1,
-                softWrap: false,
-                overflow: TextOverflow.ellipsis,
-              ),
-              selected: _onlyUnread,
-              onSelected: (bool v) => setState(() => _onlyUnread = v),
-            ),
-          ),
-          const SizedBox(width: AppSpacing.sm),
           PopupMenuButton<String>(
             tooltip: tr('添加成员 / 创建群聊'),
             onSelected: _onAddMenu,
@@ -2622,6 +2467,63 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
     );
   }
 
+  // 搜索框定版 (主人 2026-12-29): 项目行下面、主 agent 上面, 左栏内。
+  Widget _buildSearchRow(BuildContext context) {
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: BorderBeam(
+            child: TextField(
+              key: const Key('agent-search-field'),
+              controller: _searchController,
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: tr('搜索成员 / 群聊 / 项目'),
+                prefixIcon: const Icon(Icons.search, size: 18),
+                suffixIcon: _query.isEmpty
+                    ? null
+                    : IconButton(
+                        key: const Key('agent-search-clear'),
+                        tooltip: tr('清除搜索'),
+                        iconSize: 16,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                            minWidth: 28, minHeight: 28),
+                        onPressed: () => setState(() {
+                          _query = '';
+                          _searchController.clear();
+                        }),
+                        icon: const Icon(Icons.clear),
+                      ),
+              ),
+              onChanged: (String v) => setState(() => _query = v),
+            ),
+          ),
+        ),
+        const SizedBox(width: AppSpacing.sm),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 108),
+          child: FilterChip(
+            key: const Key('only-unread-chip'),
+            visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+            label: Text(
+              _unreadTotal > 0
+                  ? trf('只看未读 {0}', <Object?>[_unreadTotal])
+                  : tr('只看未读'),
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+            ),
+            selected: _onlyUnread,
+            onSelected: (bool v) => setState(() => _onlyUnread = v),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildContacts(
     BuildContext context,
     Agent? slot, {
@@ -2638,6 +2540,11 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(
               AppSpacing.md, AppSpacing.md, AppSpacing.md, AppSpacing.xs),
+          child: _buildSearchRow(context),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+              AppSpacing.md, AppSpacing.xs, AppSpacing.md, AppSpacing.xs),
           child: _MainSlot(
             agent: slot,
             hasMembers: _members.isNotEmpty,
@@ -2776,7 +2683,8 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
             ],
           ),
         ),
-        if (_fleet.heartbeats.isNotEmpty) _heartbeatStatusBar(theme),
+        // 主人 2026-12-29: 心跳表与成员状态栏重复, 合并删除;
+        // 状态灯 + 成员行心跳时间即全部信息, 数据保留给状态判定。
         if (_fallbackPolling)
           Padding(
             padding: const EdgeInsets.fromLTRB(
@@ -3076,64 +2984,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
   }
 }
 
-/// P0 心跳表一行: 角色、五态、当前尝试、租约; 超过 30 分钟没心跳标红。
-class _HeartbeatRow extends StatelessWidget {
-  const _HeartbeatRow({required this.heartbeat, this.onTap});
-
-  final FleetHeartbeat heartbeat;
-
-  /// 点心跳行催办该角色。
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final FleetHeartbeat h = heartbeat;
-    final bool alarm = h.overdue || h.status == 'lost';
-    final String detail = <String>[
-      fleetHeartbeatLabel(h.status),
-      if (h.attemptId != null) h.attemptId!,
-      if (h.leaseExpires != null) fleetLeaseText(h.leaseExpires),
-      if (h.overdue) tr('心跳超时'),
-      if (h.progress.isNotEmpty) h.progress,
-    ].join(' · ');
-    return InkWell(
-      key: Key('heartbeat-row-${h.role}'),
-      onTap: onTap,
-      child: Padding(
-      padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
-      child: Row(
-        children: <Widget>[
-          Icon(
-            alarm ? Icons.error_outline : Icons.favorite_border,
-            size: 16,
-            color: alarm ? theme.colorScheme.error : AppColors.accent,
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Text(
-              trf('心跳 {0} · {1}', <Object?>[h.role, detail]),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: alarm ? theme.colorScheme.error : null,
-              ),
-            ),
-          ),
-            if (onTap != null)
-              Tooltip(
-                message: tr('催办'),
-                child:
-                    const Icon(Icons.notifications_active_outlined, size: 15),
-              ),
-        ],
-      ),
-      ),
-    );
-  }
-}
-
 class _SectionLabel extends StatelessWidget {
   const _SectionLabel(this.text);
 
@@ -3142,8 +2992,8 @@ class _SectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(AppSpacing.groupInner,
-          AppSpacing.groupGap, AppSpacing.groupInner, AppSpacing.groupInner),
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.groupInner, AppSpacing.sm, AppSpacing.groupInner, AppSpacing.xs),
       child: Text(text, style: Theme.of(context).textTheme.labelMedium),
     );
   }

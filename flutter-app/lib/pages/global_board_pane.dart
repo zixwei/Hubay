@@ -752,9 +752,12 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
               prefixIcon: const Icon(Icons.search, size: 16),
             ),
           ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
+          // 主人 2026-12-29: 横向滚动把筛选按钮切一半, 改换行全显。
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Wrap(
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
               children: <Widget>[
                 for (final (String, String) f in <(String, String)>[
                   ('all', tr('全部类别')),
@@ -763,15 +766,12 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
                   ('handoff_note', tr('只看交接')),
                   ('pinned', tr('只看置顶')),
                 ])
-                  Padding(
-                    padding: const EdgeInsets.only(right: AppSpacing.xs),
-                    child: ChoiceChip(
-                      key: Key('consensus-filter-${f.$1}'),
-                      label: Text(f.$2),
-                      selected: _consensusKind == f.$1,
-                      onSelected: (_) =>
-                          setState(() => _consensusKind = f.$1),
-                    ),
+                  ChoiceChip(
+                    key: Key('consensus-filter-${f.$1}'),
+                    label: Text(f.$2),
+                    selected: _consensusKind == f.$1,
+                    onSelected: (_) =>
+                        setState(() => _consensusKind = f.$1),
                   ),
               ],
             ),

@@ -926,7 +926,7 @@ void main() {
     await tester.tap(find.text('BOB').first);
     await _settle(tester);
     // 较新的 gt-old 是已删群留下的群任务, 也不能当当前会话。
-    expect(find.text('当前任务: 普通任务 · 待处理'), findsOneWidget);
+    expect(find.text('当前任务: 普通任务 · 已派发 · 等 agent 接'), findsOneWidget);
   });
 
   testWidgets(

@@ -1609,7 +1609,7 @@ enum _TaskFilter {
 
   String get label => switch (this) {
         _TaskFilter.open => tr('未完成'),
-        _TaskFilter.submitted => tr('待处理'),
+        _TaskFilter.submitted => tr('已派发'),
         _TaskFilter.working => tr('进行中'),
         _TaskFilter.completed => tr('已完成'),
         _TaskFilter.failed => tr('失败'),

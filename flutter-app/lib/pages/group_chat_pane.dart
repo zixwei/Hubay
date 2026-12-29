@@ -281,7 +281,7 @@ class GroupChatRow extends StatelessWidget {
           onTap: onTap,
           onSecondaryTapDown: (TapDownDetails d) => onMenu(d.globalPosition),
           child: Container(
-            padding: EdgeInsets.all(compact ? AppSpacing.sm : AppSpacing.md),
+            padding: EdgeInsets.symmetric(horizontal: compact ? AppSpacing.sm : AppSpacing.md, vertical: AppSpacing.sm),
             decoration: BoxDecoration(
               color: selected ? AppColors.accentMuted : Colors.transparent,
               borderRadius: BorderRadius.circular(AppRadius.md),
