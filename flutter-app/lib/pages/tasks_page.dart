@@ -16,6 +16,7 @@ import '../core/vendor_logos.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/fleet_board_pane.dart';
+import '../widgets/motion.dart';
 import 'agents_page.dart' show kSeedAgentIds;
 import 'task_detail_page.dart';
 import '../core/l10n.dart';
@@ -930,7 +931,7 @@ class _TasksPageState extends ConsumerState<TasksPage> {
               ),
               DropdownButtonFormField<String?>(
                 value: assignee,
-                decoration: InputDecoration(labelText: tr('指派给')),
+                decoration: const InputDecoration(),
                 items: [
                   DropdownMenuItem<String?>(value: null, child: Text(tr('待领池'))),
                   for (final m in members)
@@ -1832,13 +1833,22 @@ class _NewTaskDialogState extends State<_NewTaskDialog> {
     super.dispose();
   }
 
+  /// 字段标题放输入框上方 (muse 复验: 浮动标签被边框穿过)。
+  Widget _fieldLabel(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 6, left: 2),
+        child: Text(
+          text,
+          style: Theme.of(context).textTheme.labelMedium,
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     if (widget.agents.isEmpty) {
-      return AlertDialog(
-        title: Text(tr('新建任务')),
+      return _glassDialog(
+        context,
         content: Text(tr('还没有连接 agent, 先连接一个再派任务')),
-        actions: [
+        actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
             child: Text(tr('取消')),
@@ -1850,8 +1860,8 @@ class _NewTaskDialogState extends State<_NewTaskDialog> {
         ],
       );
     }
-    return AlertDialog(
-      title: Text(tr('新建任务')),
+    return _glassDialog(
+      context,
       content: SizedBox(
         width: 420,
         child: Form(
@@ -1861,11 +1871,12 @@ class _NewTaskDialogState extends State<_NewTaskDialog> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                _fieldLabel(tr('指派给')),
                 DropdownButtonFormField<String>(
                   // suspended 标签带拦截原因较长, 不展开会溢出。
                   isExpanded: true,
                   initialValue: _selectedAgentId,
-                  decoration: InputDecoration(labelText: tr('指派给')),
+                  decoration: const InputDecoration(),
                   items: <DropdownMenuItem<String>>[
                     for (final MapEntry<String, String> o
                         in _agentOptions(widget.agents))
@@ -1888,16 +1899,18 @@ class _NewTaskDialogState extends State<_NewTaskDialog> {
                   },
                 ),
                 const SizedBox(height: AppSpacing.md),
+                _fieldLabel(tr('任务标题')),
                 TextFormField(
                   controller: _titleController,
-                  decoration: InputDecoration(labelText: tr('任务标题')),
+                  decoration: const InputDecoration(),
                   validator: (value) =>
                       (value == null || value.trim().isEmpty) ? tr('请输入标题') : null,
                 ),
                 const SizedBox(height: AppSpacing.md),
+                _fieldLabel(tr('任务类别')),
                 DropdownButtonFormField<String>(
                   initialValue: _taskClass,
-                  decoration: InputDecoration(labelText: tr('任务类别')),
+                  decoration: const InputDecoration(),
                   items: [
                     DropdownMenuItem(value: 'REQUIRED', child: Text(tr('必需'))),
                     DropdownMenuItem(
@@ -1908,9 +1921,10 @@ class _NewTaskDialogState extends State<_NewTaskDialog> {
                   },
                 ),
                 const SizedBox(height: AppSpacing.md),
+                _fieldLabel(tr('任务正文')),
                 TextFormField(
                   controller: _bodyController,
-                  decoration: InputDecoration(labelText: tr('任务正文')),
+                  decoration: const InputDecoration(),
                   maxLines: 5,
                   validator: (value) => (value == null || value.trim().isEmpty)
                       ? tr('请输入任务正文')
@@ -1921,13 +1935,17 @@ class _NewTaskDialogState extends State<_NewTaskDialog> {
           ),
         ),
       ),
-      actions: [
+      actions: <Widget>[
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           child: Text(tr('取消')),
         ),
-        FilledButton(
-          onPressed: () {
+        // 液态金属主按钮 (muse FAIL 整改): 金属高光渐变 +
+        // ShinyText 扫光微动效, 不再实底紫按钮。
+        InkWell(
+          key: const Key('new-task-submit'),
+          borderRadius: BorderRadius.circular(AppRadius.continuous),
+          onTap: () {
             if (!(_formKey.currentState?.validate() ?? false)) return;
             Navigator.of(context).pop(
               _NewTaskFormResult(
@@ -1938,9 +1956,78 @@ class _NewTaskDialogState extends State<_NewTaskDialog> {
               ),
             );
           },
-          child: Text(tr('创建并派发')),
+          child: LiquidMetalSurface(
+            child: Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+              child: ShinyText(
+                tr('创建并派发'),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
         ),
       ],
+    );
+  }
+
+  /// 液态玻璃弹窗壳 (muse FAIL 整改 + AMD/Qwen 建议):
+  /// 半透明 tint + blur/saturate + 白边/折射边/内高光/柔影 +
+  /// 大圆角, 入场弹性缩放; 标题字更大更粗保可读。
+  Widget _glassDialog(
+    BuildContext context, {
+    required Widget content,
+    required List<Widget> actions,
+  }) {
+    final ThemeData theme = Theme.of(context);
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      // 主题 continuous 形状圆角视觉近方, 与玻璃面 28 圆角
+      // 错位露方形细框 (muse 复验); 本体显式同半径圆角无边。
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.glass + 1),
+      ),
+      clipBehavior: Clip.antiAlias,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(begin: 0.92, end: 1),
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutBack,
+        builder: (BuildContext context, double scale, Widget? child) =>
+            Transform.scale(scale: scale, child: child),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: LiquidGlassSurface(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                tr('新建任务'),
+                style: theme.dialogTheme.titleTextStyle,
+              ),
+              const SizedBox(height: AppSpacing.groupGap),
+              Flexible(child: SingleChildScrollView(child: content)),
+              const SizedBox(height: AppSpacing.groupGap),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: <Widget>[
+                  for (int i = 0; i < actions.length; i++) ...<Widget>[
+                    if (i > 0) const SizedBox(width: AppSpacing.sm),
+                    actions[i],
+                  ],
+                ],
+              ),
+            ],
+          ),
+          ),
+        ),
+      ),
     );
   }
 }
