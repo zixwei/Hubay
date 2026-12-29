@@ -307,6 +307,8 @@ def test_cookie_write_matrix_registered():
     assert ("POST", "/secrets/rotate") in bs.COOKIE_WRITE_MATRIX
     assert ("POST", "/connect-codes") in bs.COOKIE_WRITE_MATRIX
     assert ("POST", "/fleet/sweep") in bs.COOKIE_WRITE_MATRIX
+    assert ("POST", "/home/tasks") in bs.COOKIE_WRITE_MATRIX
+    assert ("POST", "/home/tasks/{task_id}/review") in bs.COOKIE_WRITE_MATRIX
     # minting writes explicitly registered, subset of the matrix
     assert bs.CREDENTIAL_MINT_WRITES <= bs.COOKIE_WRITE_MATRIX
     assert ("POST", "/connect-codes") in bs.CREDENTIAL_MINT_WRITES

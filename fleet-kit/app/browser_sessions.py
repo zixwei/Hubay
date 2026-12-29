@@ -533,6 +533,8 @@ COOKIE_WRITE_MATRIX = frozenset({
     ("POST", "/group-chats/{chat_id}/shared-context/ops"),
     ("POST", "/group-chats/{chat_id}/shared-context/sync"),
     ("POST", "/group-chats/{chat_id}/unpin"),
+    ("POST", "/home/tasks"),
+    ("POST", "/home/tasks/{task_id}/review"),
     ("POST", "/inbox/read"),
     ("POST", "/inbox/unread"),
     ("POST", "/memories"),
