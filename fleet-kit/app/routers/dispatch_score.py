@@ -67,6 +67,39 @@ def dispatch_quota(auth=Depends(require_tenant_auth)):
     return quota_sync.snapshots(auth["tenant_id"])
 
 
+@router.get("/dispatch/quota/adapters")
+def dispatch_quota_adapters(auth=Depends(require_tenant_auth)):
+    """Quota-adapter declarations (docs/quota-adapter-spec.md):
+    credential source/access/egress/failure states/figure kind per
+    service, plus whether the tenant stored the vault credential.
+    Names only, never values."""
+    from app import quota_adapters, secret_vault
+
+    configured = {row["name"]
+                  for row in secret_vault.list_secrets(auth["tenant_id"])}
+    return {"adapters": quota_adapters.declarations_view(configured)}
+
+
+@router.post("/dispatch/quota/adapters/refresh")
+def dispatch_quota_adapters_refresh(body: dict = Body(default={}),
+                                    auth=Depends(require_tenant_auth)):
+    """Fetch the Manus/DeepSeek/xAI pilots from official read-only
+    endpoints, credentials from the Hub vault only. Tenant-admin
+    only. Missing credential/team_id -> UNKNOWN, never 0. Nothing
+    is persisted and no quota ledger is rebuilt; optional history
+    samples feed the labelled-estimate burn/ETA assessment."""
+    from app import quota_adapters
+
+    services = body.get("services")
+    if services is not None and not isinstance(services, list):
+        services = None
+    history = body.get("history")
+    if not isinstance(history, dict):
+        history = None
+    return quota_adapters.refresh_tenant(
+        auth["tenant_id"], services=services, history=history)
+
+
 @router.get("/dispatch/quota/pick")
 def dispatch_quota_pick(agent_id: str = Query(default=""),
                         auth=Depends(require_tenant_auth)):
