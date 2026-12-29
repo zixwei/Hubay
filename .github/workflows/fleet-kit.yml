@@ -28,7 +28,8 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # G8 覆盖率给单测加开销, 15 -> 20 防超时误红 (docker job 不变)。
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: fleet-kit
@@ -39,8 +40,43 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
+      - name: Install coverage tool (CI only)
+        # G8: pytest-cov 只装 CI, 不进 requirements.txt, 免得进内嵌
+        # Hub 载荷 (载荷排除逻辑只排除 pytest, 见 G4)。
+        run: python -m pip install "pytest-cov==7.1.0"
       - name: Unit tests
-        run: python -m pytest tests/ -q
+        # G8: 只出覆盖率报告不设门 (无 --cov-fail-under), 基线出来
+        # 再议门槛 (docs/testing.md)。范围 fleet-kit/app; 根目录
+        # unittest 与 prototype 套件不在此报告内。
+        run: python -m pytest tests/ -q --cov=app --cov-report=term --cov-report=xml:coverage.xml --cov-report=json:coverage.json
+      - name: Coverage summary (report only, no gate)
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os
+          try:
+              t = json.load(open("coverage.json"))["totals"]
+              line = (
+                  "### Python coverage (fleet-kit/app, report only)\n\n"
+                  f"{t['percent_covered']:.1f}% lines "
+                  f"({t['covered_lines']}/{t['num_statements']})\n"
+              )
+          except Exception as e:
+              line = f"### Python coverage\n\nunavailable: {e}\n"
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(line)
+          print(line)
+          PY
+      - name: Upload Python coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-python
+          path: |
+            fleet-kit/coverage.xml
+            fleet-kit/coverage.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Root taskflow tests
         working-directory: .
         run: python -m unittest tests.test_taskflow_step1 -v

@@ -10,7 +10,7 @@ CI 全绿也只是 Local probe, 真机/生产未测一律 UNKNOWN。
 
 | 套件 | 位置 | 规模 (2026-12-29 计数) | 本地跑法 | CI |
 |---|---|---|---|---|
-| Hub 后端单测 | `fleet-kit/tests/test_*.py` | 182 文件 / 约 2830 个 test 函数 | `cd fleet-kit && python -m pytest tests/ -q` | fleet-kit.yml `test` job |
+| Hub 后端单测 | `fleet-kit/tests/test_*.py` | 182 文件 / 约 2830 个 test 函数 | `cd fleet-kit && python -m pytest tests/ -q` (覆盖率加 `--cov=app`, 需 pytest-cov) | fleet-kit.yml `test` job, 附覆盖率报告 (G8, 只报告不设门) |
 | 根 taskflow | `tests/test_taskflow_step1.py` | 1 文件 | `python -m unittest tests.test_taskflow_step1 -v` | fleet-kit.yml (同 job) |
 | 根 fleet P0 | `tests/test_fleet_p0.py` | 1 文件 / 20 测 | `python -m unittest tests.test_fleet_p0 -v` | fleet-kit.yml (同 job, G6 已入) |
 | Prototype | `prototype/tests/` | 5 文件 / 20 测 | `python -m pytest prototype/tests/ -q` (依赖同 fleet-kit requirements) | fleet-kit.yml (同 job, G6 已入) |
@@ -18,7 +18,7 @@ CI 全绿也只是 Local probe, 真机/生产未测一律 UNKNOWN。
 | Green-path demo | `fleet-kit/demo.sh` | 无模型密钥冒烟 | `cd fleet-kit && bash demo.sh` | fleet-kit.yml `test` job |
 | HTTP 集成示例 | `fleet-kit/examples/http_quickstart.py` | 真起 uvicorn + curl /health | 见 fleet-kit.yml 步骤 | fleet-kit.yml `test` job |
 | Docker 冒烟+持久化 | `fleet-kit/scripts/docker_smoke.py` | compose 起 Hub, 重启验数据 | 见 fleet-kit.yml `docker` job | fleet-kit.yml `docker` job |
-| Flutter 单测/widget | `flutter-app/test/*_test.dart` | 88 文件 / 约 1233 个 test/testWidgets | `cd flutter-app && flutter test` | flutter-app.yml `analyze-test` |
+| Flutter 单测/widget | `flutter-app/test/*_test.dart` | 88 文件 / 约 1233 个 test/testWidgets | `cd flutter-app && flutter test` (覆盖率加 `--coverage`) | flutter-app.yml `analyze-test`, 附 lcov 报告 (G8, 只报告不设门) |
 | Flutter 静态分析 | `flutter-app/` | — | `flutter analyze --no-fatal-infos` | flutter-app.yml `analyze-test` |
 | Windows 构建+内嵌 Hub 冒烟 | `flutter-app/windows/hub_smoke.ps1` | windows runner 真编译 | 只能靠 CI (Linux 本机编不了) | flutter-app.yml `build-windows` |
 | Chrome 扩展 | `chrome-extension/test/*.test.mjs` | 2 文件 | `node --test chrome-extension/test/events.test.mjs chrome-extension/test/event-refresh.test.mjs` + `node --check` 全部脚本 + manifest JSON 校验 | chrome-extension.yml |
@@ -40,7 +40,7 @@ flutter-app.yml 覆盖 `flutter-app/**`、`fleet-kit/**`、
 | actions/setup-python | `6d4fd22b…` # v7 | 3 处 |
 | actions/setup-node | `8fccf151…` # v7.2.0 | 1 处 (G2 顺带升级) |
 | subosito/flutter-action | `1a449444…` # v2 | 2 处 |
-| actions/upload-artifact | `ea165f8d…` # v4 | 3 处 |
+| actions/upload-artifact | `ea165f8d…` # v4 | 5 处 (含 G8 两份覆盖率报告) |
 | actions/download-artifact | `d3f86a10…` # v4.3.0 | release-upload, 1 处 (G1 已 SHA pin; 不升 major, 与 upload-artifact v4 配对) |
 
 ### 2.2 工具链与 runner
@@ -58,6 +58,7 @@ flutter-app.yml 覆盖 `flutter-app/**`、`fleet-kit/**`、
 | 项 | Pin 方式 |
 |---|---|
 | `fleet-kit/requirements.txt` | 8 个包全部 `==` 精确版 (fastapi/uvicorn/pydantic/starlette/httpx/cryptography/mcp/pytest), 无 hash 校验 (见缺口 G4); pytest 在生产 requirements 内, 内嵌载荷打包时排除 |
+| pytest-cov (CI only) | `pytest-cov==7.1.0` 精确, 只在 fleet-kit.yml 里装, 不进 requirements/内嵌载荷 (G8) |
 | `fleet-kit/requirements-codex.txt` | `openai-codex==0.178.0` 精确, 可选件, 仅 Hub 主机显式启用时装 |
 | `flutter-app/pubspec.yaml` | caret 范围 (`^x.y.z`); 精确版靠已提交的 `pubspec.lock` 锁定, CI `flutter pub get --enforce-lockfile` 强制 lock 一致 (G5 已修) |
 | 应用版本 | 唯一来源 `flutter-app/pubspec.yaml` 的 `version` (现 0.1.107+107); `update-manifest.json` 允许落后, 超前 CI 红 |
@@ -85,7 +86,7 @@ flutter-app.yml 覆盖 `flutter-app/**`、`fleet-kit/**`、
 | G5 已修 | pubspec caret + lock, CI `flutter pub get` 未 `--enforce-lockfile`, lock 与 pubspec 不一致时 CI 可能静默改 lock 解析 | Code: flutter-app.yml | 两处已加 `--enforce-lockfile`; lock 不一致时 CI 红, 须本地 pub get 更新 lock 后提交 |
 | G6 已修 | 未入 CI 的测试: `tests/test_fleet_p0.py`、`prototype/tests/` (5 文件) 无 workflow 引用, 改 octopus/fleet 时不跑 | Code: workflows 全文无引用 | 两套已入 fleet-kit.yml path+步骤 (prototype 依赖为 fleet-kit requirements 子集同 pin); prototype 归档/删除另议 |
 | G7 已修 | chrome-extension 测试文件清单硬编码在 workflow 里, 新增 `*.test.mjs` 不会自动跑, 静默漏测 | Code: chrome-extension.yml | 已改 glob `node --test 'chrome-extension/test/*.test.mjs'` (目录式本地实测 MODULE_NOT_FOUND, 不可用) |
-| G8 | 无覆盖率度量/门禁 (pytest-cov、flutter --coverage 均未接), 覆盖退化不可见 | Code: workflows 无 coverage | 先只出报告不设门, 基线出来再议门槛 |
+| G8 已修 (报告) | 无覆盖率度量/门禁 (pytest-cov、flutter --coverage 均未接), 覆盖退化不可见 | Code: workflows 无 coverage | 已接报告不设门: fleet-kit `--cov=app` (term+XML+JSON, Summary 显示总 %, artifact `coverage-python` 留 14 天; 根 unittest/prototype 不在报告内), flutter `test --coverage` (lcov, Summary 显示总 %, artifact `coverage-flutter`); 无 `--cov-fail-under`/门槛, 基线稳定后再议门 |
 | G9 | 无 flutter `integration_test/`、无 golden 测试; UI 回归靠 widget 单测+截图验收, 真机 UNKNOWN | Code: 目录不存在 | UI 大改前评估 golden; 真机清单按 04 清单口径逐项销 UNKNOWN |
 | G10 | `flutter analyze --no-fatal-infos`: info 级告警不红 (起因: Flutter 3.50 material 弃用 info 且替代包不存在, workflow 内有注释) | Code: flutter-app.yml 注释 | SDK 升级后复查该豁免是否可撤, 勿长期化 |
 | G11 | 工具链只钉 minor/major: Python 3.12、Node 24, patch 漂移; Flutter 精确但无 SDK 校验和 | Code: §2.2 | 评估 setup-python/node 钉 patch 的维护成本, 至少记录为已知漂移面 |
