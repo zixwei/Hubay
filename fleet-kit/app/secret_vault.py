@@ -435,10 +435,20 @@ def _kid_candidates(keys: list[bytes], tenant_id: str, kid):
       decryption or downgrade a tenant row to the raw root."""
     if not isinstance(kid, str) or not kid:
         return None
-    if hmac.compare_digest(kid, tenant_key_id(tenant_id)):
+    # compare_digest(str, str) raises TypeError on non-ASCII; a
+    # stored kid is untrusted DB data, so compare encoded bytes
+    # (surrogatepass also covers lone surrogates) and let any
+    # non-matching kid fail closed as VaultError via _decrypt,
+    # instead of crashing reads / aborting rotate migration.
+    kid_bytes = kid.encode("utf-8", "surrogatepass")
+    if hmac.compare_digest(
+            kid_bytes,
+            tenant_key_id(tenant_id).encode("utf-8", "surrogatepass")):
         return [derive_tenant_key(root, tenant_id) for root in keys]
     matching = [root for root in keys
-                if hmac.compare_digest(kid, key_id(root))]
+                if hmac.compare_digest(
+                    kid_bytes,
+                    key_id(root).encode("utf-8", "surrogatepass"))]
     return matching or None
 
 
