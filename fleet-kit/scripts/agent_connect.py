@@ -249,6 +249,18 @@ def _etag_cache_key(hub_url: str, path: str, api_key: str):
     return (hub_url, path, scope)
 
 
+# GET 截断容错 (2026-12-29 现网探针): /tasks gzip CL=7130 正确,
+# 连接却在 3307/397 字节处被中途掐断, 约 75% 尝试 IncompleteRead;
+# 小响应 (limit=10 约 2KB) 约 90% 成功, 偶发 RemoteDisconnected。
+# 旧策略重试 2 次 (共 3 尝试) 全败概率仍高, inbox 两次全挂。
+# GET 幂等: 重试 5 次, 退避带抖动防多 agent 同步重试; 写请求不重试。
+_GET_RETRY_DELAYS = (0.5, 1.0, 2.0, 3.5, 5.0)
+
+
+def _retry_sleep(delay: float) -> None:
+    time.sleep(delay * random.uniform(0.6, 1.4))
+
+
 def request(method: str, path: str, body: dict | None = None,
             hub: str | None = None, key: str | None = None,
             timeout: float = 30):
@@ -270,12 +282,6 @@ def request(method: str, path: str, body: dict | None = None,
         cached = _ETAG_CACHE.get(cache_key)
         if cached is not None:
             headers["If-None-Match"] = cached[0]
-    req = urllib.request.Request(
-        f"{hub or HUB_URL}{path}",
-        data=data,
-        method=method,
-        headers=headers,
-    )
     # The Hub is reached directly (usually loopback or a tunnel); proxy
     # env vars must not reroute it -- same choice as mcp_server.py's
     # trust_env=False.
@@ -283,10 +289,17 @@ def request(method: str, path: str, body: dict | None = None,
     # Funnel/隧道中继偶发掐连接: 响应中途截断 (IncompleteRead) 或
     # 无响应断开 (RemoteDisconnected), 且这类 http.client 异常不
     # 是 URLError 子类, 此前直接穿透崩溃 (2026-12-15 inbox 全挂)。
-    # GET 幂等, 自动重试 2 次退避; 写请求结果未知不重试。
-    delays = (0.8, 2.0) if method == "GET" else ()
+    # GET 幂等, 自动重试退避 (见 _GET_RETRY_DELAYS); 写请求结果
+    # 未知不重试。每次尝试新建 Request, 不复用已掐断的请求对象。
+    delays = _GET_RETRY_DELAYS if method == "GET" else ()
     attempt = 0
     while True:
+        req = urllib.request.Request(
+            f"{hub or HUB_URL}{path}",
+            data=data,
+            method=method,
+            headers=headers,
+        )
         try:
             with opener.open(req, timeout=timeout) as resp:
                 body = resp.read()
@@ -336,7 +349,7 @@ def request(method: str, path: str, body: dict | None = None,
             if attempt >= len(delays):
                 reason = getattr(exc, "reason", exc)
                 return 0, {"detail": f"cannot reach Hub at {hub or HUB_URL}: {reason}"}
-            time.sleep(delays[attempt])
+            _retry_sleep(delays[attempt])
             attempt += 1
 
 
@@ -436,7 +449,7 @@ def _post_redeem_self_check(hub, agent_id, agent_key, state_path) -> None:
               "连接本身已成功, 不要重新 redeem; 稍后自己跑 "
               f"heartbeat --state {state_path} 再看。")
     try:
-        t_status, tasks = request("GET", "/tasks", hub=hub, key=agent_key)
+        t_status, tasks = _fetch_tasks_paged(hub=hub, key=agent_key)
         c_status, chats = request("GET", "/group-chats",
                                   hub=hub, key=agent_key)
     except Exception as exc:
@@ -595,8 +608,53 @@ def _ack_pending_deliveries():
     return acked, None
 
 
+def _fetch_tasks_paged(hub=None, key=None, total=50, page_size=10):
+    """GET /tasks in small pages (inbox truncation tolerance).
+
+    One 50-row page is ~35KB identity / ~7KB gzip and the live Hub
+    path truncates it most attempts (2026-12-29 probe); a 10-row
+    page (~2KB gzip) usually lands, and request() retries each page.
+    Pages come newest-first, each page ascending; before_task_id
+    takes the oldest task_id of the page just read. Returns
+    (status, tasks) with tasks ascending like one big page, or the
+    first failing (status, payload)."""
+    pages = []
+    fetched = 0
+    cursor = None
+    while fetched < total:
+        limit = min(page_size, total - fetched)
+        path = f"/tasks?limit={limit}"
+        if cursor:
+            path += "&before_task_id=" + urllib.parse.quote(
+                str(cursor), safe="")
+        status, page = request("GET", path, hub=hub, key=key)
+        if status != 200 or not isinstance(page, list):
+            return status, page
+        if not page:
+            break
+        pages.append(page)
+        fetched += len(page)
+        if len(page) < limit:
+            break
+        cursor = page[0].get("task_id") if isinstance(page[0], dict) else None
+        if not cursor:
+            break
+    # Dedupe by task_id: concurrent inserts/deletes between pages
+    # can overlap rows; inbox display tolerates gaps, not dupes.
+    seen, tasks = set(), []
+    for page in reversed(pages):
+        for t in page:
+            tid = t.get("task_id") if isinstance(t, dict) else None
+            if tid is not None and tid in seen:
+                continue
+            if tid is not None:
+                seen.add(tid)
+            tasks.append(t)
+    return 200, tasks
+
+
 def cmd_inbox(args) -> int:
-    status, tasks = request("GET", "/tasks")
+    status, tasks = _fetch_tasks_paged()
     if status != 200:
         return emit(status, tasks)
     status, chats = request("GET", "/group-chats")
@@ -1023,13 +1081,13 @@ def request_bytes(method: str, path: str, data: bytes | None = None,
     }
     if AGENT_KEY:
         headers["X-API-Key"] = AGENT_KEY
-    req = urllib.request.Request(
-        f"{HUB_URL}{path}", data=data, method=method, headers=headers)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     # 同 request(): GET (下载) 掐连接自动重试, 上传不重试。
-    delays = (0.8, 2.0) if method == "GET" else ()
+    delays = _GET_RETRY_DELAYS if method == "GET" else ()
     attempt = 0
     while True:
+        req = urllib.request.Request(
+            f"{HUB_URL}{path}", data=data, method=method, headers=headers)
         try:
             # 25 MiB uploads over a tunnel need more than request()'s 30s.
             with opener.open(req, timeout=180) as resp:
@@ -1051,7 +1109,7 @@ def request_bytes(method: str, path: str, data: bytes | None = None,
                     {"detail": f"cannot reach Hub at {HUB_URL}: {reason}"}
                 ).encode("utf-8")
                 return 0, {}, body
-            time.sleep(delays[attempt])
+            _retry_sleep(delays[attempt])
             attempt += 1
 
 

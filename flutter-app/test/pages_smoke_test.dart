@@ -637,6 +637,7 @@ class _PendingUnsupportedFakeApiClient extends _FakeApiClient {
     String agentId = '',
     String name = '',
     String vendor = '',
+    bool recoverPending = true,
   }) async {
     connectCodeCalls++;
     return <String, dynamic>{'code': 'should-not-happen'};

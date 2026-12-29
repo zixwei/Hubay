@@ -126,14 +126,14 @@ def test_disconnect_requires_approval_then_new_code_reconnects(client):
     first = _connect(client)
     client.post("/agents/xuse/disconnect", headers=TENANT, json={})
 
-    # A newly issued prefilled code is not an admission/approval token.
-    code = client.post("/connect-codes", headers=TENANT, json={
+    # A prefilled code is not an admission/approval token: minting
+    # for the Suspended member is refused up front (409, clear
+    # detail) instead of issuing a code whose redeem dies 401.
+    refused = client.post("/connect-codes", headers=TENANT, json={
         "agent_id": "xuse", "name": "xuse", "vendor": "Muse",
-    }).json()["code"]
-    rejected = client.post("/connect/redeem", json={"code": code})
-    unknown = client.post("/connect/redeem", json={"code": "not-a-real-code"})
-    assert rejected.status_code == unknown.status_code == 401
-    assert rejected.json()["detail"] == unknown.json()["detail"]
+    })
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"].startswith("agent_not_approved")
     agents = client.get("/agents", headers=TENANT).json()
     me = [a for a in agents if a["agent_id"] == "xuse"][0]
     assert me["status"] == "Suspended"

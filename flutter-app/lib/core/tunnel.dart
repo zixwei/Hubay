@@ -43,17 +43,17 @@ const List<TunnelProvider> defaultTunnelProviders = <TunnelProvider>[
 /// 云端 agent 可能被 Cloudflare 403 拦下连不进来。
 String connectCodeHint(TunnelProvider? provider) => switch (provider) {
       TunnelProvider.tailscale =>
-        tr('当前隧道: Tailscale Funnel, 地址固定不变。连接码 15 分钟内有效, ') +
+        tr('当前隧道: Tailscale Funnel, 地址固定不变。连接码 60 分钟内有效, ') +
             tr('只能用一次; agent 连上后钥匙长期有效, 隧道重开不用重新发码。'),
       TunnelProvider.pinggy =>
-        tr('当前隧道: Pinggy。连接码 15 分钟内有效, 只能用一次, 发给 agent 即可。'),
+        tr('当前隧道: Pinggy。连接码 60 分钟内有效, 只能用一次, 发给 agent 即可。'),
       TunnelProvider.serveo =>
-        tr('当前隧道: Serveo。连接码 15 分钟内有效, 只能用一次, 发给 agent 即可。'),
+        tr('当前隧道: Serveo。连接码 60 分钟内有效, 只能用一次, 发给 agent 即可。'),
       TunnelProvider.cloudflare =>
         tr('当前隧道: Cloudflare (垫底备选)。云端 agent 可能被 Cloudflare ') +
             tr('拦截连不进来; 若 agent 连不上, 关掉再打开远程连接, 优先换 ') +
             tr('Pinggy/Serveo 后重新生成连接码。'),
-      null => tr('连接码 15 分钟内有效, 只能用一次, 发给 agent 即可。'),
+      null => tr('连接码 60 分钟内有效, 只能用一次, 发给 agent 即可。'),
     };
 
 String tunnelPhaseLabel(TunnelPhase phase) => switch (phase) {

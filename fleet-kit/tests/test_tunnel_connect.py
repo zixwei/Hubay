@@ -232,13 +232,13 @@ def test_blank_code_cannot_revive_suspended_agent(client):
     assert client.post("/agents/xuse/heartbeat",
                        headers={"X-API-Key": real["agent_key"]},
                        json={}).status_code == 401
-    # Even an owner-prefilled fresh code cannot bypass the normal approval
-    # path for a non-Active agent; it fails indistinguishably from a bogus code.
-    prefixed = _issue(client, "xuse").json()["code"]
-    rejected = client.post("/connect/redeem", json={"code": prefixed})
-    unknown = client.post("/connect/redeem", json={"code": "not-a-real-code"})
-    assert rejected.status_code == unknown.status_code == 401
-    assert rejected.json()["detail"] == unknown.json()["detail"]
+    # Minting for a Suspended prefilled member is refused up front
+    # with a clear detail (2026-12-29): no dead code is issued and
+    # nothing is revoked by the refusal.
+    refused = _issue(client, "xuse")
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"].startswith("agent_not_approved")
+    assert "Suspended" in refused.json()["detail"]
     final = next(a for a in client.get("/agents", headers=TENANT).json()
                  if a["agent_id"] == "xuse")
     assert final["status"] == "Suspended" and final["product"] == "Muse"
@@ -412,3 +412,54 @@ def test_init_db_adds_connect_code_revoked_at_to_old_schema(
             " WHERE code_hash='old-hash'").fetchone()
     assert "revoked_at" in columns
     assert row["code_hash"] == "old-hash" and row["revoked_at"] is None
+
+
+def test_mint_refused_for_pending_and_suspended_revokes_nothing(client):
+    # Pending: owner-registered profile awaiting first connect.
+    reg = client.post("/agents", headers=TENANT, json={
+        "agent_id": "pendy", "name": "pendy", "capabilities": ["execute"]})
+    assert reg.status_code == 200, reg.text
+    assert reg.json()["status"] == "Pending"
+    refused = _issue(client, "pendy")
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"].startswith("agent_not_approved")
+    assert "Pending" in refused.json()["detail"]
+    # No code row was minted for the refused attempt.
+    from app import storage as db
+    with db.connect() as conn:
+        n = conn.execute(
+            "SELECT COUNT(*) AS c FROM connect_codes WHERE agent_id=?",
+            ("pendy",)).fetchone()["c"]
+    assert n == 0
+    # First-connect recovery path: cancel-pending -> Unconnected,
+    # then mint + redeem works and lands Active.
+    cancelled = client.post("/agents/pendy/connect/cancel",
+                            headers=TENANT, json={})
+    assert cancelled.status_code == 200, cancelled.text
+    code = _issue(client, "pendy").json()["code"]
+    redeemed = client.post("/connect/redeem", json={"code": code})
+    assert redeemed.status_code == 200, redeemed.text
+    assert redeemed.json()["status"] == "Active"
+
+    # Suspended: an unused code minted while Active must NOT be
+    # revoked by a later refused mint (refusal revokes nothing);
+    # suspend itself already revoked it, so pin via a fresh Active
+    # member whose code survives a refused mint for another member.
+    _connect(client, "keepme")
+    keep_code = _issue(client, "keepme").json()["code"]
+    client.post("/agents/pendy/suspend", headers=TENANT, json={})
+    refused2 = _issue(client, "pendy")
+    assert refused2.status_code == 409, refused2.text
+    assert "Suspended" in refused2.json()["detail"]
+    ok = client.post("/connect/redeem", json={"code": keep_code})
+    assert ok.status_code == 200, ok.text
+
+
+def test_mint_ttl_60_expires_at_about_an_hour(client):
+    from datetime import datetime, timedelta, timezone
+    before = datetime.now(timezone.utc)
+    resp = _issue(client, "ttl60", ttl_minutes=60)
+    assert resp.status_code == 200, resp.text
+    expires = datetime.fromisoformat(resp.json()["expires_at"])
+    assert before + timedelta(minutes=59) <= expires
+    assert expires <= datetime.now(timezone.utc) + timedelta(minutes=61)

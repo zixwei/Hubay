@@ -1112,7 +1112,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(tr('15 分钟内有效, 只能用一次。它照指令连进来就会自动接入, 不用再批准。')),
+                Text(tr('60 分钟内有效, 只能用一次。它照指令连进来就会自动接入, 不用再批准。')),
                 const SizedBox(height: AppSpacing.sm),
                 SelectableText(instructionPack),
               ],

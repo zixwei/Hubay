@@ -592,7 +592,7 @@ void main() {
     expect(connectCodeHint(TunnelProvider.serveo), contains('Serveo'));
     expect(connectCodeHint(TunnelProvider.cloudflare), contains('Cloudflare'));
     expect(connectCodeHint(TunnelProvider.cloudflare), contains('拦截'));
-    expect(connectCodeHint(null), contains('15 分钟'));
+    expect(connectCodeHint(null), contains('60 分钟'));
   });
 
   test('Tailscale 地址解析与失败指引', () {

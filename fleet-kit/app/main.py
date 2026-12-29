@@ -1919,6 +1919,23 @@ def create_connect_code(body: ConnectCodeIn, auth=Depends(require_tenant_auth)):
         existing = db.get_agent(agent_id)
         if existing is not None and existing["tenant_id"] != auth["tenant_id"]:
             raise HTTPException(status_code=409, detail="agent_id_taken")
+        if (existing is not None
+                and existing.get("status") not in ("Active", "Unconnected")):
+            # Minting for a Pending/Suspended prefilled member used to
+            # succeed here, then redeem always failed 401 AND revoked
+            # every unused code (storage redeem branch): the owner saw
+            # a fresh code that could never work. Refuse at mint time
+            # with the reason, mint nothing, revoke nothing. Pending
+            # first-connect goes cancel-pending -> Unconnected -> code;
+            # Suspended must pass owner re-approval first.
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "agent_not_approved: 成员当前状态 "
+                    f"{existing.get('status')}, 连接码兑换会被拒绝; "
+                    "请先批准该成员再生成连接码 "
+                    "(Pending 可先取消连接再重新生成, "
+                    "Suspended 需重新批准)"))
     try:
         body.capabilities = registry.validate_capabilities(body.capabilities)
     except ValueError:
