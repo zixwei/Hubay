@@ -796,7 +796,7 @@ void main() {
     await tester.tap(find.text('Alice Agent').first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('当前任务: 测试任务 · 待处理'), findsOneWidget);
+    expect(find.text('当前任务: 测试任务 · 已派发 · 等 agent 接'), findsOneWidget);
     expect(find.textContaining('做这件事'), findsOneWidget);
   });
 
@@ -810,13 +810,13 @@ void main() {
     await tester.tap(find.text('Alice Agent').first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('当前任务: 测试任务 · 待处理'), findsOneWidget);
+    expect(find.text('当前任务: 测试任务 · 已派发 · 等 agent 接'), findsOneWidget);
     // 切到 alice 不在成员名单的项目: _ensureDefaultSelection 不得踢掉
     // 已连接成员的已打开会话 (刷新走同一函数)。
     await tester.tap(find.byKey(const Key('project-pill-p1')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('当前任务: 测试任务 · 待处理'), findsOneWidget);
+    expect(find.text('当前任务: 测试任务 · 已派发 · 等 agent 接'), findsOneWidget);
     expect(find.textContaining('Alice Agent'), findsAtLeastNWidgets(1));
   });
 
