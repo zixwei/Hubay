@@ -26,10 +26,11 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import time
 from datetime import datetime, timezone
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 from app import config
 from app import storage as db
@@ -162,23 +163,100 @@ def _parent_exists(conn, table, tables):
 _URL_COLUMNS = frozenset({"url", "endpoint", "source_url"})
 
 
-def _sanitize_url(value):
-    """Strip userinfo/query/fragment from a URL-shaped value.
+_SCHEME_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://")
+_SCHEME_COLON_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+_HOST_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_IPV6_RE = re.compile(r"^[0-9A-Fa-f:.]+(%25[A-Za-z0-9._-]+)?$")
 
-    Credential-bearing parts (userinfo password, signed query tokens,
-    fragments) never export; scheme/host/path survive so a legit
-    credential-free endpoint still exports usefully.
+
+def _clean_path(path):
+    # Drop ;-params per segment: query-like data can hide there too.
+    return "/".join(seg.split(";", 1)[0] for seg in path.split("/"))
+
+
+def _sanitize_url(value):
+    """Strip userinfo/query/fragment from a URL-shaped value, any shape.
+
+    Total function, never raises: scheme, protocol-relative,
+    schemeless host[:port], userinfo@host and relative values all
+    strip credential-bearing parts (userinfo, signed query tokens,
+    fragments, ;-params); scheme/host/port/path survive so a legit
+    credential-free endpoint still exports usefully, IPv6 brackets
+    included. Anything unparseable (bad/out-of-range/empty/unicode
+    port, invalid IPv6, empty host, whitespace/control/backslash,
+    non-hierarchical scheme like mailto:/data:) redacts to None
+    instead of exporting raw or crashing the export.
     """
-    if not isinstance(value, str) or "://" not in value:
-        return value
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        return None
+    if value == "":
+        return ""
+    if any(ord(c) <= 0x20 or ord(c) == 0x7F for c in value) \
+            or "\\" in value:
+        return None
+    # Relative reference: path only, query/fragment/;-params stripped.
+    if value.startswith(("/", "./", "../")) \
+            and not value.startswith("//"):
+        return _clean_path(urlsplit(value).path)
+    if value[0] in "?#":
+        return ""
+    scheme_match = _SCHEME_RE.match(value)
+    if scheme_match:
+        prefix = scheme_match.group(1).lower() + "://"
+        to_parse = value
+    elif value.startswith("//"):
+        if value.startswith("///"):
+            return None  # empty host
+        prefix = "//"
+        to_parse = value
+    elif _SCHEME_COLON_RE.match(value) \
+            and not re.match(r"^[^/@:?#]+:[0-9]+(?:[/?#]|$)", value) \
+            and ("@" not in value.split("/", 1)[0]
+                 or value.split(":", 1)[0].lower() in {
+                     "mailto", "data", "javascript", "http", "https",
+                     "ftp", "file", "ws", "wss", "tel", "sms"}):
+        # mailto:/data:/https:foo, or host:badport -- either way the
+        # colon is not a valid host:port, redact rather than guess.
+        # (user:pass@host falls through: @ in the authority.)
+        return None
+    else:
+        prefix = ""
+        to_parse = "//" + value
     try:
-        parts = urlsplit(value)
+        parts = urlsplit(to_parse)
+        host = parts.hostname
+        port = parts.port  # raises on bad/out-of-range port
     except ValueError:
         return None
-    host = parts.hostname or ""
-    if parts.port:
-        host = f"{host}:{parts.port}"
-    return urlunsplit((parts.scheme, host, parts.path, "", ""))
+    if not host:
+        return None
+    # Raw port text must be plain ASCII digits: rejects empty colon,
+    # +8443, 8443x and unicode digits that int() might accept.
+    authority = parts.netloc.rsplit("@", 1)[-1]
+    if authority.startswith("["):
+        rest = authority.partition("]")[2]
+        raw_port = rest[1:] if rest.startswith(":") else None
+        if rest and not rest.startswith(":"):
+            return None
+    elif ":" in authority:
+        raw_port = authority.rsplit(":", 1)[1]
+    else:
+        raw_port = None
+    if raw_port is not None and not re.fullmatch(r"[0-9]+", raw_port):
+        return None
+    if ":" in host:  # IPv6 (zone id kept), brackets preserved
+        if not _IPV6_RE.match(host):
+            return None
+        netloc = f"[{host}]"
+    else:
+        if not _HOST_RE.match(host):
+            return None
+        netloc = host
+    if port is not None:
+        netloc = f"{netloc}:{port}"
+    return prefix + netloc + _clean_path(parts.path)
 
 
 def _is_url_column(column):

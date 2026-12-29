@@ -372,3 +372,114 @@ def test_every_create_table_is_classified():
     # Lazy tables with no tenant_id must stay in the registry.
     assert "group_message_marks" in PARENT_SCOPED
     assert "idempotency_keys" in PARENT_SCOPED
+
+
+def test_sanitize_url_variant_matrix():
+    """B-EXPORT-URL-CREDENTIAL sibling shapes (wuse r2): schemeless /
+    protocol-relative strip, bad port never raises, IPv6 brackets."""
+    from app.tenant_export_delete import _sanitize_url as s
+
+    cases = [
+        # Legal baseline survives.
+        ("https://user:SECRET@agent.example:8443/hook?k=SECRET#f",
+         "https://agent.example:8443/hook"),
+        ("HTTPS://user:SECRET@Agent.Example/hook?k=SECRET",
+         "https://agent.example/hook"),
+        ("https://conn.example/api?token=SECRET",
+         "https://conn.example/api"),
+        ("https://h.example:0/hook", "https://h.example:0/hook"),
+        ("h.example", "h.example"),
+        ("", ""), (None, None),
+        # Schemeless / protocol-relative / userinfo shapes strip.
+        ("//user:SECRET@h.example/hook?k=SECRET", "//h.example/hook"),
+        ("h.example/hook?k=SECRET", "h.example/hook"),
+        ("user:SECRET@h.example:8443/hook?k=SECRET",
+         "h.example:8443/hook"),
+        ("h.example:8443/hook?k=SECRET#f", "h.example:8443/hook"),
+        ("localhost:8080/hook?k=SECRET", "localhost:8080/hook"),
+        ("/hook?k=SECRET#f", "/hook"),
+        ("hook?k=SECRET", "hook"),
+        ("./hook?k=SECRET", "./hook"),
+        ("../hook?k=SECRET", "../hook"),
+        ("?k=SECRET", ""), ("#SECRET", ""),
+        ("https://h.example/hook;token=SECRET?k=SECRET",
+         "https://h.example/hook"),
+        # IPv6 brackets preserved, zone id kept.
+        ("[::1]:8443/hook?k=SECRET", "[::1]:8443/hook"),
+        ("https://[::1]/hook?k=SECRET", "https://[::1]/hook"),
+        ("https://[::1]", "https://[::1]"),
+        ("https://[fe80::1%25eth0]/hook",
+         "https://[fe80::1%25eth0]/hook"),
+        # Unparseable redacts to None, never raises, no secret.
+        ("https://h.example:badport/hook?k=SECRET", None),
+        ("https://h.example:99999/hook?k=SECRET", None),
+        ("h.example:badport/hook?k=SECRET", None),
+        ("h.example:99999/hook", None),
+        ("localhost:badport/hook", None),
+        ("https://[::1]:bad/hook", None),
+        ("https://[::1]:99999/hook", None),
+        ("https://[::1/hook", None),
+        ("https://::1]/hook", None),
+        ("https:///hook?k=SECRET", None),
+        ("https://", None), ("//", None), ("///hook?k=SECRET", None),
+        ("https://:8443/hook", None), ("//:8443/hook", None),
+        ("mailto:user@example.com", None),
+        ("data:text/html,SECRET", None),
+        ("https:foo?k=SECRET", None),
+        ("javascript:alert(1)", None),
+        ("h.example:/hook", None),
+        ("h.example:+8443/hook", None),
+        ("https://h.example:8443x/hook", None),
+        ("https://h.example:\uff10/hook", None),
+        ("https://user%40example.com/path", None),
+        ("https://h.example\\hook?k=SECRET", None),
+        (" https://h.example/hook", None),
+        ("https://h.example/ho ok?k=SECRET", None),
+        (123, None),
+    ]
+    for value, expected in cases:
+        got = s(value)
+        assert got == expected, (value, got, expected)
+        assert got is None or "SECRET" not in got
+
+
+def test_export_schemeless_badport_ipv6_endpoints(client, fresh_db):
+    """Export stays 200 with schemeless credential endpoint, bad-port
+    endpoint redacted, IPv6 baseline intact (wuse r2 pins)."""
+    _seed(client, ADMIN, "agent-a", MARK_A)
+    conn = sqlite3.connect(str(fresh_db))
+    conn.execute(
+        "UPDATE agents SET endpoint=? WHERE agent_id='agent-a'",
+        ("//user:SECRET-PASS@h.example/hook?k=SECRET-Q",))
+    conn.execute(
+        "INSERT INTO connectors (connector_id, tenant_id, vendor, api_type,"
+        " protocol_version, sdk_version, connector_version, auth_method,"
+        " endpoint, created_at) VALUES ('conn-bad','tenant-a','v','rest',"
+        " '1','1','1','none',?, 't')",
+        ("https://h.example:badport/hook?k=SECRET-Q2",))
+    conn.execute(
+        "INSERT INTO connectors (connector_id, tenant_id, vendor, api_type,"
+        " protocol_version, sdk_version, connector_version, auth_method,"
+        " endpoint, created_at) VALUES ('conn-v6','tenant-a','v','rest',"
+        " '1','1','1','none','https://[::1]:8443/hook?k=SECRET-Q3','t')")
+    conn.execute(
+        "UPDATE shared_files SET source_url=? WHERE tenant_id='tenant-a'",
+        ("files.example/doc?sig=SECRET-QUERY",))
+    conn.commit(); conn.close()
+
+    r = client.get("/tenants/me/export", headers=ADMIN)
+    assert r.status_code == 200, r.text
+    payload = r.json()
+    blob = json.dumps(payload)
+    for leaked in ("SECRET-PASS", "SECRET-Q", "SECRET-Q2", "SECRET-Q3",
+                   "SECRET-QUERY", "badport"):
+        assert leaked not in blob, leaked
+    agent = [a for a in payload["tables"]["agents"]
+             if a["agent_id"] == "agent-a"][0]
+    assert agent["endpoint"] == "//h.example/hook"
+    conns = {c["connector_id"]: c["endpoint"]
+             for c in payload["tables"]["connectors"]}
+    assert conns["conn-bad"] is None
+    assert conns["conn-v6"] == "https://[::1]:8443/hook"
+    sf = payload["tables"]["shared_files"][0]
+    assert sf["source_url"] == "files.example/doc"
