@@ -9057,6 +9057,8 @@ from app import blackboard as _blackboard_mod
 app.include_router(_blackboard_mod.router)
 from app import projects as _projects_mod
 app.include_router(_projects_mod.router)
+from app import home_workbench as _home_workbench_mod
+app.include_router(_home_workbench_mod.router)
 
 # P1 #szsi4m: install security headers outermost, after all routes
 # and middleware are registered (see app/security_headers.py).
