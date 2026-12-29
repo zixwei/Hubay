@@ -975,14 +975,14 @@ class _FleetBoardPaneState extends State<FleetBoardPane> {
               _showReadOnlyList(context, tr('已完成'), _filtered(views.done)),
         ),
         ActionChip(
-          label: Text(trf('已作废 {0}', <Object?>[views.voided.length])),
+          label: Text(trf('已取消 {0}', <Object?>[views.voided.length])),
           onPressed: () =>
               _showReadOnlyList(context, tr('已取消'), _filtered(views.voided)),
         ),
         if (widget.stale)
           Chip(
             avatar: const Icon(Icons.cloud_off_outlined, size: 16),
-            label: Text(tr('任务验收待审没拉到, 可能还有待处理事项')),
+            label: Text(tr('等验收的任务没拉到, 可能还有待处理事项')),
           ),
         // B-2: action_cards 单区 stale 点渲染在状态条。
         if (widget.staleFields.contains('action_cards') ||
@@ -1935,9 +1935,9 @@ class _NamedAcksSheetState extends State<_NamedAcksSheet> {
     final bool? ok = await showDialog<bool>(
       context: context,
       builder: (BuildContext d) => AlertDialog(
-        title: Text(tr('作废此条未回')),
+        title: Text(tr('取消此条未回')),
         content: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
-          Text(trf('{0} 的未回记录将作废, 不再计数。', <Object?>[r.namedFor])),
+          Text(trf('{0} 的未回记录将取消, 不再计数。', <Object?>[r.namedFor])),
           TextField(
             controller: ctl,
             decoration: InputDecoration(labelText: tr('原因 (可空)')),
@@ -1949,7 +1949,7 @@ class _NamedAcksSheetState extends State<_NamedAcksSheet> {
               child: Text(tr('取消'))),
           FilledButton(
               onPressed: () => Navigator.pop(d, true),
-              child: Text(tr('确认作废'))),
+              child: Text(tr('确认取消'))),
         ],
       ),
     );
@@ -1960,7 +1960,7 @@ class _NamedAcksSheetState extends State<_NamedAcksSheet> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(trf('作废失败: {0}', <Object?>[e]))));
+            SnackBar(content: Text(trf('取消失败: {0}', <Object?>[e]))));
       }
     }
   }
@@ -2001,7 +2001,7 @@ class _NamedAcksSheetState extends State<_NamedAcksSheet> {
                 Navigator.pop(d);
                 _void(context, r);
               },
-              child: Text(tr('作废此条')),
+              child: Text(tr('取消此条')),
             ),
           FilledButton(
               onPressed: () => Navigator.pop(d), child: Text(tr('关闭'))),
@@ -2119,7 +2119,7 @@ class _NamedAcksSheetState extends State<_NamedAcksSheet> {
                                                       'fleet-ack-void-${r.namedFor}'),
                                                   icon: const Icon(
                                                       Icons.block_outlined),
-                                                  tooltip: tr('作废此条'),
+                                                  tooltip: tr('取消此条'),
                                                   onPressed: () =>
                                                       _void(context, r),
                                                 ),

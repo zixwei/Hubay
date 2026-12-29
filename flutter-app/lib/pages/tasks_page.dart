@@ -1373,7 +1373,7 @@ class _TasksPageState extends ConsumerState<TasksPage> {
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(child: Text(trf('任务板 (agent 视图) 等验收 {0} · 待接手 {1} · 租约中 {2}',
                       <Object?>[_fleet.inReviewTasks.length, _fleet.pendingHandoffTasks.length, _fleet.leasedTasks.length]))),
-                  if (_fleetStale) Text(tr('任务验收待审没拉到, 可能还有待处理事项')),
+                  if (_fleetStale) Text(tr('等验收的任务没拉到, 可能还有待处理事项')),
                 ]),
               ),
             ),
