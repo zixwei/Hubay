@@ -5,7 +5,6 @@ import 'package:octopus/core/api_client.dart';
 import 'package:octopus/core/auth_store.dart';
 import 'package:octopus/core/errors.dart';
 import 'package:octopus/core/models.dart';
-import 'package:octopus/core/vendor_logos.dart' show VendorAvatar;
 import 'package:octopus/pages/files_page.dart';
 import 'package:octopus/pages/global_board_pane.dart';
 import 'package:octopus/pages/memory_page.dart';
@@ -291,10 +290,11 @@ void main() {
         isTrue);
     expect(find.text('先做好 Windows 桌面端再迁入舰队'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('board-zone-tasks')));
-    await tester.pumpAndSettle();
-    expect(find.text('完成 Windows 16:9 看板抽屉'), findsOneWidget);
-    expect(find.text('已完成旧任务'), findsNothing);
+    // #l700gm: 材料/任务板入口与左侧存储/任务合并去重, 右侧只留共识。
+    expect(find.byKey(const Key('board-zone-consensus')), findsNothing);
+    expect(find.byKey(const Key('board-zone-materials')), findsNothing);
+    expect(find.byKey(const Key('board-zone-tasks')), findsNothing);
+    expect(find.byKey(const Key('project-board-members')), findsNothing);
   });
 
   testWidgets('GlobalBoardPane degrades gracefully on 404 older Hub',
@@ -431,10 +431,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.lastPostProjectId, 'proj-ypp');
 
-    await tester.tap(find.byKey(const Key('board-zone-tasks')));
-    await tester.pumpAndSettle();
-    expect(find.text('YPP 专属任务'), findsOneWidget);
-    expect(find.text('Octopus 专属任务'), findsNothing);
+    expect(find.byKey(const Key('board-zone-tasks')), findsNothing);
+    expect(find.byKey(const Key('project-board-members')), findsNothing);
   });
 
   testWidgets('GlobalBoardPane 项目看板显示参与成员头像/名字/在线状态 (#zni0y5)',
@@ -500,41 +498,11 @@ void main() {
       api,
     ));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('project-board-members')), findsOneWidget);
-    expect(find.text('guse'), findsOneWidget);
-    expect(find.text('wuse'), findsOneWidget);
-    // guse + 长名在线; wuse/legacy 离线; 其余各一。
-    expect(find.text('在线'), findsNWidgets(2));
-    expect(find.text('离线'), findsNWidgets(2));
-    expect(find.text('已暂停'), findsOneWidget);
-    expect(find.text('还没连上'), findsOneWidget);
-    expect(find.text('租约到期'), findsOneWidget);
-    // F1: vendorFor 映射的官方 logo 真渲染 (Image), 不是字母圆。
-    final Finder guseAvatar = find.ancestor(
-        of: find.text('guse'), matching: find.byType(Row));
-    expect(
-        find.descendant(of: guseAvatar, matching: find.byType(VendorAvatar)),
-        findsOneWidget);
-    expect(find.descendant(of: guseAvatar, matching: find.byType(Image)),
-        findsOneWidget);
-    // 长名省略不溢出。
+    // #l700gm: 右侧在线名单与左侧成员重复已删。
+    expect(find.byKey(const Key('project-board-members')), findsNothing);
+    expect(find.text('guse'), findsNothing);
+    expect(find.text('暂无参与成员'), findsNothing);
     expect(tester.takeException(), isNull);
-
-    // 无成员时显空态, 不留白。
-    await tester.pumpWidget(_wrap(
-      SizedBox(
-        width: 360,
-        height: 600,
-        child: GlobalBoardPane(
-          tasks: const <TaskItem>[],
-          project: proj,
-          onClose: () {},
-        ),
-      ),
-      api,
-    ));
-    await tester.pumpAndSettle();
-    expect(find.text('暂无参与成员'), findsOneWidget);
   });
 
   testWidgets('project rename entry: board pencil and dialog validation',
