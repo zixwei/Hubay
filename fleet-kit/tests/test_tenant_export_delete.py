@@ -231,3 +231,144 @@ def test_delete_purges_revokes_and_spares_other_tenant(client, fresh_db):
     assert "tenant.export" not in actions or True  # export audited if run
     conn.close()
     _ = file_a
+
+
+def _seed_blocker_rows(db_path):
+    """wuse #501 blockers: lazy parent tables + credential URLs."""
+    conn = sqlite3.connect(str(db_path))
+    chat_a = conn.execute(
+        "SELECT chat_id FROM group_chats WHERE tenant_id='tenant-a'"
+    ).fetchone()[0]
+    chat_b = conn.execute(
+        "SELECT chat_id FROM group_chats WHERE tenant_id='tenant-b'"
+    ).fetchone()[0]
+    task_a = conn.execute(
+        "SELECT task_id FROM tasks WHERE tenant_id='tenant-a'"
+    ).fetchone()[0]
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS group_message_marks ("
+        " chat_id TEXT NOT NULL, message_id TEXT NOT NULL,"
+        " edited_at TEXT, deleted_at TEXT, delete_mode TEXT,"
+        " pinned_at TEXT, PRIMARY KEY (chat_id, message_id))")
+    conn.execute("INSERT INTO group_message_marks VALUES (?,?,NULL,NULL,NULL,'t')",
+                 (chat_a, "msg-mark-a"))
+    conn.execute("INSERT INTO group_message_marks VALUES (?,?,NULL,NULL,NULL,'t')",
+                 (chat_b, "msg-mark-b"))
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS idempotency_keys("
+        " idem_key TEXT PRIMARY KEY, result_id TEXT, owner TEXT,"
+        " created_at REAL, heartbeat_at REAL,"
+        " status TEXT NOT NULL DEFAULT 'claimed')")
+    conn.execute("INSERT INTO idempotency_keys VALUES ('idem-a','agent-a','o',1,1,'done')")
+    conn.execute("INSERT INTO idempotency_keys VALUES ('idem-task',?,'o',1,1,'done')",
+                 (task_a,))
+    conn.execute("INSERT INTO idempotency_keys VALUES ('idem-b','agent-b','o',1,1,'done')")
+    conn.execute("INSERT INTO idempotency_keys VALUES ('idem-claimed',NULL,'o',1,1,'claimed')")
+    conn.execute(
+        "INSERT INTO push_configs VALUES (?,?,?,?,?,?)",
+        (task_a, "tenant-a", "https://hooks.example/SECRET-PATH-TOKEN",
+         "bearer", "hash-a", "t"))
+    conn.execute(
+        "UPDATE shared_files SET source_url=? WHERE tenant_id='tenant-a'",
+        ("https://files.example/doc?sig=SECRET-QUERY#frag",))
+    conn.execute(
+        "UPDATE agents SET endpoint=? WHERE agent_id='agent-a'",
+        ("https://user:SECRET-PASS@agent.example:8443/hook?k=SECRET-Q",))
+    conn.execute(
+        "UPDATE connectors SET endpoint=? WHERE tenant_id='tenant-a'",
+        ("https://conn.example/api?token=SECRET-Q2",))
+    conn.commit()
+    conn.close()
+
+
+def test_blockers_parent_tables_and_url_credentials(client, fresh_db):
+    _seed(client, ADMIN, "agent-a", MARK_A)
+    _seed(client, ADMIN_B, "agent-b", MARK_B)
+    # A connector row for tenant-a (endpoint URL class).
+    conn = sqlite3.connect(str(fresh_db))
+    conn.execute(
+        "INSERT INTO connectors (connector_id, tenant_id, vendor, api_type,"
+        " protocol_version, sdk_version, connector_version, auth_method,"
+        " endpoint, created_at) VALUES ('conn-a','tenant-a','v','rest',"
+        " '1','1','1','none','https://conn.example/api','t')")
+    conn.commit(); conn.close()
+    _seed_blocker_rows(fresh_db)
+
+    r = client.get("/tenants/me/export", headers=ADMIN)
+    assert r.status_code == 200, r.text
+    payload = r.json()
+    blob = json.dumps(payload)
+    # Parent-scoped lazy tables exported, own tenant only.
+    marks = payload["tables"]["group_message_marks"]
+    assert [m["message_id"] for m in marks] == ["msg-mark-a"]
+    idem = {row["idem_key"] for row in payload["tables"]["idempotency_keys"]}
+    assert idem == {"idem-a", "idem-task"}
+    assert "idem-b" not in blob and "msg-mark-b" not in blob
+    # No URL credential leaves: path token, query, userinfo all gone.
+    for leaked in ("SECRET-PATH-TOKEN", "SECRET-QUERY", "SECRET-PASS",
+                   "SECRET-Q", "SECRET-Q2", "hooks.example"):
+        assert leaked not in blob, leaked
+    push = payload["tables"]["push_configs"][0]
+    assert push["url"] is None and "url" in push["_redacted"]
+    # Legit baseline: scheme/host/path survive sanitizing.
+    agent = [a for a in payload["tables"]["agents"]
+             if a["agent_id"] == "agent-a"][0]
+    assert agent["endpoint"] == "https://agent.example:8443/hook"
+    sf = payload["tables"]["shared_files"][0]
+    assert sf["source_url"] == "https://files.example/doc"
+    conn_row = payload["tables"]["connectors"][0]
+    assert conn_row["endpoint"] == "https://conn.example/api"
+    # Manifest labels honestly.
+    assert "idempotency_keys" not in \
+        payload["manifest"]["excluded_global_tables"]
+    assert payload["manifest"]["excluded_unclassified_tables"] == []
+
+    r = client.request(
+        "DELETE", "/tenants/me",
+        json={"confirm_tenant_id": "tenant-a", "confirm": "DELETE"},
+        headers=ADMIN)
+    assert r.status_code == 200, r.text
+    receipt = r.json()
+    assert receipt["purged_rows"]["group_message_marks"] == 1
+    assert receipt["purged_rows"]["idempotency_keys"] == 2
+    assert "idempotency_keys" in receipt["retained"]
+    conn = sqlite3.connect(str(fresh_db))
+    assert conn.execute(
+        "SELECT COUNT(*) FROM group_message_marks "
+        "WHERE message_id='msg-mark-a'").fetchone()[0] == 0
+    assert conn.execute(
+        "SELECT COUNT(*) FROM group_message_marks "
+        "WHERE message_id='msg-mark-b'").fetchone()[0] == 1
+    left = {row[0] for row in conn.execute(
+        "SELECT idem_key FROM idempotency_keys")}
+    # Other tenant + unlinked claimed (hash-only, disclosed) remain.
+    assert left == {"idem-b", "idem-claimed"}
+    conn.close()
+
+
+def test_every_create_table_is_classified():
+    """Sweep: every CREATE TABLE in app/ is tenant_id-scoped,
+    parent-scoped, global, or retained -- nothing unclassified."""
+    import pathlib
+    import re
+
+    from app.tenant_export_delete import (
+        GLOBAL_TABLES, PARENT_SCOPED, RETAINED_TABLES)
+
+    app_dir = pathlib.Path(__file__).resolve().parent.parent / "app"
+    tables = {}
+    for path in app_dir.rglob("*.py"):
+        text = path.read_text(errors="ignore")
+        for m in re.finditer(
+                r'CREATE TABLE(?: IF NOT EXISTS)?\s+"?(\w+)"?\s*\((.*?)\)'
+                r'\s*(?:;|"""|\')', text, re.S | re.I):
+            tables.setdefault(m.group(1), []).append("tenant_id" in m.group(2))
+    assert len(tables) >= 100
+    unclassified = [
+        name for name, flags in sorted(tables.items())
+        if not any(flags) and name not in PARENT_SCOPED
+        and name not in GLOBAL_TABLES and name not in RETAINED_TABLES]
+    assert unclassified == [], unclassified
+    # Lazy tables with no tenant_id must stay in the registry.
+    assert "group_message_marks" in PARENT_SCOPED
+    assert "idempotency_keys" in PARENT_SCOPED

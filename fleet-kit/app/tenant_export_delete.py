@@ -29,6 +29,7 @@ import os
 import shutil
 import time
 from datetime import datetime, timezone
+from urllib.parse import urlsplit, urlunsplit
 
 from app import config
 from app import storage as db
@@ -53,6 +54,16 @@ PARENT_SCOPED = {
         "run_id IN (SELECT run_id FROM workflow_runs WHERE tenant_id=?)",
     "audit_log": "actor=?",
     "hub_jobs": "json_extract(payload, '$.tenant_id')=?",
+    # Lazy table (app.main _group_marks_table): chat_id parent only.
+    "group_message_marks":
+        "chat_id IN (SELECT chat_id FROM group_chats WHERE tenant_id=?)",
+    # Lazy table (hub_upgrade_integration): idem_key is a sha256 of
+    # tenant-scoped source, result_id is the created agent/task id.
+    # Claimed rows (result_id NULL) carry no tenant link: retained,
+    # hash-only, disclosed in the deletion receipt.
+    "idempotency_keys":
+        "result_id IN (SELECT agent_id FROM agents WHERE tenant_id=? "
+        "UNION SELECT task_id FROM tasks WHERE tenant_id=?)",
 }
 
 # Global tables with no tenant data: never exported, never purged.
@@ -68,6 +79,10 @@ GLOBAL_TABLES = frozenset({
 RETAINED_TABLES = frozenset({
     "revoked_tenant_keys",
     "tenant_session_epochs",
+    # Hash-only legacy-login tombstones (no tenant column): retained
+    # so a deleted tenant's legacy identity cannot re-link; disclosed
+    # in the deletion receipt, never exported (no tenant scope).
+    "identity_legacy_tombstones",
 })
 
 # Column names whose values are credential material or credential
@@ -98,6 +113,9 @@ def _is_sensitive(table, column):
     if col in _SENSITIVE_EXEMPT:
         return False
     if table == "secret_vault_meta" and col == "value":
+        return True
+    # Webhook-style URL: the credential lives in the path itself.
+    if table == "push_configs" and col == "url":
         return True
     if col in _SENSITIVE_EXACT:
         return True
@@ -141,6 +159,33 @@ def _parent_exists(conn, table, tables):
     return True
 
 
+_URL_COLUMNS = frozenset({"url", "endpoint", "source_url"})
+
+
+def _sanitize_url(value):
+    """Strip userinfo/query/fragment from a URL-shaped value.
+
+    Credential-bearing parts (userinfo password, signed query tokens,
+    fragments) never export; scheme/host/path survive so a legit
+    credential-free endpoint still exports usefully.
+    """
+    if not isinstance(value, str) or "://" not in value:
+        return value
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return None
+    host = parts.hostname or ""
+    if parts.port:
+        host = f"{host}:{parts.port}"
+    return urlunsplit((parts.scheme, host, parts.path, "", ""))
+
+
+def _is_url_column(column):
+    col = column.lower()
+    return col in _URL_COLUMNS or col.endswith("_url")
+
+
 def _json_value(value):
     if isinstance(value, bytes):
         return {"$blob_base64": base64.b64encode(value).decode("ascii"),
@@ -151,7 +196,8 @@ def _json_value(value):
 
 def _export_rows(conn, table, cols, where, tenant_id):
     cur = conn.execute(
-        f'SELECT * FROM "{table}" WHERE {where}', (tenant_id,))
+        f'SELECT * FROM "{table}" WHERE {where}',
+        (tenant_id,) * where.count("?"))
     names = [d[0] for d in cur.description]
     rows = []
     for raw in cur.fetchall():
@@ -160,6 +206,8 @@ def _export_rows(conn, table, cols, where, tenant_id):
             if _is_sensitive(table, name):
                 row[name] = None
                 row.setdefault("_redacted", []).append(name)
+            elif _is_url_column(name):
+                row[name] = _sanitize_url(value)
             else:
                 row[name] = _json_value(value)
         rows.append(row)
@@ -202,13 +250,20 @@ def export_tenant(tenant_id):
         data = {}
         counts = {}
         excluded = []
+        excluded_retained = []
+        excluded_unclassified = []
         for table in sorted(tables):
             if table in GLOBAL_TABLES:
                 excluded.append(table)
                 continue
             where = _scope_where(table, tables[table])
             if where is None or not _parent_exists(conn, table, tables):
-                excluded.append(table)
+                # Never mislabel: retained hash tombstones and any
+                # unclassified table are named as what they are.
+                if table in RETAINED_TABLES:
+                    excluded_retained.append(table)
+                else:
+                    excluded_unclassified.append(table)
                 continue
             rows = _export_rows(conn, table, tables[table], where, tenant_id)
             data[table] = rows
@@ -232,6 +287,8 @@ def export_tenant(tenant_id):
         "shared_file_bytes": sum(f["size"] or 0 for f in files),
         "secrets": "metadata only; values/ciphertext redacted",
         "excluded_global_tables": sorted(excluded),
+        "excluded_retained_tables": sorted(excluded_retained),
+        "excluded_unclassified_tables": sorted(excluded_unclassified),
         "sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
         "sha256_scope": "canonical JSON of format+tenant_id+tables+shared_files",
     }
@@ -318,7 +375,8 @@ def delete_tenant(tenant_id):
             if where is None or not _parent_exists(conn, table, tables):
                 continue
             cur = conn.execute(
-                f'DELETE FROM "{table}" WHERE {where}', (tenant_id,))
+                f'DELETE FROM "{table}" WHERE {where}',
+                (tenant_id,) * where.count("?"))
             if cur.rowcount:
                 purged[table] = cur.rowcount
     # Bytes after commit.
@@ -350,6 +408,9 @@ def delete_tenant(tenant_id):
             "audit_log": "append-only hash chain retained; "
                          "tenant.delete tombstone appended",
             "revocation_records": sorted(RETAINED_TABLES),
+            "idempotency_keys": "tenant-linked rows purged; unlinked "
+                                "claimed rows (result_id NULL, "
+                                "sha256 idem_key only) retained",
             "backups": f"deleted data remains in backup snapshots "
                        f"until rotation ({BACKUP_RETENTION_SNAPSHOTS} "
                        f"snapshots retained on the host)",
