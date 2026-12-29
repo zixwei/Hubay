@@ -220,6 +220,7 @@ Endpoints (all except /health require X-API-Key; /ops/* take the operator key):
   POST /fleet/heartbeat              heartbeat (agent key; renews the lease it holds)
   POST /fleet/attempts/{id}/release | /deliver | /snapshot | /failure | /fail
   POST /fleet/tasks/{id}/review      accept / return (dispatcher/reviewer only)
+  POST /fleet/tasks/{id}/reviewer    落 reviewer (tenant/dispatcher/lead; in_review only)
   POST /fleet/tasks/{id}/complete    验收完成 = review accept (same guard)
   POST /fleet/tasks/{id}/handoff     交接 -> pending_handoff 待接手 (snapshot required)
   POST /fleet/tasks/{id}/transition  validated move: suspended/void/open (挂起/作废/恢复)
@@ -8321,6 +8322,8 @@ def _fleet_call(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except fleet_service.FleetNotFound as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except fleet_service.FleetForbidden as e:
+        raise HTTPException(status_code=403, detail=str(e))
     except fleet_service.FleetConflict as e:
         raise HTTPException(status_code=409, detail=str(e))
     except FleetError as e:
@@ -8702,6 +8705,24 @@ def fleet_set_category(task_id: str, body: FleetCategoryIn,
     t = _fleet_call(fleet_service.set_category, auth["tenant_id"], auth,
                     task_id, body.category)
     _fleet_audit(auth, "fleet.category", task_id, {"category": body.category})
+    return fleet_service.task_view(t)
+
+
+class FleetReviewerIn(BaseModel):
+    reviewer: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+@app.post("/fleet/tasks/{task_id}/reviewer")
+def fleet_set_reviewer(task_id: str, body: FleetReviewerIn,
+                       auth=Depends(require_api_key)):
+    # qa-s18: reviewer=null in_review cards had no way to name an
+    # acceptor (PATCH 404, accept 409). Tenant/user, dispatcher or
+    # lead only; authorization + existence + status checks live in
+    # fleet_service.set_reviewer / Board.set_reviewer.
+    t = _fleet_call(fleet_service.set_reviewer, auth["tenant_id"], auth,
+                    task_id, body.reviewer.strip().lower())
+    _fleet_audit(auth, "fleet.reviewer", task_id,
+                 {"reviewer": body.reviewer.strip().lower()})
     return fleet_service.task_view(t)
 
 

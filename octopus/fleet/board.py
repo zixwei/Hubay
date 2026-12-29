@@ -568,6 +568,45 @@ class Board:
             self._event(t, role, "category", t.id, f"{old or 'ordinary'} -> {category or 'ordinary'}")
             return t
 
+    def set_reviewer(self, task_id, role, reviewer) -> Task:
+        """落 reviewer (qa-s18): a card delivered with reviewer=None
+        deadlocked -- accept 409s for everyone but dispatcher/lead and
+        no endpoint could name the acceptor. Tenant/user, dispatcher
+        or lead may name (or replace) the reviewer of an in_review
+        card; the reviewer may never be the holder/executor/assignee
+        (执行者不能自验收). Same reviewer again is idempotent."""
+        with self._lock:
+            role = self._norm(role)
+            t = self._task(task_id)
+            reviewer = self._norm(reviewer)
+            if not reviewer or not isinstance(reviewer, str):
+                raise FleetError("reviewer is required")
+            if role not in {self._norm(t.dispatcher), LEAD_ROLE,
+                            USER_ROLE, OWNER_ROLE}:
+                raise FleetError(
+                    f"only the dispatcher ({t.dispatcher}), lead or user "
+                    f"may set the reviewer of {task_id}; {role} may not")
+            if t.status != TaskStatus.IN_REVIEW:
+                raise FleetError(
+                    f"{task_id} is {t.status.value}, not in_review; "
+                    "reviewer can only be set while in review")
+            executor_roles = {self._norm(a.role) for a in t.attempts
+                              if a.id == t.current_attempt} \
+                | ({self._norm(t.attempts[-1].role)} if t.attempts else set())
+            executor_roles.discard(None)
+            if reviewer in executor_roles or reviewer == t.holder \
+                    or reviewer == self._norm(t.assignee):
+                raise FleetError(
+                    "reviewer may not be the executor/holder/assignee "
+                    "(执行者不能自验收: reviewer must differ from executor)")
+            if self._norm(t.reviewer) == reviewer:
+                return t
+            old = t.reviewer
+            t.reviewer = reviewer
+            self._event(t, role, "reviewer", t.id,
+                        f"{old or '-'} -> {reviewer}")
+            return t
+
     def stocktake_categories(self, actor="sweeper") -> dict:
         """N4 存量处置: one-shot scan of cards the old sweep already
         returned to the pool (open, last attempt expired). Freeze
