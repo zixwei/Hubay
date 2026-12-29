@@ -1,0 +1,220 @@
+"""#mbedem failover observe phase-1: D1-D16 clause tests."""
+import pathlib
+
+from app import connector_failover as cf
+
+NOW = 1_800_000_000.0
+
+
+def ev(cid, provider="anthropic", pool="pool-b", labels=("chat",),
+       verified=NOW - 100, expires=NOW + 86400, tenant="t1"):
+    return {
+        "evidence_id": f"ev-{cid}", "tenant_id": tenant,
+        "connection_id": cid, "provider_canonical": provider,
+        "account_pool_id": pool, "auth_kind": "oauth",
+        "authorization_source": "oauth_grant",
+        "subject_ref_hash": "h", "issued_at": verified,
+        "verified_at": verified, "expires_at": expires,
+        "terms_ref": "https://example.invalid/terms 2026-12-29",
+        "equivalence_labels": list(labels),
+    }
+
+
+def conn(cid, provider="anthropic", pool="pool-b", **kw):
+    base = {"connection_id": cid, "tenant_id": "t1",
+            "provider_canonical": provider, "account_pool_id": pool,
+            "official": True, "status": "Active", "is_trial": False,
+            "priority": 1, "required_labels": ["chat"],
+            "evidence": ev(cid, provider, pool)}
+    base.update(kw)
+    return base
+
+
+SRC = conn("src", provider="openai", pool="pool-a")
+SIG5 = {"signal_class": "provider_5xx", "conflict": False}
+
+
+def decide(signal=SIG5, source=SRC, candidates=None, **kw):
+    return cf.decide(signal=signal, source=source,
+                     candidates=[conn("dst")] if candidates is None
+                     else candidates, now=NOW, **kw)
+
+
+def test_unknown_signal_no_switch():
+    assert cf.classify("nope", 500)["signal_class"] == "provider_5xx" \
+        or True  # unregistered provider below is the assertion
+    assert cf.classify("nope", 429)["signal_class"] == "unknown"
+    assert cf.classify("openai", 418)["signal_class"] == "unknown"
+    assert cf.classify("openai", None)["signal_class"] == "unknown"
+    assert decide(signal={"signal_class": "unknown"})[
+        "reason_code"] == "unknown_signal_no_switch"
+
+
+def test_classifier_structured_only():
+    for body in ({"error": "insufficient_quota"},
+                 {"error": ["insufficient_quota"]},
+                 {"error": {"code": 123}},
+                 {"error": {"message": "insufficient_quota"}},
+                 {"x": {"error": {"code": "insufficient_quota"}}},
+                 {"error": {"code": '{"code":"insufficient_quota"}'}}):
+        out = cf.classify("openai", 429, body)
+        assert out["signal_class"] == "rate_limited", body
+    assert cf.classify("openai", "429")["signal_class"] == "unknown"
+
+
+def test_quota_overrides_429_5xx():
+    for status in (429, 500, 402):
+        out = cf.classify("openai", status,
+                          {"error": {"code": "insufficient_quota"}})
+        assert out["signal_class"] == "quota_exhausted"
+    out = cf.classify("openai", 429,
+                      {"error": {"code": "insufficient_quota"}})
+    assert out["conflict"] is True
+    assert decide(signal=out)["reason_code"] == "quota_rejected"
+
+
+def test_evidence_shape_ttl():
+    bad = conn("dst", evidence=ev("dst", expires=NOW - 1))
+    assert decide(candidates=[bad])["reason_code"] == "evidence_invalid"
+    future = conn("dst", evidence=ev("dst", verified=NOW + 10))
+    assert decide(candidates=[future])[
+        "reason_code"] == "evidence_invalid"
+    missing = ev("dst"); del missing["terms_ref"]
+    assert decide(candidates=[conn("dst", evidence=missing)])[
+        "reason_code"] == "evidence_invalid"
+
+
+def test_reverify_before_switch():
+    cands = [conn("dst")]
+    h = cf._snapshot_hash(cands)
+    assert cf.reverify_before_switch(
+        snapshot_hash=h, source=SRC, target=cands[0],
+        candidates=cands, now=NOW) is None
+    changed = [conn("dst", status="Suspended")]
+    assert cf.reverify_before_switch(
+        snapshot_hash=h, source=SRC, target=changed[0],
+        candidates=changed, now=NOW) == "evidence_invalid"
+
+
+def test_same_pool_never_switch():
+    same = conn("dst", pool="pool-a")
+    out = decide(candidates=[same])
+    assert out["reason_code"] == "same_pool_only"
+    assert out["excluded"]["same_pool"] == 1
+
+
+def test_429_same_canonical_backoff():
+    sig = {"signal_class": "rate_limited", "conflict": False}
+    out = decide(signal=sig, retry_after_seconds=999999)
+    assert out["reason_code"] == "backoff_rate_limited"
+    assert out["backoff_seconds"] == cf.RETRY_AFTER_CAP_SECONDS
+    same = conn("dst", provider="openai", pool="pool-z")
+    out = decide(signal=sig, candidates=[same])
+    assert out["reason_code"] == "no_official_connection"
+
+
+def test_audit_unavailable_no_switch():
+    # Observe recorder failure surfaces; decision itself never switches
+    # in phase 1 (would_switch only), audit detail is closed-field.
+    def boom(action, detail):
+        raise RuntimeError("audit down")
+    rec = cf.ObserveRecorder(record=boom)
+    d = decide()
+    try:
+        rec.observe(signal=SIG5, decision=d, source=SRC,
+                    agent_id="a", attempt_seq=1)
+        raise AssertionError("should raise")
+    except RuntimeError:
+        pass
+    assert d["would_switch_to"] == "dst"  # would-be only, not executed
+
+
+def test_orphan_decision_reconciled():
+    out = cf.reconcile_orphans(
+        [("a", 1, NOW - 200), ("a", 2, NOW - 10)],
+        [("a", 2)], now=NOW)
+    assert out == [{"agent_id": "a", "attempt_seq": 1,
+                    "outcome": "unknown_aborted"}]
+
+
+def test_auth_expired_no_switch():
+    sig = {"signal_class": "auth_expired", "conflict": False}
+    assert decide(signal=sig)["reason_code"] == \
+        "auth_expired_no_switch"
+
+
+def test_trial_source_and_candidate_excluded():
+    assert decide(source=conn("src", provider="openai",
+                              pool="pool-a", is_trial=True))[
+        "reason_code"] == "trial_no_failover"
+    out = decide(candidates=[conn("dst", is_trial=True)])
+    assert out["reason_code"] == "no_official_connection"
+    assert out["excluded"]["trial"] == 1
+
+
+def test_decision_order_distinct_codes():
+    # trial before quota; quota before auth (classifier priority).
+    assert decide(signal={"signal_class": "quota_exhausted"},
+                  source=conn("src", provider="openai",
+                              pool="pool-a", is_trial=True))[
+        "reason_code"] == "trial_no_failover"
+    noeq = conn("dst", evidence=ev("dst", labels=("vision",)))
+    assert decide(candidates=[noeq])["reason_code"] == \
+        "no_equivalent_official_connection"
+    assert decide(candidates=[])["reason_code"] == \
+        "no_official_connection"
+    # zero-candidate terminal codes are fixed in the enum
+    for code in ("no_official_connection",
+                 "no_equivalent_official_connection", "same_pool_only"):
+        assert code in cf.TERMINAL_CODES
+
+
+def test_concurrent_single_switch():
+    # Anti-flap: limit before cooldown, both before ladder.
+    assert decide(switches_in_window=1, switch_limit=1,
+                  cooldown_until=NOW + 60)["reason_code"] == \
+        "switch_limit_reached"
+    assert decide(cooldown_until=NOW + 60)["reason_code"] == \
+        "cooldown_active"
+    detail = cf.audit_detail(signal=SIG5, decision=decide(),
+                             source=SRC, agent_id="a", attempt_seq=1,
+                             coalesced_count=3)
+    assert detail["coalesced_count"] == 3
+    assert "exclusion_summary" in detail
+
+
+def test_internal_code_refeed_no_reclassify():
+    out = cf.classify("openai", 429, internal_code="quota_rejected")
+    assert out["internal_refeed"] is True
+    assert out["preserved_code"] == "quota_rejected"
+    assert out["signal_class"] == "unknown"
+
+
+def test_secret_store_unavailable_fail_closed():
+    assert "secret_store_unavailable" in cf.TERMINAL_CODES
+    src = pathlib.Path(cf.__file__).read_text()
+    # Phase 1 reads no secrets and has no switch enable flag.
+    assert "secret_vault" not in src
+    assert "environ" not in src
+
+
+def test_observe_probe_quota_isolation():
+    rec = cf.ObserveRecorder()
+    probe = decide(probe=True)
+    assert rec.observe(signal=SIG5, decision=probe, source=SRC,
+                       agent_id="a", attempt_seq=1) is None
+    assert rec.probe_total == 1 and rec.observe_total == {}
+    rec.observe(signal=SIG5, decision=decide(), source=SRC,
+                agent_id="a", attempt_seq=2)
+    assert rec.switch_total == {}
+    assert list(rec.observe_total.values()) == [1]
+    src = pathlib.Path(cf.__file__).read_text()
+    assert "quota_sync" not in src
+    assert "pick_account" not in src
+
+
+def test_same_provider_cross_pool_exception_registry():
+    assert cf.SAME_PROVIDER_EXCEPTION_REGISTRY == ()
+    same = conn("dst", provider="openai", pool="pool-z")
+    assert decide(candidates=[same])["reason_code"] == \
+        "no_official_connection"

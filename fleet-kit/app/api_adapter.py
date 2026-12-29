@@ -45,7 +45,7 @@ from datetime import datetime, timezone
 
 import logging
 
-from app import native_agents, secret_vault, storage
+from app import connector_failover, native_agents, secret_vault, storage
 from app.outbound import check_outbound_url
 from app.messaging import loads_stored_json
 from app.messaging.bus import bus
@@ -637,6 +637,47 @@ _invoke_locks = {}
 _invoke_locks_guard = threading.Lock()
 
 
+def _failover_observe(tenant_id, agent_id, adapter, exc):
+    """Phase-1 observe (#mbedem): classify only, never switch.
+    Default off; when on, records connector.failover.observe audit
+    with closed-field detail. Failure here never masks the original
+    provider error."""
+    if os.environ.get("OCTOPUS_FAILOVER_OBSERVE") != "1":
+        return
+    try:
+        status = getattr(exc, "code", None)
+        body = None
+        read = getattr(exc, "read", None)
+        if callable(read) and isinstance(status, int):
+            try:
+                body = json.loads(read(65536).decode("utf-8", "replace"))
+            except Exception:
+                body = None
+        transport_error = None
+        if status is None:
+            name = type(exc).__name__
+            transport_error = ("timeout" if "Timeout" in name else
+                               "connect_refused")
+        signal = connector_failover.classify(
+            adapter.get("provider"), status, body,
+            transport_error=transport_error)
+        source = {"connection_id": agent_id, "tenant_id": tenant_id,
+                  "provider_canonical": adapter.get("provider"),
+                  "account_pool_id": None, "is_trial": False,
+                  "evidence": None}
+        decision = connector_failover.decide(
+            signal=signal, source=source, candidates=[],
+            now=datetime.now(timezone.utc).timestamp())
+        from app import observability
+        observability.record(
+            tenant_id, "connector.failover.observe", agent_id,
+            connector_failover.audit_detail(
+                signal=signal, decision=decision, source=source,
+                agent_id=agent_id, attempt_seq=0))
+    except Exception:
+        logger.exception("failover observe failed")
+
+
 def invoke(tenant_id, agent_id, body, *, idempotency_key=None):
     """Serialize per agent: budget check + provider call + cost
     record are one critical section. Durable job handlers may pass their
@@ -768,6 +809,7 @@ def _invoke_locked(tenant_id, agent_id, body, *, idempotency_key=None):
             raise ValueError("empty content")
         usage = reply.get("usage") if isinstance(reply, dict) else None
     except Exception as exc:  # provider/network/shape: honest failure
+        _failover_observe(tenant_id, agent_id, adapter, exc)
         detail = f"{type(exc).__name__}: {exc}"
         # Redact before truncating: a secret straddling the cut
         # would otherwise leave a readable prefix behind.
