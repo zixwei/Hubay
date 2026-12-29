@@ -431,6 +431,26 @@ class ApiClient {
     }
   }
 
+  /// 带自定义头 POST (首页派活/验收的 Idempotency-Key /
+  /// If-Match); 独立方法不改 post 签名, 免破既有 override。
+  Future<Map<String, dynamic>> postWithHeaders(
+    String path, {
+    Object? data,
+    required Map<String, String> headers,
+  }) async {
+    _invalidateGetCache();
+    try {
+      final Response<dynamic> response = await _request(
+        () => _dio.post<dynamic>(path,
+            data: data, options: Options(headers: headers)),
+        retryable: false,
+      );
+      return asJsonMap(response.data);
+    } finally {
+      _invalidateGetCache();
+    }
+  }
+
   Future<Map<String, dynamic>> put(
     String path, {
     Object? data,
@@ -1053,6 +1073,69 @@ class ApiClient {
       if (limit != null) 'limit': limit.clamp(1, 500),
     };
     return get('/events', queryParameters: query.isEmpty ? null : query);
+  }
+
+  /// 首页工作台 (#516/#518): GET /home/tasks 三态纯读投影。
+  /// 一次拉全 (cursor 跟随, 上限 5 页 x 200), 前端按
+  /// status=in_review 分出待验收列, 一卡只进一列。
+  Future<List<HomeTaskItem>> listHomeTasks() async {
+    final List<HomeTaskItem> all = <HomeTaskItem>[];
+    String? cursor;
+    for (int page = 0; page < 5; page++) {
+      final Map<String, dynamic> data = await get('/home/tasks',
+          queryParameters: <String, dynamic>{
+            'limit': 200,
+            if (cursor != null) 'cursor': cursor,
+          });
+      final dynamic items = data['items'];
+      if (items is List) {
+        all.addAll(items.map(
+            (dynamic e) => HomeTaskItem.fromJson(asJsonMap(e))));
+      }
+      final dynamic next = data['next_cursor'];
+      cursor = next is String && next.isNotEmpty ? next : null;
+      if (cursor == null) break;
+    }
+    return all;
+  }
+
+  /// POST /home/tasks 派活。Idempotency-Key 由调用方持有:
+  /// 同一派活重试复用同 key, 服务端只建一张卡。
+  Future<HomeTaskItem> dispatchHomeTask({
+    required String text,
+    required String idempotencyKey,
+    String? assignee,
+  }) async {
+    final Map<String, dynamic> data = await postWithHeaders('/home/tasks',
+        data: <String, dynamic>{
+          'text': text,
+          if (assignee != null && assignee.isNotEmpty)
+            'assignee': assignee,
+        },
+        headers: <String, String>{'Idempotency-Key': idempotencyKey});
+    return HomeTaskItem.fromJson(data);
+  }
+
+  /// POST /home/tasks/{id}/review 验收。打回 reason 必填
+  /// (服务端 422 兜底); If-Match 带卡 version 防过期覆盖。
+  Future<HomeTaskItem> reviewHomeTask({
+    required String taskId,
+    required bool accepted,
+    required String idempotencyKey,
+    String reason = '',
+    int? version,
+  }) async {
+    final Map<String, dynamic> data =
+        await postWithHeaders('/home/tasks/${_enc(taskId)}/review',
+            data: <String, dynamic>{
+              'verdict': accepted ? 'accepted' : 'returned',
+              if (reason.trim().isNotEmpty) 'reason': reason.trim(),
+            },
+            headers: <String, String>{
+              'Idempotency-Key': idempotencyKey,
+              if (version != null) 'If-Match': '$version',
+            });
+    return HomeTaskItem.fromJson(data);
   }
 
   /// 类型化接口: 任务、消息、产出物。
@@ -2510,6 +2593,16 @@ String? _readBackendMessage(Map<String, dynamic> body) {
   if (detail is Map) {
     final dynamic msg = detail['msg'];
     if (msg != null) return msg.toString();
+    // 首页工作台 422: detail={code, missing[]} 逐项翻人话,
+    // 不让验收人对着错误码猜缺什么 (#516 清单)。
+    final dynamic missing = detail['missing'];
+    if (missing is List && missing.isNotEmpty) {
+      return missing
+          .map((dynamic m) => homeChecklistLabel(m.toString()))
+          .join('; ');
+    }
+    final dynamic code = detail['code'];
+    if (code != null) return homeChecklistLabel(code.toString());
   }
   final String? message = readString(body, 'message');
   if (message != null && message.isNotEmpty) return message;
@@ -2639,3 +2732,112 @@ bool? readBool(Map<String, dynamic> map, String key) {
   }
   return null;
 }
+
+/// 首页工作台卡 (#516/#518 GET /home/tasks 一条): 三态 view
+/// 是服务端纯读投影, status 是九态原文, 前台只说 reason 人话。
+class HomeTaskItem {
+  const HomeTaskItem({
+    required this.taskId,
+    this.title = '',
+    this.view = 'active',
+    this.viewLabel = '',
+    this.reason = '',
+    this.status = '',
+    this.holder,
+    this.assignee,
+    this.reviewer,
+    this.dispatcher,
+    this.progress = '',
+    this.conclusionVerdict = '',
+    this.conclusionHead = '',
+    this.version,
+    this.hiddenByDefault = false,
+  });
+
+  final String taskId;
+  final String title;
+
+  /// needs_me / active / done (服务端派生, 客户端不可写)。
+  final String view;
+  final String viewLabel;
+  final String reason;
+
+  /// 九态原文: open/pending_handoff/claimed/in_progress/
+  /// blocked/in_review/done/suspended/void。
+  final String status;
+  final String? holder;
+  final String? assignee;
+  final String? reviewer;
+  final String? dispatcher;
+  final String progress;
+  final String conclusionVerdict;
+  final String conclusionHead;
+  final int? version;
+  final bool hiddenByDefault;
+
+  factory HomeTaskItem.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> conclusion =
+        asJsonMap(json['conclusion']);
+    String? str(String k) {
+      final String? v = readString(json, k);
+      return v == null || v.trim().isEmpty ? null : v.trim();
+    }
+
+    return HomeTaskItem(
+      taskId: readString(json, 'task_id') ?? '',
+      title: readString(json, 'title') ?? '',
+      view: readString(json, 'view') ?? 'active',
+      viewLabel: readString(json, 'view_label') ?? '',
+      reason: readString(json, 'reason') ?? '',
+      status: readString(json, 'status') ?? '',
+      holder: str('holder'),
+      assignee: str('assignee'),
+      reviewer: str('reviewer'),
+      dispatcher: str('dispatcher'),
+      progress: readString(json, 'progress') ?? '',
+      conclusionVerdict: readString(conclusion, 'verdict') ?? '',
+      conclusionHead: readString(conclusion, 'head') ?? '',
+      version: readInt(json, 'version'),
+      hiddenByDefault: readBool(json, 'hidden_by_default') ?? false,
+    );
+  }
+
+  /// 卡上唯一持有人: holder > assignee > 待认领, 不空白。
+  String get holderLabel => holder ?? assignee ?? tr('待认领');
+
+  /// 卡上唯一证据: 最新进展 > 结论 head > 占位, 不空白。
+  String get evidenceLabel {
+    if (progress.trim().isNotEmpty) return progress.trim();
+    if (conclusionHead.trim().isNotEmpty) {
+      return trf('交付 {0}', <Object?>[conclusionHead.trim()]);
+    }
+    return tr('暂无证据, 等交付');
+  }
+
+  /// 卡上唯一状态人话: reason 优先, 缺失按 view 兜底,
+  /// 九态黑话/英文不直出。
+  String get statusLabel {
+    if (reason.trim().isNotEmpty) return reason.trim();
+    return switch (view) {
+      'needs_me' => tr('等你处理'),
+      'done' => tr('已完成'),
+      _ => tr('进行中'),
+    };
+  }
+}
+
+/// #516 验收清单错误码 -> 人话 (422 missing[] 逐项展示)。
+String homeChecklistLabel(String code) => switch (code.trim()) {
+      'IN_REVIEW_STATE_FORBIDDEN' => tr('这张卡现在不能验收 (状态不对)'),
+      'IN_REVIEW_STALE_ATTEMPT' => tr('交付不是当前尝试, 等最新交付'),
+      'IN_REVIEW_REVIEWER_REQUIRED' => tr('还没定验收人'),
+      'SELF_ACCEPT_FORBIDDEN' => tr('执行者不能验收自己的卡'),
+      'IN_REVIEW_ACCEPTANCE_REQUIRED' => tr('验收标准还没写清'),
+      'IN_REVIEW_DELIVERABLE_REQUIRED' => tr('交付物证据还没交'),
+      'IN_REVIEW_HEAD_REQUIRED' => tr('交付版本 (head) 还没绑定'),
+      'IN_REVIEW_UNRESOLVED_EXISTS' => tr('还有未决项没裁决'),
+      'IN_REVIEW_TEST_EVIDENCE_REQUIRED' => tr('测试证据还没交'),
+      'RETURN_REASON_REQUIRED' || 'reason' => tr('退回必须写清原因'),
+      'Idempotency-Key' => tr('请求缺幂等键, 请重试'),
+      _ => code.trim(),
+    };
