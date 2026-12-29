@@ -13,6 +13,7 @@
 | [05-mcp-facade.md](05-mcp-facade.md) | MCP 七个工具、一个 Resource 与一个 Prompt 如何映射到 Hub HTTP |
 | [06-realtime-and-limits.md](06-realtime-and-limits.md) | 「实时」含义、推送/A2A 边界 |
 | [07-demo-and-acceptance.md](07-demo-and-acceptance.md) | `demo.sh`、验收清单、Cursor MCP 验收步骤 |
+| [08-frozen-interfaces-t10-t15.md](08-frozen-interfaces-t10-t15.md) | T10-T15 冻结接口 (方案 b) |
 | [09-http-integration-example.md](09-http-integration-example.md) | 可照做的 HTTP 集成示例：注册、建任务、发消息、回执、完成 (script: ../fleet-kit/examples/http_quickstart.py, CI 里跑) |
 
 读完顺序建议：01 → 02 → 03 → 其余按需。
