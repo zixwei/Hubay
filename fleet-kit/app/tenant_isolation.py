@@ -493,14 +493,20 @@ ROUTES_WITHOUT_AUTH_DEPENDENCY = frozenset({
     # no auth dependency. Start/paste/refresh/disconnect/bindings
     # carry require_tenant_auth Depends and are not listed.
     ("GET", "/oauth/{provider}/callback"),
-    # Login identity (#486): pre-auth by design. providers is public
-    # metadata; start requires desktop Ed25519 proof + bound cookie;
-    # callback is authenticated by one-time state/nonce/PKCE S256 +
-    # id_token JWKS verification; exchange consumes a one-time code
-    # bound to the desktop key. Unknown sub never becomes owner and
-    # only tenant_admin receives a session. approve carries auth.
+    # Login identity (docs/login-identity-design.md C1-C8):
+    # providers is public status only; challenge/start/exchange
+    # authenticate by Hub-issued one-time challenge + desktop
+    # signature (+ one-time exchange code); callback by txn
+    # cookie + one-time state; pending/approve check the
+    # tenant_admin session in-handler (_login_owner), so none
+    # carry an auth dependency. All 7 stay allowlisted: the
+    # architecture pin checks dependant dependencies statically
+    # and cannot see in-handler/pre-auth checks.
     ("GET", "/auth/login/providers"),
+    ("POST", "/auth/login/challenge"),
     ("POST", "/auth/login/{provider}/start"),
     ("GET", "/auth/login/{provider}/callback"),
     ("POST", "/auth/login/exchange"),
+    ("GET", "/auth/login/pending"),
+    ("POST", "/auth/login/approve"),
 })
