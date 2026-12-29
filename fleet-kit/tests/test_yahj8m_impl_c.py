@@ -249,3 +249,52 @@ def test_fleet_metrics_ratio_guarded():
     assert normalized["lease_expiries"] is None
     assert normalized["duration_avg_minutes"] is None
     assert normalized["ack_latency_avg_minutes"] == 3.0
+
+
+def test_fleet_metrics_r2_sibling_escapes_fail_closed():
+    # wuse r2 FAIL 6545530984: verb list/dict unhashable, huge-int
+    # OverflowError, mixed bad row undercount.
+    for verb in (["claim"], {"v": 1}, None, 42):
+        row = {"status": "done", "attempts": [],
+               "events": [{"verb": verb, "at": T0}]}
+        values = m.compute_fleet_metrics([row], None)
+        assert values["ack_latency_avg_minutes"] is None, values
+        assert values["lease_expiries"] is None, values
+    for status in (["done"], {"s": 1}, 42):
+        row = {"status": status, "attempts": [], "events": []}
+        values = m.compute_fleet_metrics([row], None)
+        assert values["completion_rate"] is None, values
+    huge = 10**400
+    values = m.compute_fleet_metrics(
+        [], {"routes": {"r": {"requests": huge,
+                              "not_modified_304": 1}}})
+    assert values["outbound_304_ratio"] is None, values
+    values = m.compute_fleet_metrics(
+        [], {"routes": {"a": {"requests": 1e308,
+                              "not_modified_304": 0},
+                        "b": {"requests": 1e308,
+                              "not_modified_304": 0}}})
+    assert values["outbound_304_ratio"] is None, values
+    registry = m.MetricsRegistry()
+    normalized = m.sync_fleet_metrics(
+        {"completion_rate": huge, "duration_avg_minutes": huge,
+         "lease_expiries": huge}, registry=registry)
+    assert all(v is None for v in normalized.values()), normalized
+    assert registry.snapshot()["gauges"] == []
+    # mixed valid + non-dict row: no valid-subset average
+    valid = {"status": "done",
+             "attempts": [{"started_at": T0,
+                           "ended_at": T0 + timedelta(minutes=60)}],
+             "events": [{"verb": "handoff", "at": T0},
+                        {"verb": "claim",
+                         "at": T0 + timedelta(minutes=5)}]}
+    for rows in ([valid, "x"], ["x", valid], [valid, None]):
+        values = m.compute_fleet_metrics(rows, None)
+        assert values["duration_avg_minutes"] is None, values
+        assert values["ack_latency_avg_minutes"] is None, values
+        assert values["completion_rate"] is None, values
+        assert values["lease_expiries"] is None, values
+    # valid-only control still measures
+    values = m.compute_fleet_metrics([valid], None)
+    assert values["duration_avg_minutes"] == 60.0, values
+    assert values["ack_latency_avg_minutes"] == 5.0, values

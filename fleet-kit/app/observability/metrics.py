@@ -881,10 +881,17 @@ def _minutes_between(start, end):
 
 
 def _finite_nonnegative(value):
-    """Valid count/metric number, else None. Bool is not a count."""
+    """Valid count/metric number, else None. Bool is not a count.
+    Overflow-safe (wuse r2 FAIL 6545530984): huge ints are rejected
+    before float() conversion, never OverflowError."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    value = float(value)
+    if isinstance(value, int) and value > 10**308:
+        return None
+    try:
+        value = float(value)
+    except (OverflowError, ValueError):
+        return None
     return value if math.isfinite(value) and value >= 0 else None
 
 
@@ -907,8 +914,14 @@ def _normalize_fleet_inputs(task_rows, traffic_snapshot):
         if not isinstance(row, dict):
             malformed["rows"] = True
             continue
-        normalized = {"status": row.get("status"),
-                      "attempts": [], "events": []}
+        # status/verb normalized to str-or-malformed here, once
+        # (wuse r2): unhashable list/dict verb must never reach the
+        # frozenset membership test in compute.
+        status = row.get("status")
+        if status is not None and not isinstance(status, str):
+            malformed["rows"] = True
+            status = None
+        normalized = {"status": status, "attempts": [], "events": []}
         for field in ("attempts", "events"):
             entries = row.get(field)
             if entries is None:
@@ -917,10 +930,13 @@ def _normalize_fleet_inputs(task_rows, traffic_snapshot):
                 malformed[field] = True
                 continue
             for entry in entries:
-                if isinstance(entry, dict):
-                    normalized[field].append(entry)
-                else:
+                if not isinstance(entry, dict):
                     malformed[field] = True
+                elif field == "events" and not isinstance(
+                        entry.get("verb"), str):
+                    malformed["events"] = True
+                else:
+                    normalized[field].append(entry)
         rows.append(normalized)
     traffic = None  # (requests, not_modified) or None = unknown
     if isinstance(traffic_snapshot, dict):
@@ -942,6 +958,10 @@ def _normalize_fleet_inputs(task_rows, traffic_snapshot):
                     break
                 requests += req
                 not_modified += mod
+                if not (math.isfinite(requests)
+                        and math.isfinite(not_modified)):
+                    valid = False
+                    break
             if valid and requests > 0 and not_modified <= requests:
                 traffic = (requests, not_modified)
     return rows, malformed, traffic
@@ -990,9 +1010,13 @@ def compute_fleet_metrics(task_rows, traffic_snapshot=None):
         "completion_rate": (round(done / len(rows), 4)
                             if rows and not malformed["rows"]
                             else None),
+        # malformed rows propagate: a valid-subset average would
+        # undercount presented as measured (wuse r2 secondary).
         "duration_avg_minutes": (None if malformed["attempts"]
+                                 or malformed["rows"]
                                  else avg(durations)),
         "ack_latency_avg_minutes": (None if malformed["events"]
+                                    or malformed["rows"]
                                     else avg(ack_latencies)),
         "lease_expiries": (lease_expiries
                            if rows and not malformed["events"]
