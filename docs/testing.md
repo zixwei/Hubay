@@ -34,13 +34,12 @@ flutter-app.yml 覆盖 `flutter-app/**`、`fleet-kit/**`、
 
 | Action | Pin | 出现 |
 |---|---|---|
-| actions/checkout | `3d3c42e5…` # v7 | fleet-kit / flutter-app / proxy-pool, 共 5 处 |
-| actions/checkout | `11d5960a…` # v4 | chrome-extension, 1 处 (与 v7 不一致, 见缺口 G2) |
+| actions/checkout | `3d3c42e5…` # v7 | 全部 workflow, 共 6 处 (G2 已统一) |
 | actions/setup-python | `6d4fd22b…` # v7 | 3 处 |
-| actions/setup-node | `49933ea5…` # v4 | 1 处 |
+| actions/setup-node | `8fccf151…` # v7.2.0 | 1 处 (G2 顺带升级) |
 | subosito/flutter-action | `1a449444…` # v2 | 2 处 |
 | actions/upload-artifact | `ea165f8d…` # v4 | 3 处 |
-| actions/download-artifact | `@v4` 仅 tag, 未 SHA pin | release-upload, 1 处 (见缺口 G1) |
+| actions/download-artifact | `d3f86a10…` # v4.3.0 | release-upload, 1 处 (G1 已 SHA pin; 不升 major, 与 upload-artifact v4 配对) |
 
 ### 2.2 工具链与 runner
 
@@ -77,13 +76,13 @@ flutter-app.yml 覆盖 `flutter-app/**`、`fleet-kit/**`、
 
 | # | 缺口 | 证据 | 建议 |
 |---|---|---|---|
-| G1 | `actions/download-artifact@v4` 仅 tag 未 SHA pin, 是全仓唯一未 pin 的 action, 且在发版上传路径上 (contents: write) | Code: release-upload.yml | SHA pin 并注释版本, 与其余 action 同规 |
-| G2 | checkout 两版并存: chrome-extension v4, 其余 v7 | Code: 5 个 workflow 对照 | 统一 v7 SHA, 顺带核 setup-node v4 是否升级 |
+| G1 已修 | `actions/download-artifact@v4` 仅 tag 未 SHA pin, 是全仓唯一未 pin 的 action, 且在发版上传路径上 (contents: write) | Code: release-upload.yml | SHA pin 并注释版本, 与其余 action 同规 |
+| G2 已修 | checkout 两版并存: chrome-extension v4, 其余 v7 | Code: 5 个 workflow 对照 | 统一 v7 SHA, 顺带核 setup-node v4 是否升级 |
 | G3 | runner 浮动: ubuntu-latest/windows-latest 与 ubuntu-24.04 精确并存, 镜像漂移可让绿变红或掩盖问题 | Code: §2.2 | 浮动处评估钉版 (windows 钉版需确认镜像可用性, UNKNOWN) |
 | G4 | requirements 精确版无 `--require-hashes`, 依赖包被替换时无校验; pytest 混在生产 requirements | Code: requirements.txt | 评估 hash pin 成本; pytest 拆 requirements-dev 并同步内嵌载荷排除逻辑 |
 | G5 | pubspec caret + lock, CI `flutter pub get` 未 `--enforce-lockfile`, lock 与 pubspec 不一致时 CI 可能静默改 lock 解析 | Code: flutter-app.yml | CI 加 `--enforce-lockfile` (先本地/CI 验 lock 现状一致) |
 | G6 | 未入 CI 的测试: `tests/test_fleet_p0.py`、`prototype/tests/` (5 文件) 无 workflow 引用, 改 octopus/fleet 时不跑 | Code: workflows 全文无引用 | p0 入 fleet-kit.yml path+步骤或明确标注历史件; prototype 标注归档/删除另议 |
-| G7 | chrome-extension 测试文件清单硬编码在 workflow 里, 新增 `*.test.mjs` 不会自动跑, 静默漏测 | Code: chrome-extension.yml | 改 glob `node --test chrome-extension/test/` |
+| G7 已修 | chrome-extension 测试文件清单硬编码在 workflow 里, 新增 `*.test.mjs` 不会自动跑, 静默漏测 | Code: chrome-extension.yml | 已改 glob `node --test 'chrome-extension/test/*.test.mjs'` (目录式本地实测 MODULE_NOT_FOUND, 不可用) |
 | G8 | 无覆盖率度量/门禁 (pytest-cov、flutter --coverage 均未接), 覆盖退化不可见 | Code: workflows 无 coverage | 先只出报告不设门, 基线出来再议门槛 |
 | G9 | 无 flutter `integration_test/`、无 golden 测试; UI 回归靠 widget 单测+截图验收, 真机 UNKNOWN | Code: 目录不存在 | UI 大改前评估 golden; 真机清单按 04 清单口径逐项销 UNKNOWN |
 | G10 | `flutter analyze --no-fatal-infos`: info 级告警不红 (起因: Flutter 3.50 material 弃用 info 且替代包不存在, workflow 内有注释) | Code: flutter-app.yml 注释 | SDK 升级后复查该豁免是否可撤, 勿长期化 |
