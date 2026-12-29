@@ -36,16 +36,18 @@ import math
 import os
 import re
 import socket
+import ssl
 import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 import logging
 
-from app import native_agents, secret_vault, storage
+from app import connector_failover, native_agents, secret_vault, storage
 from app.outbound import check_outbound_url
 from app.messaging import loads_stored_json
 from app.messaging.bus import bus
@@ -637,6 +639,104 @@ _invoke_locks = {}
 _invoke_locks_guard = threading.Lock()
 
 
+def _transport_error(exc):
+    """Typed transport mapping only. Shape/content/outbound errors
+    are not transport failures and classify unknown."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return None
+    reason = getattr(exc, "reason", None) \
+        if isinstance(exc, urllib.error.URLError) else exc
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return "timeout"
+    if isinstance(reason, ConnectionRefusedError):
+        return "connect_refused"
+    if isinstance(reason, socket.gaierror):
+        return "dns"
+    if isinstance(reason, ssl.SSLError):
+        return "tls"
+    if isinstance(reason, (ConnectionResetError,
+                           ConnectionAbortedError)):
+        return "reset"
+    # Any other URLError reason (string/ValueError/unknown type)
+    # is not a typed transport failure: unknown, never triggers.
+    return None
+
+
+def _retry_after_seconds(exc):
+    """Retry-After header (seconds or HTTP-date), capped in audit.
+    Unparseable -> None, never raises."""
+    headers = getattr(exc, "headers", None) or getattr(
+        exc, "hdrs", None)
+    try:
+        raw = headers.get("Retry-After") if headers is not None else None
+    except Exception:
+        return None
+    if raw is None:
+        return None
+    raw = str(raw).strip()
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        pass
+    try:
+        when = parsedate_to_datetime(raw)
+        if when is None:
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        return max(0, int(
+            (when - datetime.now(timezone.utc)).total_seconds()))
+    except Exception:
+        return None
+
+
+def _failover_observe(tenant_id, agent_id, adapter, exc):
+    """Phase-1 observe (#mbedem): classify only, never switch.
+    Default off. Hub storage has no evidence/pool/trial/candidate
+    registry yet, so this wiring honestly records classify-only
+    (observe_mode=classify_only, no would-be decision/exclusions)
+    instead of a stub decision. Failure here never masks the
+    original provider error."""
+    if os.environ.get("OCTOPUS_FAILOVER_OBSERVE") != "1":
+        return
+    try:
+        status = getattr(exc, "code", None)
+        if isinstance(status, bool) or not isinstance(status, int):
+            status = None
+        body = None
+        read = getattr(exc, "read", None)
+        if callable(read) and status is not None:
+            try:
+                body = json.loads(read(65536).decode("utf-8", "replace"))
+            except Exception:
+                body = None
+        canonical = connector_failover.canonical_provider(
+            adapter.get("provider") if isinstance(adapter, dict)
+            else None)
+        signal = connector_failover.classify(
+            canonical, status, body,
+            transport_error=_transport_error(exc)
+            if status is None else None)
+        source = {"connection_id": agent_id, "tenant_id": tenant_id,
+                  "provider_canonical": canonical}
+        decision = {
+            "would_switch_to": None, "excluded": None,
+            "reason_code": "classify_only_no_evidence_registry",
+            "candidate_snapshot_hash": None}
+        from app import observability
+        observability.record(
+            tenant_id, "connector.failover.observe", agent_id,
+            connector_failover.audit_detail(
+                signal=signal, decision=decision, source=source,
+                agent_id=agent_id, attempt_seq=0,
+                observe_mode="classify_only",
+                backoff_seconds=_retry_after_seconds(exc)
+                if signal.get("signal_class") == "rate_limited"
+                else None))
+    except Exception:
+        logger.exception("failover observe failed")
+
+
 def invoke(tenant_id, agent_id, body, *, idempotency_key=None):
     """Serialize per agent: budget check + provider call + cost
     record are one critical section. Durable job handlers may pass their
@@ -768,6 +868,7 @@ def _invoke_locked(tenant_id, agent_id, body, *, idempotency_key=None):
             raise ValueError("empty content")
         usage = reply.get("usage") if isinstance(reply, dict) else None
     except Exception as exc:  # provider/network/shape: honest failure
+        _failover_observe(tenant_id, agent_id, adapter, exc)
         detail = f"{type(exc).__name__}: {exc}"
         # Redact before truncating: a secret straddling the cut
         # would otherwise leave a readable prefix behind.
