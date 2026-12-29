@@ -1138,6 +1138,15 @@ class ApiClient {
     return HomeTaskItem.fromJson(data);
   }
 
+  /// GET /home/tasks/{id} 验收详情 (#516 s4): 结论/证据链接/
+  /// 验收标准/attempt 记录, 验收区点开即看。旧 Hub 无此路由
+  /// 时抛 ApiException, 调用方明说失败不空白。
+  Future<HomeTaskDetail> getHomeTaskDetail(String taskId) async {
+    final Map<String, dynamic> data =
+        await get('/home/tasks/${_enc(taskId)}');
+    return HomeTaskDetail.fromJson(data);
+  }
+
   /// 类型化接口: 任务、消息、产出物。
   Future<List<TaskItem>> listTasks({String? groupId, String? query}) async {
     // Explicit page size: never rely on the server default (B3).
@@ -2756,6 +2765,7 @@ class HomeTaskItem {
     this.truthAsOf,
     this.truthGeneration,
     this.updatedAt,
+    this.checklistMissing,
   });
 
   final String taskId;
@@ -2786,6 +2796,14 @@ class HomeTaskItem {
   final DateTime? truthAsOf;
   final int? truthGeneration;
   final DateTime? updatedAt;
+
+  /// 验收前置清单缺项码 (#516 s3)。null = 服务端没给 (旧 Hub),
+  /// 按未知处理: 一键通过先禁用, 点开详情核过再说, 不默认齐全。
+  final List<String>? checklistMissing;
+
+  bool get checklistKnown => checklistMissing != null;
+  bool get canAccept =>
+      checklistMissing != null && checklistMissing!.isEmpty;
 
   factory HomeTaskItem.fromJson(Map<String, dynamic> json) {
     final Map<String, dynamic> conclusion =
@@ -2822,6 +2840,13 @@ class HomeTaskItem {
           ? (json['truth']['generation'] as num).toInt()
           : null,
       updatedAt: DateTime.tryParse(readString(json, 'updated_at') ?? ''),
+      checklistMissing: json['checklist_missing'] is List
+          ? (json['checklist_missing'] as List)
+              .whereType<String>()
+              .map((String e) => e.trim())
+              .where((String e) => e.isNotEmpty)
+              .toList()
+          : null,
     );
   }
 
@@ -2866,6 +2891,70 @@ class HomeTaskItem {
       hh,
       mm,
     ]);
+  }
+}
+
+/// 验收详情 (#516 s4 GET /home/tasks/{id}): 卡 + 证据/标准/
+/// 未决/attempt。字段防御解析: 非 list/非 string 跳过不崩,
+/// 缺失显空清单由 UI 明说, 不编造证据。
+class HomeTaskDetail {
+  const HomeTaskDetail({
+    required this.item,
+    this.deliverables = const <String>[],
+    this.criteria = const <String>[],
+    this.unresolved = const <String>[],
+    this.attempts = const <String>[],
+  });
+
+  final HomeTaskItem item;
+  final List<String> deliverables;
+  final List<String> criteria;
+  final List<String> unresolved;
+  final List<String> attempts;
+
+  factory HomeTaskDetail.fromJson(Map<String, dynamic> json) {
+    List<String> strs(String key) => json[key] is List
+        ? (json[key] as List)
+            .whereType<String>()
+            .map((String e) => e.trim())
+            .where((String e) => e.isNotEmpty)
+            .toList()
+        : <String>[];
+    final List<String> criteria = <String>[];
+    if (json['acceptance_criteria'] is List) {
+      for (final dynamic e in json['acceptance_criteria'] as List) {
+        if (e is Map) {
+          final String text = e['text']?.toString().trim() ?? '';
+          final String check = e['check']?.toString().trim() ?? '';
+          if (text.isNotEmpty) {
+            criteria.add(check.isEmpty ? text : '$text ($check)');
+          }
+        } else if (e is String && e.trim().isNotEmpty) {
+          criteria.add(e.trim());
+        }
+      }
+    }
+    final List<String> attempts = <String>[];
+    if (json['attempts'] is List) {
+      for (final dynamic e in json['attempts'] as List) {
+        if (e is Map) {
+          final String id = e['attempt_id']?.toString().trim() ?? '';
+          final String role = e['role']?.toString().trim() ?? '';
+          final String status = e['status']?.toString().trim() ?? '';
+          final String line = <String>[id, role, status]
+              .where((String x) => x.isNotEmpty)
+              .join(' · ');
+          if (line.isNotEmpty) attempts.add(line);
+        }
+      }
+    }
+    return HomeTaskDetail(
+      item: HomeTaskItem.fromJson(json),
+      deliverables: strs('deliverables'),
+      criteria: criteria,
+      unresolved: strs('unresolved'),
+      attempts: attempts,
+    );
   }
 }
 

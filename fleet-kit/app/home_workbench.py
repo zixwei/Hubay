@@ -236,6 +236,13 @@ def home_task_view(board, task, me, tenant_id=None, now=None):
                         "by": task.conclusion.by}
                        if task.conclusion else None),
         "version": task.version,
+        # Acceptance zone (#516 s3): list cards carry the same
+        # checklist verdict the detail/review paths enforce, so the
+        # UI can tick missing items and hold one-click accept
+        # before the click instead of only learning from a 422.
+        # Non-review cards carry [] (checklist only gates accept).
+        "checklist_missing": (in_review_checklist(task)
+                              if task.status.value == "in_review" else []),
         "updated_at": updated.isoformat() if updated else None,
         "truth": truth,
     }
