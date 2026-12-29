@@ -52,6 +52,12 @@
       "subject_id": "task"
     },
     {
+      "event_type": "connector.deleted",
+      "payload_version": 1,
+      "legacy": false,
+      "subject_id": "task"
+    },
+    {
       "event_type": "connector.registered",
       "payload_version": 1,
       "legacy": false,
@@ -59,6 +65,18 @@
     },
     {
       "event_type": "connector.status.changed",
+      "payload_version": 1,
+      "legacy": false,
+      "subject_id": "task"
+    },
+    {
+      "event_type": "connector.tested",
+      "payload_version": 1,
+      "legacy": false,
+      "subject_id": "task"
+    },
+    {
+      "event_type": "connector.updated",
       "payload_version": 1,
       "legacy": false,
       "subject_id": "task"
@@ -169,6 +187,12 @@
       "event_type": "project.reordered",
       "payload_version": 1,
       "legacy": false,
+      "subject_id": "task"
+    },
+    {
+      "event_type": "reassigned",
+      "payload_version": 1,
+      "legacy": true,
       "subject_id": "task"
     },
     {

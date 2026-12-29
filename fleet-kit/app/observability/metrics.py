@@ -17,12 +17,14 @@ alert dedup, structured-log sanitize (wuse PASS conditions).
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import math
 import re
 import threading
 import time
+import uuid
 
 LOG_RETENTION_DAYS = 14
 LABEL_WHITELIST = frozenset({
@@ -413,7 +415,8 @@ ALERTS = AlertDedup()
 # matches inside a longer word.
 _HEADER_RE = re.compile(
     r"(?i)\b(authorization|proxy-authorization|authentication|"
-    r"www-authenticate|cookie|set-cookie|cookie2|set-cookie2)"
+    r"www-authenticate|cookie|set-cookie|cookie2|set-cookie2|"
+    r"x-agent-key|x-api-key|api-key|agent-key)"
     r"(\s*[:=]\s*|\s+)[^\r\n]*")
 # B2 root fix at the key-normalization layer (same normalization
 # as envelope secret scan): split the key on camel/underscore/
@@ -434,8 +437,13 @@ _SENSITIVE_COMPOUNDS = frozenset({
     "signingkey", "encryptionkey", "clientsecret", "accesstoken",
     "refreshtoken", "sessiontoken", "sessionid", "sshkey",
     "masterkey", "bearertoken", "tokenvalue", "secretvalue",
-    "passwordhash", "authorizationheader",
+    "passwordhash", "authorizationheader", "agentkey",
+    "connectcode", "connectkey", "authcode",
 })
+# Exact joined names that are credentials in a query/log line
+# (Caddy access-log lesson: ?key=... leaked verbatim). Exact
+# match only: status_code/error_code/keyboard/monkey stay clean.
+_SENSITIVE_EXACT = frozenset({"key", "code"})
 _KV_RE = re.compile(
     r"(?<![A-Za-z0-9_.-])"
     r"([\"']?[A-Za-z_][A-Za-z0-9_.-]*[\"']?)"
@@ -506,6 +514,8 @@ def _is_sensitive_key(key):
     # useraccesstoken); stems never substring-match, so the
     # baselines tokenizer/secretary/monkey/keyboard stay verbatim.
     joined = "".join(parts)
+    if joined in _SENSITIVE_EXACT:
+        return True
     if joined in _SENSITIVE_COMPOUNDS:
         return True
     joins = {"".join(parts[i:j])
@@ -544,6 +554,8 @@ _JWT_RE = re.compile(
 _PEM_RE = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?"
     r"(?:-----END [A-Z ]*PRIVATE KEY-----|$)")
+_CONNECT_STRING_RE = re.compile(
+    r"octopus-connect:v\d+:[A-Za-z0-9._~+/=-]+")
 _LONG_OPAQUE_RE = re.compile(
     r"\b(?=[A-Za-z0-9._~+/=-]{32,}\b)"
     r"(?=[A-Za-z0-9._~+/=-]*[A-Za-z])"
@@ -617,6 +629,7 @@ def sanitize_log_text(text):
     #419 caliber. Never returns secret originals; any input type."""
     out = _unescape_layers(str(text if text is not None else ""))
     out = _PEM_RE.sub("[redacted]", out)
+    out = _CONNECT_STRING_RE.sub("[redacted]", out)
     out = _HEADER_RE.sub(
         lambda m: m.group(1) + m.group(2) + "[redacted]", out)
     out = _redact_quoted_pairs(out)
@@ -634,6 +647,129 @@ def sanitize_log_text(text):
     return out[:4000]
 
 
+# --- request context (design 3.2/3.3 phase 2) ---
+# Formatter fields existed but nothing populated them. Middleware
+# sets contextvars at the HTTP boundary; formatter reads them when
+# the record carries no explicit extra. traceparent is validated
+# (W3C: version-traceid-spanid-flags, lowercase hex); invalid or
+# all-zero ids are dropped, never echoed or logged as-is.
+_REQUEST_ID = contextvars.ContextVar("hub_request_id", default=None)
+_TRACE_ID = contextvars.ContextVar("hub_trace_id", default=None)
+_TRACEPARENT = contextvars.ContextVar("hub_traceparent", default=None)
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_TRACEPARENT_RE = re.compile(
+    r"^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$")
+
+
+def parse_traceparent(value):
+    """Return (traceparent, trace_id) or (None, None)."""
+    if not isinstance(value, str):
+        return None, None
+    match = _TRACEPARENT_RE.match(value.strip())
+    if not match:
+        return None, None
+    version, trace_id, span_id, _flags = match.groups()
+    if version == "ff" or trace_id == "0" * 32 \
+            or span_id == "0" * 16:
+        return None, None
+    return value.strip(), trace_id
+
+
+def current_request_context():
+    return {"request_id": _REQUEST_ID.get(),
+            "trace_id": _TRACE_ID.get(),
+            "traceparent": _TRACEPARENT.get()}
+
+
+class RequestContextMiddleware:
+    """X-Request-Id generate/echo + traceparent accept/echo.
+
+    Fail-open: context plumbing never breaks a request. Client
+    request ids are shape-validated (no control chars, bounded)
+    before echo/log; anything else is replaced with a fresh UUID.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = {}
+        for raw_name, raw_value in scope.get("headers") or []:
+            try:
+                headers[raw_name.decode("latin-1").lower()] = \
+                    raw_value.decode("latin-1")
+            except Exception:
+                continue
+        incoming = headers.get("x-request-id", "").strip()
+        request_id = incoming if _REQUEST_ID_RE.match(incoming) \
+            else str(uuid.uuid4())
+        traceparent, trace_id = parse_traceparent(
+            headers.get("traceparent"))
+        tokens = (_REQUEST_ID.set(request_id),
+                  _TRACE_ID.set(trace_id),
+                  _TRACEPARENT.set(traceparent))
+
+        async def echo(message):
+            if message["type"] == "http.response.start":
+                out = [(k, v) for k, v in message.get("headers", [])
+                       if k.lower() not in (b"x-request-id",
+                                            b"traceparent")]
+                out.append((b"x-request-id",
+                            request_id.encode("latin-1")))
+                if traceparent:
+                    out.append((b"traceparent",
+                                traceparent.encode("latin-1")))
+                message = dict(message, headers=out)
+            await send(message)
+
+        try:
+            await self.app(scope, receive, echo)
+        finally:
+            _REQUEST_ID.reset(tokens[0])
+            _TRACE_ID.reset(tokens[1])
+            _TRACEPARENT.reset(tokens[2])
+
+
+def sync_envelope_counters(registry=None, snapshot=None):
+    """Mirror envelope counters into the metrics registry as
+    gauges (absolute process counters; /ops/envelope stays the
+    detailed JSON view). Aggregates only: field/event names are
+    never label values (cardinality rule)."""
+    registry = registry or REGISTRY
+    if snapshot is None:
+        from app.messaging.envelope_schema import counters_snapshot
+        snapshot = counters_snapshot()
+    unknown_field = sum((snapshot.get("unknown_field") or {}).values())
+    unknown_event = sum(
+        (snapshot.get("unknown_event_type") or {}).values())
+    gauges = {
+        "hub_envelope_dead_letter": snapshot.get("dead_letter", 0),
+        "hub_envelope_unknown_version":
+            snapshot.get("unknown_version", 0),
+        "hub_envelope_unknown_field": unknown_field,
+        "hub_envelope_unknown_event_type": unknown_event,
+        "hub_envelope_signature_rejected":
+            snapshot.get("signature_rejected", 0),
+        "hub_envelope_legacy_v0_read":
+            snapshot.get("legacy_v0_read", 0),
+        "hub_envelope_payload_over_soft_cap":
+            snapshot.get("payload_over_soft_cap", 0),
+        "hub_envelope_payload_bytes_max":
+            snapshot.get("payload_bytes_max", 0),
+    }
+    for name, value in gauges.items():
+        try:
+            registry.set_gauge(
+                name, value,
+                help_text="Envelope counter (process, resets)")
+        except Exception:
+            pass
+    return gauges
+
+
 class JsonLogFormatter(logging.Formatter):
     """One JSON object per line; msg sanitized; no null fields."""
 
@@ -645,10 +781,14 @@ class JsonLogFormatter(logging.Formatter):
             "logger": record.name,
             "msg": sanitize_log_text(record.getMessage()),
         }
-        for field in ("request_id", "trace_id", "correlation_id",
-                      "tenant_id", "agent_id", "task_id",
-                      "event_type", "duration_ms", "error_code"):
+        context = current_request_context()
+        for field in ("request_id", "trace_id", "traceparent",
+                      "correlation_id", "tenant_id", "agent_id",
+                      "task_id", "event_type", "duration_ms",
+                      "error_code"):
             value = getattr(record, field, None)
+            if value is None:
+                value = context.get(field)
             if value is not None:
                 row[field] = (sanitize_log_text(value)
                               if isinstance(value, str) else value)
