@@ -29,8 +29,10 @@ import re
 import unicodedata
 import urllib.parse
 
+from app import _p0_path  # noqa: F401  (repo-root octopus package)
 from app import mentions as mention_service
 from app.unicode_fold import UNICODE_FOLD_MAP
+from octopus.fleet.board import visible_text
 
 # --- structured guard -------------------------------------------------------
 
@@ -261,7 +263,12 @@ LEASE_MAX_MINUTES = 240  # G-36: lease at most 4 h
 
 
 def _nonblank(value, what):
-    if not isinstance(value, str) or not value.strip():
+    # Same blank predicate as the board path (visible_text): whitespace,
+    # zero-width/format, blank glyphs, standalone combining marks and
+    # private-use/unassigned-only text are all blank. A strip()-only
+    # check accepted blank-glyph-only fields here that the board then
+    # refused at landing time.
+    if not isinstance(value, str) or not visible_text(value):
         raise ValueError(f"{what} must be a non-blank string")
     return value.strip()
 

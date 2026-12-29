@@ -111,3 +111,115 @@ def test_spec_doc_names_both_entry_points():
                   "_validate_six_field", "card-template.schema.json",
                   "change_record", "conclusion_binding", "lease_minutes"):
         assert token in spec, token
+
+
+# --- relay-source + blank-glyph parity (narrow fix) -----------------------
+# The two validators must agree: a relay source that impersonates the
+# owner is refused at BOTH entry points, and blank-glyph-only text is
+# blank at BOTH entry points (previously: board stored variant relay
+# sources verbatim, commander accepted blank-glyph-only fields that the
+# board then refused at landing).
+
+RELAY_SOURCE_SPOOFS = [
+    "User", "USER", "Owner", "OWNER", " user ", "\tuser\n",
+    "\uff55ser",          # fullwidth u
+    "us\u200ber",         # zero-width space inside
+    "us\ufeffer",         # BOM inside
+    "u.s.e.r", "us er", "ow ner", "u_s_e_r", "u-s-e-r", "o:w:n:e:r",
+    "%75ser", "&#117;ser", "&#x75;ser", "\\u0075ser",
+    "dXNlcg==",           # base64 user
+    "us\u0435r",          # Cyrillic e
+    "\u03bfwner",         # Greek omicron
+    "us\xa0er",           # NBSP inside
+]
+
+BLANK_GLYPH_ONLY = [
+    "\u2800\u3164\uffa0\u115f\u1160",  # blank glyphs
+    "\u200b\ufeff",                    # zero-width / BOM
+    "\u0301\u0302",                    # standalone combining marks
+    "\ue000\uf8ff",                    # private use
+    "\ufffd\ufffc",                    # replacement / object replacement
+    "   ", "",
+]
+
+
+def _board_card(source, kind="relay"):
+    board = Board()
+    return board.add_task(
+        "T-parity", "parity", dispatcher="muse", reviewer="wuse",
+        assignee="zuse",
+        instruction={"text": "do it", "kind": kind, "source": source},
+        deliverables=["d"],
+        acceptance_criteria=[{"text": "a", "check": "c"}],
+        non_goals=[{"text": "n", "judge": "j"}])
+
+
+@pytest.mark.parametrize("source", RELAY_SOURCE_SPOOFS)
+def test_board_refuses_relay_source_spoofs(source):
+    with pytest.raises(FleetError):
+        _board_card(source)
+
+
+@pytest.mark.parametrize("source", RELAY_SOURCE_SPOOFS)
+def test_commander_refuses_relay_source_spoofs(source):
+    card = copy.deepcopy(EXAMPLE)
+    card["instruction"]["source"] = source
+    with pytest.raises(ValueError):
+        rf.validate_commander_card(card)
+
+
+@pytest.mark.parametrize(
+    "source", ["muse", "zuse", "antigravity", "g3", "my-agent_1",
+               "agent:user", "user-1"])
+def test_board_accepts_canonical_relay_source(source):
+    assert _board_card(source).instruction.source == source
+
+
+@pytest.mark.parametrize("source", ["user", "owner"])
+def test_board_accepts_original_owner_source(source):
+    task = _board_card(source, kind="original")
+    assert task.instruction.source == source
+
+
+def _set_path(card, path, value):
+    node = card
+    for step in path[:-1]:
+        node = node[step]
+    node[path[-1]] = value
+
+
+COMMANDER_TEXT_PATHS = [
+    ("instruction", "text"),
+    ("deliverables", 0),
+    ("acceptance_criteria", 0, "text"),
+    ("acceptance_criteria", 0, "check"),
+    ("non_goals", 0, "text"),
+    ("non_goals", 0, "judge"),
+    ("change_record", "change"),
+    ("change_record", "impact"),
+    ("conclusion_binding", "head"),
+    ("conclusion_binding", "invalidation"),
+]
+
+
+@pytest.mark.parametrize("path", COMMANDER_TEXT_PATHS)
+@pytest.mark.parametrize("blank", BLANK_GLYPH_ONLY)
+def test_commander_refuses_blank_glyph_only_fields(path, blank):
+    card = copy.deepcopy(EXAMPLE)
+    _set_path(card, path, blank)
+    with pytest.raises(ValueError):
+        rf.validate_commander_card(card)
+
+
+@pytest.mark.parametrize("blank", BLANK_GLYPH_ONLY)
+def test_board_refuses_blank_glyph_only_fields(blank):
+    board = Board()
+    with pytest.raises(FleetError):
+        board.add_task(
+            "T-blank", "blank", dispatcher="muse", reviewer="wuse",
+            assignee="zuse",
+            instruction={"text": "do it", "kind": "relay",
+                         "source": "muse"},
+            deliverables=[blank],
+            acceptance_criteria=[{"text": "a", "check": "c"}],
+            non_goals=[{"text": "n", "judge": "j"}])

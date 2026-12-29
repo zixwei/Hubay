@@ -55,15 +55,23 @@ at claim time (`POST /fleet/tasks/{id}/claim`, `lease_minutes`
   criterion, non-goal, change record, conclusion binding). There is
   no free-form extension field; add fields by changing this spec,
   the schema, and both validators together.
-- Every string must be non-blank; blank includes whitespace-only and
-  blank-glyph-only text (zero-width / format / private-use code
-  points) on the board path.
+- Every string must be non-blank at both entry points; blank includes
+  whitespace-only and blank-glyph-only text (zero-width / format /
+  private-use / unassigned code points, standalone combining marks).
+  Both validators share one blank predicate
+  (`octopus/fleet/board.py` `visible_text`).
 - `instruction.kind` is exactly `original` or `relay`, with the
   source rules in the table above. The commander validator
   canonicalizes `kind`/`source` through the structured-guard
   normalization layer (NFKC, confusable folding, encoding fixpoint)
   and stores the canonical form; unfoldable-script spellings are
-  refused rather than stored as a visual impersonation.
+  refused rather than stored as a visual impersonation. The board
+  path stores `source` verbatim, so it requires the already-canonical
+  form (lowercase ASCII alphanumeric segments joined by `-`/`_`/`:`):
+  any variant spelling of
+  `user`/`owner` (case, fullwidth, zero-width, separators, encoded or
+  confusable forms) is refused at creation, and a stored non-canonical
+  source fails the partial-card gate closed.
 - Board path is all-or-none: if any of fields 1-4 carries content,
   all four are required and well-shaped; all-empty is a legacy card
   and keeps legacy behavior. An explicitly supplied but blank
@@ -165,7 +173,11 @@ The board entry point takes fields 1-4 in the same shapes inside
   `docs/card-template.schema.json` to both validators: schema
   example validates, every required field is really required,
   unknown fields are refused, and the four creation fields land on
-  a board card unchanged.
+  a board card unchanged. It also pins cross-validator parity:
+  relay-source owner-impersonation spellings are refused at both
+  entry points, canonical relay sources and `original` +
+  `user`/`owner` still pass, and blank-glyph-only text is refused
+  in every commander text field and on the board path.
 
 Real-device behaviour of card display in the desktop app is UNKNOWN
 until verified on a real device; this spec covers the API and board
