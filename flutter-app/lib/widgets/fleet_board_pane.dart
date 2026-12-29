@@ -1703,6 +1703,7 @@ void showFleetTaskDetail(
                   child: Text(tr('打开关联 Hub 任务')),
                 ),
               ),
+            FleetCardTemplateSection(task: task),
             const SizedBox(height: AppSpacing.sm),
             Text(tr('快照'),
                 style: Theme.of(sheetContext).textTheme.titleSmall),
@@ -1727,6 +1728,82 @@ void showFleetTaskDetail(
       ),
     ),
   );
+}
+
+
+/// 卡模板六字段区 (docs/card-template-spec.md, PR #517): 详情抽屉
+/// 真界面展示指令/交付物/验收标准/不做/变更记录/结论绑定。
+/// 旧卡明示无六字段, 残缺卡明示不完整 (fail-closed 口径),
+/// 转述指令明示来源不冒充主人原话。
+class FleetCardTemplateSection extends StatelessWidget {
+  const FleetCardTemplateSection({super.key, required this.task});
+
+  final FleetTask task;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    Widget head(String s) => Padding(
+          padding: const EdgeInsets.only(top: AppSpacing.sm),
+          child: Text(tr(s), style: theme.textTheme.titleSmall),
+        );
+    String pair(Map<String, dynamic> m, String k) {
+      final String text = '${m['text'] ?? ''}';
+      final String how = '${m[k] ?? ''}';
+      return how.isEmpty ? text : '$text (${tr(k == 'check' ? '怎么验' : '怎么判')}: $how)';
+    }
+
+    if (task.isLegacyCard) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[head('卡模板'), Text(tr('旧卡, 无六字段'))],
+      );
+    }
+    return Column(
+      key: const Key('fleet-card-template'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        head('卡模板'),
+        if (task.isPartialSixField)
+          Text(tr('六字段不完整, 不能验收'),
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(color: theme.colorScheme.error)),
+        head('指令'),
+        Text(task.instructionText),
+        Text(
+          task.instructionKind == 'original'
+              ? trf('主人原话 · 指令 v{0}', <Object?>[task.instructionVersion])
+              : trf('转述自 {0} · 指令 v{1}', <Object?>[
+                  task.instructionSource,
+                  task.instructionVersion,
+                ]),
+          style: theme.textTheme.bodySmall,
+        ),
+        head('交付物'),
+        for (final String d in task.deliverables) Text('· $d'),
+        head('验收标准'),
+        for (final Map<String, dynamic> c in task.acceptanceCriteria)
+          Text('· ${pair(c, 'check')}'),
+        head('不做'),
+        for (final Map<String, dynamic> n in task.nonGoals)
+          Text('· ${pair(n, 'judge')}'),
+        head('变更记录'),
+        if (task.changeLog.isEmpty) Text(tr('无变更')),
+        for (final Map<String, dynamic> c in task.changeLog)
+          Text('· ${c['change'] ?? ''} (${tr('影响')}: ${c['impact'] ?? ''})'),
+        head('结论绑定'),
+        if (task.conclusionVerdict == null)
+          Text(tr('尚无结论'))
+        else
+          Text(trf('{0} · {1} · 指令 v{2}{3}', <Object?>[
+            task.conclusionVerdict ?? '',
+            task.conclusionHead ?? '',
+            task.conclusionVersion ?? '-',
+            task.conclusionStale ? tr(' · 已过期') : '',
+          ])),
+      ],
+    );
+  }
 }
 
 /// 待主人决定 Q 卡: 选项按钮/推荐/不可逆/到期默认倒计时/

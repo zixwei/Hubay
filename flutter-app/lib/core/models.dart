@@ -2499,6 +2499,16 @@ class FleetTask {
     this.conclusionHead,
     this.conclusionVerdict,
     this.conclusionStale = false,
+    this.instructionText = '',
+    this.instructionKind = '',
+    this.instructionSource = '',
+    this.instructionVersion = 1,
+    this.deliverables = const <String>[],
+    this.acceptanceCriteria = const <Map<String, dynamic>>[],
+    this.nonGoals = const <Map<String, dynamic>>[],
+    this.changeLog = const <Map<String, dynamic>>[],
+    this.conclusionBy,
+    this.conclusionVersion,
     this.snapshot = const <String, dynamic>{},
     this.attempts = const <Map<String, dynamic>>[],
     this.events = const <Map<String, dynamic>>[],
@@ -2554,6 +2564,35 @@ class FleetTask {
   final String? conclusionHead;
   final String? conclusionVerdict;
   final bool conclusionStale;
+
+  /// 卡模板六字段 (docs/card-template-spec.md, PR #517): 指令/
+  /// 交付物/验收标准/不做四创建字段 + 变更记录/结论绑定两
+  /// 生命周期字段。后端 task_view 原样下发, 此前模型丢弃,
+  /// 真界面无从展示。坏形状归一为空, 不冒充有内容。
+  final String instructionText;
+  final String instructionKind;
+  final String instructionSource;
+  final int instructionVersion;
+  final List<String> deliverables;
+  final List<Map<String, dynamic>> acceptanceCriteria;
+  final List<Map<String, dynamic>> nonGoals;
+  final List<Map<String, dynamic>> changeLog;
+  final String? conclusionBy;
+  final int? conclusionVersion;
+
+  /// 四创建字段齐全才算六字段卡; 全空是旧卡; 部分有是残缺卡
+  /// (规格第 3 节 fail-closed, 界面明示不冒充完整)。
+  bool get hasSixField =>
+      instructionText.trim().isNotEmpty &&
+      deliverables.isNotEmpty &&
+      acceptanceCriteria.isNotEmpty &&
+      nonGoals.isNotEmpty;
+  bool get isLegacyCard =>
+      instructionText.trim().isEmpty &&
+      deliverables.isEmpty &&
+      acceptanceCriteria.isEmpty &&
+      nonGoals.isEmpty;
+  bool get isPartialSixField => !hasSixField && !isLegacyCard;
   final Map<String, dynamic> snapshot;
   final List<Map<String, dynamic>> attempts;
   final List<Map<String, dynamic>> events;
@@ -2580,6 +2619,7 @@ class FleetTask {
   factory FleetTask.fromJson(Map<String, dynamic> json) {
     final Map<String, dynamic> snapshot = asJsonMap(json['snapshot']);
     final Map<String, dynamic> conclusion = asJsonMap(json['conclusion']);
+    final Map<String, dynamic> instruction = asJsonMap(json['instruction']);
     List<String> strList(Object? v) => v is List
         ? v.whereType<String>().toList()
         : const <String>[];
@@ -2618,6 +2658,18 @@ class FleetTask {
       conclusionHead: readString(conclusion, 'head'),
       conclusionVerdict: readString(conclusion, 'verdict'),
       conclusionStale: readBool(conclusion, 'stale') ?? false,
+      instructionText: readString(instruction, 'text') ?? '',
+      instructionKind: readString(instruction, 'kind') ?? '',
+      instructionSource: readString(instruction, 'source') ?? '',
+      instructionVersion: readInt(json, 'instruction_version') ?? 1,
+      deliverables: strList(json['deliverables'])
+          .where((String x) => x.trim().isNotEmpty)
+          .toList(),
+      acceptanceCriteria: mapList(json['acceptance_criteria']),
+      nonGoals: mapList(json['non_goals']),
+      changeLog: mapList(json['change_log']),
+      conclusionBy: readString(conclusion, 'by'),
+      conclusionVersion: readInt(conclusion, 'instruction_version'),
       snapshot: snapshot,
       attempts: mapList(json['attempts']),
       events: mapList(json['events']),
