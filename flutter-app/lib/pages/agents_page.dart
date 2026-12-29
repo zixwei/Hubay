@@ -586,6 +586,9 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
   // 主人 2026-12-22: 可连接的 agent 默认只留一个入口收起,
   // 点开才看列表, 不全摆开铺在成员列表里。搜索时自动展开命中。
   bool _connectableExpanded = false;
+  // muse 2026-12-29 FAIL 整改: 心跳表折进状态灯悬浮数值条,
+  // 默认收起只占一行, 点击展开心跳行, 不再单独一块占左栏。
+  bool _heartbeatExpanded = false;
 
   /// 全局看板抽屉展开覆盖: null 时宽屏 (>=980) 默认展开, 窄屏默认收起。
   bool? _boardVisibleOverride;
@@ -2034,6 +2037,86 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
   }
 
   /// 可连接的 agent 收起入口加展开列表 (主人 2026-12-22)。
+  /// 心跳悬浮数值条 (muse FAIL 整改 + AMD DeepSeek 建议):
+  /// 状态灯圆点 + 心跳数/超时数一行收起, 点击弹性展开心跳行
+  /// (催办保留); 折进计数行下方, 不再左栏底部单独一块。
+  Widget _heartbeatStatusBar(ThemeData theme) {
+    final List<FleetHeartbeat> beats = _fleet.heartbeats;
+    final int alarms =
+        beats.where((FleetHeartbeat h) => h.overdue || h.status == 'lost').length;
+    final bool alarm = alarms > 0;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md, AppSpacing.xs, AppSpacing.md, 0),
+      child: AnimatedSize(
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutBack,
+        alignment: Alignment.topCenter,
+        child: Container(
+          decoration: BoxDecoration(
+            color: (alarm ? AppColors.statusRed : AppColors.accent)
+                .withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(AppRadius.small),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.45),
+              width: 1,
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              InkWell(
+                key: const Key('heartbeat-status-bar'),
+                borderRadius: BorderRadius.circular(AppRadius.small),
+                onTap: () =>
+                    setState(() => _heartbeatExpanded = !_heartbeatExpanded),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm, vertical: 6),
+                  child: Row(
+                    children: <Widget>[
+                      BreathingDot(
+                          color:
+                              alarm ? AppColors.statusRed : AppColors.statusGreen),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          alarm
+                              ? trf('心跳表 · {0} · 超时 {1}',
+                                  <Object?>[beats.length, alarms])
+                              : trf('心跳表 · {0} · 正常',
+                                  <Object?>[beats.length]),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: alarm ? theme.colorScheme.error : null,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        _heartbeatExpanded
+                            ? Icons.expand_less
+                            : Icons.expand_more,
+                        size: 18,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_heartbeatExpanded)
+                for (final FleetHeartbeat h in beats)
+                  _HeartbeatRow(
+                    heartbeat: h,
+                    onTap: () => _nudgeHeartbeat(h),
+                  ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   List<Widget> _connectableSection(bool compact) {
     final String q = _query.trim().toLowerCase();
     final List<ConnectableAgentDef> matches = connectableAgentCatalog
@@ -2680,6 +2763,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
             ],
           ),
         ),
+        if (_fleet.heartbeats.isNotEmpty) _heartbeatStatusBar(theme),
         if (_fallbackPolling)
           Padding(
             padding: const EdgeInsets.fromLTRB(
@@ -2954,14 +3038,6 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                     // 各自接入指引; 已连接的照常是上面的成员行。
                     // 搜索有命中时自动展开, 不藏搜索结果。
                     ..._connectableSection(compact),
-                    if (_fleet.heartbeats.isNotEmpty) ...<Widget>[
-                      _SectionLabel(tr('心跳表')),
-                      for (final FleetHeartbeat h in _fleet.heartbeats)
-                        _HeartbeatRow(
-                          heartbeat: h,
-                          onTap: () => _nudgeHeartbeat(h),
-                        ),
-                    ],
                     // 空状态里已有添加成员按钮, 底部入口只在有成员时显示。
                     if (_members.isNotEmpty || chats.isNotEmpty)
                       PressScale(
@@ -3136,36 +3212,25 @@ class _MainSlot extends StatelessWidget {
       child: PressScale(
         onTap: onTap,
         onSecondaryTapDown: onSecondaryTapDown,
-        child: MovingBorder(
-          child: Container(
+        // 扁平去嵌套 (muse FAIL 整改 + AMD DeepSeek 建议):
+        // 取消内层卡 (MovingBorder/紫底/描边), 与左栏同一平面,
+        // 选中只留一层淡色调, 不再卡套卡。
+        child: Container(
           key: const Key('main-slot-card'),
           padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+              horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
           decoration: BoxDecoration(
-            color: selected
-                ? AppColors.accentMuted
-                : AppColors.glassFill(context),
-            borderRadius: BorderRadius.circular(AppRadius.md),
-            border: Border.all(
-              color: selected
-                  ? AppColors.accent
-                  : AppColors.glassBorder(context),
-              width: selected ? 1.5 : 1,
+            color: Colors.transparent,
+            border: Border(
+              left: BorderSide(
+                color: selected ? AppColors.accent : Colors.transparent,
+                width: 3,
+              ),
             ),
           ),
           child: Row(
             children: <Widget>[
-              Container(
-                width: 40,
-                height: 40,
-                padding: const EdgeInsets.all(2),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: AppColors.glassFill(context),
-                  border: Border.all(color: AppColors.accent, width: 1.5),
-                ),
-                child: VendorAvatar(vendor: vendor, name: name, size: 34),
-              ),
+              VendorAvatar(vendor: vendor, name: name, size: 38),
               const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: Column(
@@ -3213,7 +3278,6 @@ class _MainSlot extends StatelessWidget {
                 ),
               ),
             ],
-          ),
           ),
         ),
       ),
@@ -3294,16 +3358,11 @@ class _MemberRow extends StatelessWidget {
               vertical: compact ? AppSpacing.xs : AppSpacing.sm),
           decoration: BoxDecoration(
             color: selected
-                ? AppColors.accentMuted
+                ? AppColors.accent.withValues(alpha: 0.10)
                 : unread > 0
                     ? AppColors.accentMuted.withValues(alpha: 0.16)
                     : Colors.transparent,
-            border: selected
-                ? Border.all(
-                    color: AppColors.accent.withValues(alpha: 0.65),
-                    width: 1,
-                  )
-                : null,
+            // 扁平去嵌套: 选中只留淡色调, 不描边成卡。
             borderRadius: BorderRadius.circular(AppRadius.md),
           ),
           child: Row(

@@ -39,7 +39,7 @@ void main() {
     }
   });
 
-  test('#3 液金只给主按钮, 导航/弹窗/Toast 实底', () {
+  test('#3 液金只给主按钮, 导航/Toast 实底, 弹窗液态玻璃 tint', () {
     final Map<ThemeData, Color> surfaces = <ThemeData, Color>{
       AppTheme.light: AppColors.lightSurface,
       AppTheme.dark: AppColors.darkSurface,
@@ -55,17 +55,26 @@ void main() {
             ?.resolve(<WidgetState>{}),
         AppColors.liquidGoldBase,
       );
-      // 导航/弹窗/Toast: surface 实色 (alpha=1), 不是液金。
+      // 导航/Toast: surface 实色 (alpha=1), 不是液金。
       for (final Color? c in <Color?>[
         theme.navigationRailTheme.backgroundColor,
         theme.navigationBarTheme.backgroundColor,
-        theme.dialogTheme.backgroundColor,
         theme.snackBarTheme.backgroundColor,
       ]) {
         expect(c, surface);
         expect(c!.a, 1.0);
         expect(c, isNot(AppColors.liquidGoldBase));
       }
+      // 弹窗 (muse 2026-12-29 FAIL 整改): 液态玻璃半透明 tint,
+      // 不是实底也不是液金; 大圆角 28 + 半透明白边。
+      final Color dialogBg = theme.dialogTheme.backgroundColor!;
+      expect(dialogBg.a, lessThan(1.0));
+      expect(dialogBg.a, greaterThan(0.5));
+      expect(dialogBg, isNot(AppColors.liquidGoldBase));
+      final ContinuousRectangleBorder dialogShape =
+          theme.dialogTheme.shape! as ContinuousRectangleBorder;
+      expect(dialogShape.borderRadius, BorderRadius.circular(AppRadius.glass));
+      expect(dialogShape.side.color.a, greaterThan(0.3));
     });
   });
 
@@ -126,6 +135,17 @@ void main() {
     expect(deco.color, AppColors.lightSurface);
     expect(deco.gradient, isNull);
     expect(deco.border, isNull);
+  });
+
+  testWidgets('整改 LiquidGlassSurface 有 BackdropFilter 模糊', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light,
+      home: const Scaffold(
+        body: LiquidGlassSurface(child: Text('玻璃弹窗')),
+      ),
+    ));
+    expect(find.byType(BackdropFilter), findsOneWidget);
+    expect(find.text('玻璃弹窗'), findsOneWidget);
   });
 
   testWidgets('#3 顶栏导航实底', (tester) async {

@@ -816,7 +816,15 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
                       onTap: () => _openConsensusDetail(p),
                       borderRadius: BorderRadius.circular(AppRadius.small),
                       child: Container(
-                        padding: const EdgeInsets.all(AppSpacing.sm),
+                        // 置顶收高 (muse FAIL 整改 + AMD DeepSeek
+                        // 建议): 置顶固定高 100, 只留置顶标/作者/
+                        // 标题/一行关键内容, 不再高卡空着;
+                        // 全文点开详情看。
+                        height: p.pinned ? 100 : null,
+                        clipBehavior:
+                            p.pinned ? Clip.hardEdge : Clip.none,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.sm, vertical: 6),
                         // 扁平 (#1): 共识行平铺实底, 去描边与半透明
                         // 卡片底; 置顶只留一层淡色调区分, 整行可点不变。
                         decoration: BoxDecoration(
@@ -827,6 +835,7 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
                             Row(
                               children: <Widget>[
@@ -901,6 +910,8 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
                               const SizedBox(height: AppSpacing.xs),
                               Text(
                                 p.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.bodyMedium?.copyWith(
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -910,7 +921,9 @@ class _GlobalBoardPaneState extends ConsumerState<GlobalBoardPane> {
                             SelectableText(
                               p.content,
                               style: theme.textTheme.bodySmall,
-                              maxLines: 6,
+                              // 置顶只留一行关键指标, 非置顶上限
+                              // 3 行, 行高收紧不留大片空白。
+                              maxLines: p.pinned ? 1 : 3,
                             ),
                           ],
                         ),

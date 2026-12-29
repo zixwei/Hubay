@@ -48,13 +48,13 @@ class AppColors {
   // 毛玻璃: 半透明面板 + 1px 浅色边框; 关闭毛玻璃时用 darkSurface 实色。
   static const Color brandNavy = Color(0xFF1C1366);
   static const Color brandPurple = Color(0xFF965CFF);
-  static const Color glassFillDark = Color(0x147C6CFF);
-  static const Color glassBorderDark = Color(0x2E9D8CFF);
+  static const Color glassFillDark = Color(0x337C6CFF);
+  static const Color glassBorderDark = Color(0x66FFFFFF);
   static const Color statusGreen = Color(0xFF22C55E);
   static const Color statusYellow = Color(0xFFFACC15);
   static const Color statusAmber = Color(0xFFF59E0B);
   static const Color statusRed = Color(0xFFEF4444);
-  static const double glassBlurSigma = 18;
+  static const double glassBlurSigma = 24;
   static const Color textPrimaryDark = Color(0xFFF6F7FF);
   static const Color textSecondaryDark = Color(0xFFA7AED6);
   // 日间模式 (主人 2026-12-13 定): 米白主体, 液金主按钮, 青蓝点缀。
@@ -68,8 +68,8 @@ class AppColors {
   static const Color textSecondaryLight = Color(0xFF4F4966);
   static const Color error = Color(0xFFE05B4F);
   // 日间毛玻璃/次要按钮: 米白深一号底 + 深色字, 悬停边框变紫。
-  static const Color glassFillLight = Color(0x1F8B5CFF);
-  static const Color glassBorderLight = Color(0x338B5CFF);
+  static const Color glassFillLight = Color(0x338B5CFF);
+  static const Color glassBorderLight = Color(0x99FFFFFF);
   static const Color secondaryButtonLight = Color(0xFFEFE7D8);
 
   /// 按当前亮度取毛玻璃填充/边框, 各页不再硬编码深色版。
@@ -103,6 +103,10 @@ class AppRadius {
 
   /// 主按钮/卡片/弹窗统一的 continuous 圆角半径。
   static const double continuous = large;
+
+  /// 液态玻璃浮层 (弹窗/悬浮条) 大圆角 (muse FAIL 整改:
+  /// 弹窗圆角变小被点名, 浮层单独放大到 28)。
+  static const double glass = 28;
 
   /// 次按钮/输入框等小件的 continuous 圆角半径。
   static const double continuousSmall = small;
@@ -422,14 +426,20 @@ class AppTheme {
           ),
         ),
       ),
-      // 弹窗实底 + 字更大更粗 (八点 #3/#4): 无台面时信息嵌在
-      // 实底面上, 标题/正文字号字重加大保可读, 不铺液金/玻璃。
+      // 弹窗液态玻璃 (muse 2026-12-29 FAIL 整改): 半透明 tint +
+      // 大圆角 + 1px 半透明白边; 真模糊/折射由 LiquidGlassSurface
+      // 在弹窗本体做 (AlertDialog 无 BackdropFilter 入口),
+      // 主题层先给 tint 底不让弹窗回实底。字更大更粗保可读。
       dialogTheme: DialogThemeData(
-        backgroundColor: surface,
+        backgroundColor: surface.withValues(
+            alpha: brightness == Brightness.dark ? 0.72 : 0.78),
         elevation: 0,
         shape: AppRadius.continuousShape(
-          AppRadius.continuous,
-          side: BorderSide(color: border),
+          AppRadius.glass,
+          side: BorderSide(
+              color: Colors.white
+                  .withValues(alpha: brightness == Brightness.dark ? 0.35 : 0.65),
+              width: 1),
         ),
         titleTextStyle: TextStyle(
           fontFamily: fontFamily,
@@ -570,9 +580,11 @@ class GlassPanel extends StatelessWidget {
             ? LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
+                // tint 加强 (muse FAIL: 折射 tint 不明显):
+                // alpha 约翻倍, 紫->青对角晕染可辨, 正文仍可读。
                 colors: dark
-                    ? const <Color>[Color(0x1F7C6CFF), Color(0x0F38BDF8)]
-                    : const <Color>[Color(0x1FFFFFFF), Color(0x0F8B5CFF)],
+                    ? const <Color>[Color(0x407C6CFF), Color(0x2638BDF8)]
+                    : const <Color>[Color(0x66FFFFFF), Color(0x2E8B5CFF)],
               )
             : null,
       ),
@@ -582,12 +594,122 @@ class GlassPanel extends StatelessWidget {
     return ClipRRect(
       borderRadius: br,
       child: BackdropFilter(
-        filter: ui.ImageFilter.blur(
-          sigmaX: AppColors.glassBlurSigma,
-          sigmaY: AppColors.glassBlurSigma,
-        ),
+        filter: liquidGlassFilter(),
         child: box,
       ),
+    );
+  }
+}
+
+/// 液态玻璃滤镜: blur + saturate 复合 (Qwen/AMD 建议:
+/// 半透明 + blur saturate + 折射)。saturate 用色彩矩阵提饱和,
+/// 让透过玻璃的背景色更鲜活, 折射感来自边缘高光渐变 (见下)。
+ui.ImageFilter liquidGlassFilter({double sigma = AppColors.glassBlurSigma}) {
+  const double sat = 1.6;
+  const double lr = 0.2126, lg = 0.7152, lb = 0.0722;
+  return ui.ImageFilter.compose(
+    outer: const ui.ColorFilter.matrix(<double>[
+      lr + (1 - lr) * sat, lg - lg * sat, lb - lb * sat, 0, 0,
+      lr - lr * sat, lg + (1 - lg) * sat, lb - lb * sat, 0, 0,
+      lr - lr * sat, lg - lg * sat, lb + (1 - lb) * sat, 0, 0,
+      0, 0, 0, 1, 0,
+    ]),
+    inner: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+  );
+}
+
+/// 液态玻璃浮层面 (muse 2026-12-29 FAIL 整改, 弹窗本体用):
+/// 半透明 tint 渐变 + BackdropFilter blur/saturate + 1px 半透明
+/// 白边 + 折射渐变边 (外圈白->紫->青) + 顶部内高光 + 柔影 +
+/// 大圆角。关毛玻璃开关时退实底, 不强行透明。
+class LiquidGlassSurface extends StatelessWidget {
+  const LiquidGlassSurface({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(24),
+    this.radius = AppRadius.glass,
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool glass = GlassScope.of(context).glass;
+    final bool dark = Theme.of(context).brightness == Brightness.dark;
+    final BorderRadius br = BorderRadius.circular(radius);
+    final Widget inner = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: br,
+        border: Border.all(
+          color: Colors.white.withValues(alpha: dark ? 0.35 : 0.65),
+          width: 1,
+        ),
+        gradient: glass
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: dark
+                    ? const <Color>[Color(0xB31A2140), Color(0x8C2A1E5C)]
+                    : const <Color>[Color(0xD9FFFDF7), Color(0xB3E9E2FF)],
+              )
+            : null,
+        color: glass
+            ? null
+            : (dark ? AppColors.darkSurface : AppColors.lightSurface),
+        boxShadow: const <BoxShadow>[
+          BoxShadow(
+              color: Color(0x335B4DFF), blurRadius: 36, offset: Offset(0, 14)),
+          BoxShadow(
+              color: Color(0x1A000000), blurRadius: 12, offset: Offset(0, 4)),
+        ],
+      ),
+      child: Stack(
+        children: <Widget>[
+          // 顶部内高光: 玻璃上沿一道白光, 折射/厚度感来源。
+          Positioned(
+            left: radius * 0.6,
+            right: radius * 0.6,
+            top: 1,
+            height: 1.5,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: <Color>[
+                    Colors.white.withValues(alpha: 0),
+                    Colors.white.withValues(alpha: dark ? 0.55 : 0.9),
+                    Colors.white.withValues(alpha: 0),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Padding(padding: padding, child: child),
+        ],
+      ),
+    );
+    // 折射渐变边: 外圈 1px 白->紫->青渐变包住玻璃面。
+    final Widget edged = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius + 1),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[
+            Colors.white.withValues(alpha: dark ? 0.6 : 0.95),
+            AppColors.accent.withValues(alpha: 0.45),
+            AppColors.accentCyan.withValues(alpha: 0.35),
+            Colors.white.withValues(alpha: dark ? 0.25 : 0.5),
+          ],
+        ),
+      ),
+      child: Padding(padding: const EdgeInsets.all(1), child: inner),
+    );
+    if (!glass) return edged;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius + 1),
+      child: BackdropFilter(filter: liquidGlassFilter(), child: edged),
     );
   }
 }
