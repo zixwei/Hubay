@@ -507,6 +507,7 @@ COOKIE_WRITE_MATRIX = frozenset({
     ("POST", "/fleet/tasks/{task_id}/handoff"),
     ("POST", "/fleet/tasks/{task_id}/return-expired"),
     ("POST", "/fleet/tasks/{task_id}/review"),
+    ("POST", "/fleet/tasks/{task_id}/reviewer"),
     ("POST", "/fleet/tasks/{task_id}/transition"),
     ("POST", "/github/locks"),
     ("POST", "/github/locks/{lock_id}/release"),

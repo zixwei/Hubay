@@ -60,6 +60,10 @@ class FleetNotFound(Exception):
     """Unknown task / question / card in this tenant (HTTP 404)."""
 
 
+class FleetForbidden(Exception):
+    """Caller may not perform this fleet action (HTTP 403)."""
+
+
 def _utc_now():
     return datetime.now(timezone.utc)
 
@@ -483,6 +487,40 @@ def set_category(tenant_id, auth, task_id, category):
     if lead and role == lead:
         role = LEAD_ROLE
     return mutate(tenant_id, lambda b: b.set_category(task_id, role, category),
+                  acting_agent_id=auth.get("agent_id"))
+
+
+def set_reviewer(tenant_id, auth, task_id, reviewer):
+    """落 reviewer endpoint service (qa-s18): tenant/user, dispatcher
+    or the tenant lead agent may name the acceptor of an in_review
+    card. Unknown task/reviewer -> 404, unauthorized caller -> 403,
+    wrong status / executor-as-reviewer -> FleetError (409). The
+    reviewer must exist: the user principal or an Active same-tenant
+    agent row (creation-time reviewer strings were never validated,
+    which is how reviewer=null cards deadlocked)."""
+    reviewer = (reviewer or "").strip().lower()
+    board = read_board(tenant_id)
+    t = board.tasks.get(task_id)
+    if t is None:
+        raise FleetNotFound(f"unknown task {task_id}")
+    role = role_of(auth)
+    lead = lead_agent_for(tenant_id)
+    if lead and role == lead:
+        role = LEAD_ROLE
+    if role not in {(t.dispatcher or "").strip().lower() or None,
+                    LEAD_ROLE, USER_ROLE}:
+        raise FleetForbidden(
+            f"only the dispatcher ({t.dispatcher}), lead or user "
+            f"may set the reviewer of {task_id}")
+    if reviewer != USER_ROLE:
+        row = db.get_agent(reviewer, tenant_id=tenant_id)
+        if row is None:
+            raise FleetNotFound(f"unknown reviewer {reviewer}")
+        if row["status"] != "Active":
+            raise FleetError(
+                f"reviewer {reviewer} is {row['status']}, not Active")
+    return mutate(tenant_id,
+                  lambda b: b.set_reviewer(task_id, role, reviewer),
                   acting_agent_id=auth.get("agent_id"))
 
 

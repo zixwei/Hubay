@@ -590,3 +590,83 @@ def test_b2_lead_agent_remarks_card_dispatched_by_another(client):
     assert ok.status_code == 200, ok.text
     assert ok.json()["category"] == "payment"
     assert _task(_board(client), "T-060")["category"] == "payment"
+
+
+# ------------------------------------------------------- reviewer endpoint
+
+def _delivered(client, task_id, headers=CODER, **extra):
+    r = client.post("/fleet/tasks", json={"task_id": task_id, "title": "t", **extra},
+                    headers=extra.pop("creator", ADMIN) if "creator" in extra else ADMIN)
+    assert r.status_code == 200, r.text
+    a = _claim(client, task_id, headers).json()["attempt_id"]
+    d = client.post(_att(a, "deliver"), json={"output_ref": "out"}, headers=headers)
+    assert d.json()["in_review"] is True, d.text
+    return a
+
+
+def test_reviewer_qa_s18_null_reviewer_deadlock_fixed(client):
+    """qa-s18: in_review + reviewer=null -> accept 409 for the named
+    acceptor and no endpoint to land a reviewer. Tenant lands one,
+    idempotently, then that reviewer can accept."""
+    _delivered(client, "T-070")
+    assert _task(_board(client), "T-070")["reviewer"] is None
+    assert client.post("/fleet/tasks/T-070/review", json={"accept": True},
+                       headers=RESEARCHER).status_code == 409
+    ok = client.post("/fleet/tasks/T-070/reviewer",
+                     json={"reviewer": "researcher"}, headers=ADMIN)
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["reviewer"] == "researcher"
+    again = client.post("/fleet/tasks/T-070/reviewer",
+                        json={"reviewer": "researcher"}, headers=ADMIN)
+    assert again.status_code == 200 and again.json()["reviewer"] == "researcher"
+    done = client.post("/fleet/tasks/T-070/review", json={"accept": True},
+                       headers=RESEARCHER)
+    assert done.status_code == 200 and done.json()["status"] == "done", done.text
+
+
+def test_reviewer_dispatcher_and_lead_may_set(client):
+    r = client.post("/fleet/tasks", json={"task_id": "T-071", "title": "t"},
+                    headers=CODER)  # dispatcher = coder
+    assert r.status_code == 200, r.text
+    a = _claim(client, "T-071", RESEARCHER).json()["attempt_id"]
+    client.post(_att(a, "deliver"), json={"output_ref": "out"}, headers=RESEARCHER)
+    ok = client.post("/fleet/tasks/T-071/reviewer",
+                     json={"reviewer": "lead-agent"}, headers=CODER)
+    assert ok.status_code == 200 and ok.json()["reviewer"] == "lead-agent", ok.text
+    ok = client.post("/fleet/tasks/T-071/reviewer",
+                     json={"reviewer": "coder"}, headers=LEAD)
+    assert ok.status_code == 200 and ok.json()["reviewer"] == "coder", ok.text
+
+
+def test_reviewer_unauthorized_caller_403(client):
+    _delivered(client, "T-072")  # dispatcher=user, executor=coder
+    denied = client.post("/fleet/tasks/T-072/reviewer",
+                         json={"reviewer": "researcher"}, headers=CODER)
+    assert denied.status_code == 403, denied.text
+    assert _task(_board(client), "T-072")["reviewer"] is None
+
+
+def test_reviewer_executor_may_not_be_reviewer_409(client):
+    _delivered(client, "T-073")
+    r = client.post("/fleet/tasks/T-073/reviewer",
+                    json={"reviewer": "coder"}, headers=ADMIN)
+    assert r.status_code == 409, r.text
+    assert _task(_board(client), "T-073")["reviewer"] is None
+
+
+def test_reviewer_unknown_task_and_reviewer_404(client):
+    _delivered(client, "T-074")
+    assert client.post("/fleet/tasks/T-404/reviewer",
+                       json={"reviewer": "researcher"},
+                       headers=ADMIN).status_code == 404
+    assert client.post("/fleet/tasks/T-074/reviewer",
+                       json={"reviewer": "no-such-agent"},
+                       headers=ADMIN).status_code == 404
+
+
+def test_reviewer_wrong_status_409(client):
+    _add(client, "T-075")  # open, not in_review
+    r = client.post("/fleet/tasks/T-075/reviewer",
+                    json={"reviewer": "researcher"}, headers=ADMIN)
+    assert r.status_code == 409, r.text
+    assert _task(_board(client), "T-075")["reviewer"] is None
