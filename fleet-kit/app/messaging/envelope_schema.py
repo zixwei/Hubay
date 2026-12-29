@@ -61,8 +61,9 @@ STOCK_REQUIRED = (
 EVENT_TYPES = frozenset({
     "agent.reordered", "agent.status.changed", "agent.updated",
     "approval.decided", "approval.requested", "artifact.completed",
-    "budget.limit.changed", "connector.registered",
-    "connector.status.changed", "delivery.retry",
+    "budget.limit.changed", "connector.deleted",
+    "connector.registered", "connector.status.changed",
+    "connector.tested", "connector.updated", "delivery.retry",
     "fleet.decision_needed", "fleet.wake", "group.collab.created",
     "group.context.updated", "group.created", "group.member.added",
     "group.member.removed", "group.message", "project.reordered",
@@ -74,7 +75,8 @@ EVENT_TYPES = frozenset({
     "ack", "delivery_escalated", "delivery_replied",
     "delivery_reply_corrected", "delivery_retry",
     "delivery_undelivered", "dispatched", "github_event",
-    "message", "reply", "returned", "task_handoff_saved",
+    "message", "reassigned", "reply", "returned",
+    "task_handoff_saved",
     "wake_downgraded",
 })
 # Clause constants shared with the JSON schema (B5 sync test).
@@ -104,6 +106,8 @@ _SECRET_PARTS = frozenset({
 _SECRET_COMPOUNDS = frozenset({
     "apikey", "accesskey", "privatekey", "clientsecret",
     "accesstoken", "refreshtoken", "sessiontoken",
+    # Caddy-log lesson: agent/connect credentials by name.
+    "agentkey", "connectcode", "connectkey", "authcode",
 })
 _SCAN_MAX_NODES = 20000
 _SCAN_MAX_DEPTH = 100

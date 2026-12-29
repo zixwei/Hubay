@@ -438,6 +438,9 @@ app.add_middleware(traffic_service.TrafficMiddleware)
 app.add_middleware(metrics_service.MetricsMiddleware,
                    route_template=traffic_service.route_template)
 app.add_middleware(_HubGZipMiddleware, minimum_size=256)
+# Request context outermost: request_id/traceparent contextvars
+# cover every inner middleware/handler log line (design 3.2/3.3).
+app.add_middleware(metrics_service.RequestContextMiddleware)
 
 
 # These routes mint or authorize credentials. Emergency stop denies them
@@ -927,6 +930,7 @@ def _probe_tick():
         metrics_service.REGISTRY.set_gauge(
             "hub_events_unknown_schema_version_total",
             events_service.unknown_version_skipped_count())
+        metrics_service.sync_envelope_counters()
         stale = status.get("last_poll_age_seconds")
         if pending > 1000:
             probes.report("outbox", "degraded",
@@ -8160,6 +8164,7 @@ def ops_metrics(format: str = Query("prometheus"),
     """#yahj8m O1: operator metrics, dual format (wuse PASS).
     Label whitelist enforced in registry; no tenant/agent/task
     labels. Rendering reads process memory only, no DB query."""
+    metrics_service.sync_envelope_counters()
     if format == "json":
         snap = metrics_service.REGISTRY.snapshot()
         snap["checks"] = metrics_service.PROBES.snapshot()
