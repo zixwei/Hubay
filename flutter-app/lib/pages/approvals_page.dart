@@ -13,7 +13,7 @@ import '../core/event_stream.dart';
 import '../core/event_stream_fallback.dart';
 import '../core/models.dart';
 import '../core/tunnel.dart';
-import 'agents_page.dart' show kSeedAgentIds;
+import '../core/seed_agents.dart' show kSeedAgentIds;
 import '../theme/app_theme.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/content_column.dart';

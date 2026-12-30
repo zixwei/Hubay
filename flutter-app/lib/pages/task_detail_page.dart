@@ -15,7 +15,7 @@ import '../core/vendor_logos.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/chat_bubble_row.dart';
-import 'agents_page.dart' show kSeedAgentIds;
+import '../core/seed_agents.dart' show kSeedAgentIds;
 import 'audit_page.dart';
 import '../core/l10n.dart';
 import '../core/time_format.dart';

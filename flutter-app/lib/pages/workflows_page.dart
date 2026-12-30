@@ -13,7 +13,7 @@ import '../core/vendor_logos.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/content_column.dart';
-import 'agents_page.dart' show isDisplayMember;
+import '../core/seed_agents.dart' show isDisplayMember;
 import 'task_detail_page.dart';
 import '../core/l10n.dart';
 

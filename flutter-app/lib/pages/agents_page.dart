@@ -21,6 +21,7 @@ import '../core/event_stream_fallback.dart';
 import '../core/load_coalescer.dart';
 import '../core/models.dart';
 import '../core/quota_display.dart';
+import '../core/seed_agents.dart';
 import '../core/subscription_status.dart';
 import '../core/tunnel.dart';
 import '../core/upload_helpers.dart';
@@ -39,6 +40,7 @@ import '../core/l10n.dart';
 import '../core/time_format.dart';
 
 export '../core/agent_state.dart';
+export '../core/seed_agents.dart';
 
 /// 状态灯 (主人 2026-12-21 定): 空闲绿, 运行中黄, 离线红;
 /// 等批准保持橙, 与运行中黄区分。
@@ -59,18 +61,6 @@ Color agentStateColor(AgentState s) {
 
 /// 负载上限 (§4.3: 进行中任务数 / 上限 5)。
 const int kAgentLoadLimit = 5;
-
-/// 内嵌 Hub 预置的系统/演示种子 (fleet-kit/start_hub.py DEMO_AGENTS):
-/// console 是客户端的系统发送者, orchestrator/worker 是 demo 键对应的
-/// 占位行。它们不是用户连接的成员, 不进成员列表、不计数、不占主聊
-/// 槽位。Hub 侧预置保留 (冒烟与建任务流程依赖), 只在 UI 层隐藏;
-/// 已装用户数据库里的旧种子行也一并藏掉。注意不能按 is_demo 过滤:
-/// is_demo 标的是整个 demo-tenant, 用户自己添加的成员也在该租户。
-const Set<String> kSeedAgentIds = <String>{
-  'console',
-  'orchestrator',
-  'worker',
-};
 
 /// 连接弹窗整条操作 (读安全存储 + 请求 Hub + 写本机记录) 的总超时。
 /// Dio 的连接/接收超时只管网络一段: 安全存储读/写挂住时请求根本没
@@ -95,9 +85,6 @@ bool connectWaitConfirmed(Agent? agent, DateTime codeGeneratedAt) {
   if (seen == null) return false;
   return !seen.isBefore(codeGeneratedAt);
 }
-
-/// 是否作为真实成员展示。
-bool isDisplayMember(Agent agent) => !kSeedAgentIds.contains(agent.agentId);
 
 /// 1:1 对话只认双方: 参与者集恰为 {console, 对方} 的任务才是单聊。
 /// 服务端下发 participant_agent_ids; 旧 Hub 无此字段时退 creator 代理
