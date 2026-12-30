@@ -311,6 +311,7 @@
  "POST /oauth/{provider}/secret-switch",
  "POST /oauth/{provider}/start",
  "POST /ops/backup",
+ "POST /ops/backup/b2-restore-check",
  "POST /plugins/install",
  "POST /plugins/{plugin_id}/disable",
  "POST /plugins/{plugin_id}/enable",

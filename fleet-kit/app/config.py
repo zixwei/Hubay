@@ -10,6 +10,15 @@ DATABASE_PATH = DATABASE_URL.removeprefix("sqlite:///")
 # directory beside the database file. The endpoint never takes a
 # caller-supplied path.
 BACKUP_DIR = os.environ.get("AI_FLEET_BACKUP_DIR", "")
+# Offsite B2 hook (app/backup_b2.py). Key material is env/vault only,
+# never committed or logged; unset = hook disabled.
+B2_KEY_ID = os.environ.get("AI_FLEET_B2_KEY_ID", "")
+B2_APPLICATION_KEY = os.environ.get("AI_FLEET_B2_APPLICATION_KEY", "")
+B2_BUCKET = os.environ.get("AI_FLEET_B2_BUCKET", "hubay-backup")
+B2_ENDPOINT = os.environ.get(
+    "AI_FLEET_B2_ENDPOINT", "https://s3.us-east-005.backblazeb2.com")
+B2_REGION = os.environ.get("AI_FLEET_B2_REGION", "us-east-005")
+B2_PREFIX = os.environ.get("AI_FLEET_B2_PREFIX", "hub")
 # Single tenant key (used only when AI_FLEET_TENANT_API_KEYS is unset). Like
 # every key setting it holds the key's HASH ("sha256:<64 hex>" or
 # "hmac-sha256:<64 hex>", see app/identity/keyhash.py), never the key.

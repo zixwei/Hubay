@@ -150,6 +150,16 @@ def create_backup(src_path, dest_path, *, now=None) -> dict:
     if not result["ok"]:
         raise RuntimeError(
             f"backup failed verification: {result['failures']}")
+    # Offsite B2 hook: upload verified backup+manifest when configured;
+    # failure is reported in the manifest, never silently swallowed,
+    # and does not invalidate the local backup.
+    try:
+        from app import backup_b2
+        if backup_b2.configured():
+            manifest["offsite"] = backup_b2.upload_backup(dest_path)
+    except Exception as exc:
+        manifest["offsite"] = {"ok": False,
+                               "error": exc.__class__.__name__}
     return manifest
 
 
