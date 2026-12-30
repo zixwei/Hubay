@@ -751,6 +751,7 @@ from app.routers import inbox as _inbox_router
 from app.routers import needs_you as _needs_you_router
 from app.routers import plugins as _plugins_router
 from app.routers import push_tokens as _push_tokens_router
+from app.routers import search as _search_router
 from app.routers import audit_s3_connectors as _s3c
 from app.routers import audit_s3_perms as _s3p
 from app.routers import audit_s3_secrets as _s3s
@@ -762,6 +763,7 @@ app.include_router(_inbox_router.router)
 app.include_router(_needs_you_router.router)
 app.include_router(_dispatch_score_router.router)
 app.include_router(_entitlement_router.router)
+app.include_router(_search_router.router)
 app.include_router(_adapters_router.router)
 app.include_router(_plugins_router.router)
 app.include_router(_push_tokens_router.router)
@@ -5318,30 +5320,6 @@ def correct_reply_state(delivery_id: str, body: ReplyStateIn,
                   "principal": audit.principal(auth)})
     return {"changed": changed,
             "delivery": room_ops_service.with_send_state(updated)}
-
-
-@app.get("/search")
-def global_search(q: str = Query(default="", max_length=200),
-                  types: str | None = Query(default=None),
-                  limit: int = Query(default=search_service.DEFAULT_LIMIT,
-                                     ge=1, le=search_service.MAX_LIMIT),
-                  auth=Depends(require_api_key)):
-    """Global search over tasks (title + body), task messages,
-    group-chat messages and shared files by display name (type=file).
-    A tenant key searches its whole tenant; an agent key only tasks it
-    participates in and group chats it is a current member of, while
-    files mirror GET /files (plain tenant files for both keys, project
-    materials only for current members / the tenant key) -- the
-    same isolation as the read routes, so a hit can never leak a title
-    or snippet the caller could not open. Blank q returns no results;
-    unknown types are a 400."""
-    try:
-        return search_service.global_search(
-            auth["tenant_id"], auth.get("agent_id"), q,
-            types=types, limit=limit,
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.post("/tasks/{task_id}/approvals")

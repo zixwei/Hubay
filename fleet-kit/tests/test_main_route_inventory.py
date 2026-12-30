@@ -36,10 +36,10 @@ MAIN_PY = os.path.join(FLEET_KIT, "app", "main.py")
 
 # fd277d3 actuals 9192/261; csp-report move-only -> 9171/260;
 # needs-you move-only -> 9167/259; admin move-only -> 9157/258;
-# entitlement move-only -> 9139/257.
+# entitlement move-only -> 9139/257; search move-only -> 9117/256.
 # Lower in split PRs; never raise.
-MAIN_PY_LINE_CEILING = 9139
-MAIN_PY_ROUTE_CEILING = 257
+MAIN_PY_LINE_CEILING = 9117
+MAIN_PY_ROUTE_CEILING = 256
 
 _COLLECT = (
     "import json;"
