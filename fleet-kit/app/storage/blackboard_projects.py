@@ -3,7 +3,10 @@
 Moved verbatim from app/storage/__init__.py; names re-exported there so
 callers/tests using storage.<name> are unchanged. connect/build_envelope/
 insert_hub_event stay in the package __init__ and are resolved lazily so
-monkeypatching storage.<name> still takes effect.
+monkeypatching storage.<name> still takes effect. Internal callers likewise
+resolve _insert_blackboard_event through the package (see
+_emit_blackboard_event) so monkeypatching storage._insert_blackboard_event
+still intercepts.
 """
 import json
 import sqlite3
@@ -24,6 +27,14 @@ def build_envelope(*args, **kwargs):
 def insert_hub_event(*args, **kwargs):
     from app.storage import insert_hub_event as _insert_hub_event
     return _insert_hub_event(*args, **kwargs)
+
+
+def _emit_blackboard_event(conn, post, event_type):
+    # Resolve through the package so tests monkeypatching
+    # storage._insert_blackboard_event still intercept (move-only split
+    # must not change the patch surface).
+    from app.storage import _insert_blackboard_event as _emit
+    return _emit(conn, post, event_type)
 
 
 # --- Classroom Blackboard --------------------------------------------------
@@ -215,7 +226,7 @@ def insert_blackboard_post(
         # lands the post and its blackboard.posted outbox row together,
         # so SSE/replay can never miss a committed post (or see an
         # event for a post that rolled back).
-        _insert_blackboard_event(conn, post, "blackboard.posted")
+        _emit_blackboard_event(conn, post, "blackboard.posted")
         conn.commit()
     return post, True
 
@@ -276,7 +287,7 @@ def set_blackboard_pinned(tenant_id: str, post_id: str, pinned: bool) -> dict | 
         post = _blackboard_row_to_dict(row)
         if cur.rowcount == 0:
             return post
-        _insert_blackboard_event(
+        _emit_blackboard_event(
             conn, post,
             "blackboard.pinned" if pinned else "blackboard.unpinned",
         )
@@ -308,7 +319,7 @@ def update_blackboard_post(tenant_id: str, post_id: str,
             (tenant_id, post_id),
         ).fetchone()
         post = _blackboard_row_to_dict(row)
-        _insert_blackboard_event(conn, post, "blackboard.updated")
+        _emit_blackboard_event(conn, post, "blackboard.updated")
         conn.commit()
     return post
 
@@ -331,7 +342,7 @@ def delete_blackboard_post(tenant_id: str, post_id: str) -> dict | None:
             "WHERE tenant_id = ? AND post_id = ?",
             (tenant_id, post_id),
         )
-        _insert_blackboard_event(conn, post, "blackboard.deleted")
+        _emit_blackboard_event(conn, post, "blackboard.deleted")
         conn.commit()
     return post
 
