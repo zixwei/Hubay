@@ -436,7 +436,8 @@ if bad:
     print(f"hub_update: 备份包含非法条目 (链接/特殊文件/越界路径, "
           f"目标内容不在包里): {bad}", file=sys.stderr)
     sys.exit(1)
-for key_name in ("data/secret-master.key",
+for key_name in ("data/keys/secret-master.key",
+                 "data/secret-master.key",
                  "external/secret-master.key"):
     key_member = by_name.get(key_name)
     if key_member is not None and (

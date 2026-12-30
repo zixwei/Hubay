@@ -154,7 +154,7 @@ curl http://127.0.0.1:8000/health
 | `AI_FLEET_PORT` | 监听端口，默认 `8000` |
 | `AI_FLEET_TENANT_API_KEYS` | 租户密钥哈希 JSON，必填 |
 | `AI_FLEET_AGENT_API_KEYS` | Agent 密钥哈希 JSON，必填 |
-| `AI_FLEET_SECRET_MASTER_KEY` | 密钥库主密钥 (base64url 32 字节)，可选；空 = 用 `/data/secret-master.key` |
+| `AI_FLEET_SECRET_MASTER_KEY` | 密钥库主密钥 (base64url 32 字节)，可选；空 = 用 `/data/keys/secret-master.key` (旧版 `/data/secret-master.key` 只读兼容, 两处不同则 fail closed) |
 | `AI_FLEET_SECRET_MASTER_KEY_FILE` | 主密钥文件路径 (容器内)，可选；须自己挂载该文件 |
 | `AI_FLEET_SECRET_MASTER_KEYS_OLD` | 轮换期旧主密钥 (逗号分隔，只解密)，可选。代码读复数名；单数 `AI_FLEET_SECRET_MASTER_KEY_OLD` 也透传但代码不读 |
 | `AI_FLEET_FILES_DIR` | 共享文件目录，可选；空 = `/data/shared-files`。指到 `/data` 外须自己挂卷 |

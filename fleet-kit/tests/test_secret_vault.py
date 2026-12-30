@@ -158,7 +158,7 @@ def test_no_plaintext_in_database_or_audit(client, fresh_db):
 
 def test_master_key_file_generated_0600(client, fresh_db):
     _put(client)
-    key_file = fresh_db.parent / "secret-master.key"
+    key_file = fresh_db.parent / "keys" / "secret-master.key"
     assert key_file.exists()
     if os.name == "posix":
         assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
@@ -245,7 +245,9 @@ def test_master_key_rotation(client, monkeypatch):
     assert client.get("/agent/secrets/demo-api-key",
                       headers=XUSE).json()["value"] == FAKE
     r = client.post("/secrets/rotate", headers=CURRENT)
-    assert r.status_code == 200 and r.json() == {"rotated": 1, "failed": []}
+    assert r.status_code == 200 and r.json() == {
+        "rotated": 1, "failed": [],
+        "old_kid_before": 0, "old_kid_after": 0}
     # After rotation the old key is no longer needed.
     monkeypatch.delenv("AI_FLEET_SECRET_MASTER_KEYS_OLD")
     assert client.get("/agent/secrets/demo-api-key",
@@ -819,3 +821,344 @@ def test_rename_secret_refusals_change_nothing(client):
     assert names == ["old-key", "taken-key"]
     got = client.get("/agent/secrets/old-key", headers=XUSE)
     assert got.status_code == 200 and got.json()["value"] == FAKE
+
+
+# --- Key-per-tenant (muse定版 2026-12-29): HKDF(root, tenant),
+# kid f"{tenant}:v1", dual-read old kid, old-kid scan = 0,
+# root key directory separate from the DB directory. ---
+
+def _kid_rows(fresh_db):
+    conn = sqlite3.connect(str(fresh_db))
+    try:
+        return conn.execute(
+            "SELECT tenant_id, name, key_id FROM secrets"
+            " ORDER BY tenant_id, name").fetchall()
+    finally:
+        conn.close()
+
+
+def _insert_old_kid_row(tenant_id, name, value, agent_ids=()):
+    """A pre-migration row: raw root key, fingerprint kid."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    from app import secret_vault, storage as db
+    from app.messaging import now_iso
+
+    root = secret_vault.current_master_key()
+    nonce = os.urandom(12)
+    ciphertext = AESGCM(root).encrypt(
+        nonce, value.encode(), f"{tenant_id}\x00{name}".encode())
+    db.upsert_secret(
+        tenant_id, name,
+        base64.urlsafe_b64encode(nonce).decode(),
+        base64.urlsafe_b64encode(ciphertext).decode(),
+        secret_vault.key_id(root), now_iso(),
+        agent_ids=list(agent_ids))
+
+
+def test_new_writes_use_tenant_kid(client, fresh_db):
+    _put(client)
+    _put(client, value="fake-tenant-b-value", agent_ids=(), headers=TENANT_B)
+    assert _kid_rows(fresh_db) == [
+        ("tenant-a", "demo-api-key", "tenant-a:v1"),
+        ("tenant-b", "demo-api-key", "tenant-b:v1"),
+    ]
+
+
+def test_cross_tenant_decrypt_fails(client, fresh_db):
+    _put(client)
+    _put(client, value="fake-tenant-b-value", agent_ids=(), headers=TENANT_B)
+    from app import secret_vault
+
+    # Tenant B's derived key cannot open tenant A's row, and a row
+    # copied across tenants (kid + ciphertext) still fails: the kid
+    # names tenant-a but derivation/AAD bind tenant-b.
+    conn = sqlite3.connect(str(fresh_db))
+    nonce, ciphertext, kid = conn.execute(
+        "SELECT nonce, ciphertext, key_id FROM secrets"
+        " WHERE tenant_id='tenant-a'").fetchone()
+    conn.execute(
+        "UPDATE secrets SET nonce=?, ciphertext=?, key_id=?"
+        " WHERE tenant_id='tenant-b'", (nonce, ciphertext, kid))
+    conn.commit()
+    conn.close()
+    from app import storage as db
+
+    row_b = db.get_secret("tenant-b", "demo-api-key")
+    with pytest.raises(secret_vault.VaultError):
+        secret_vault._decrypt(
+            [secret_vault.current_master_key()],
+            "tenant-b", "demo-api-key", row_b)
+    # Tenant A still reads its own row.
+    got = client.get("/agent/secrets/demo-api-key", headers=XUSE)
+    assert got.json()["value"] == FAKE
+
+
+def test_old_kid_dual_read_then_zero(client, fresh_db):
+    _insert_old_kid_row("tenant-a", "legacy-key", FAKE, agent_ids=("xuse",))
+    _insert_old_kid_row("tenant-b", "legacy-key", "fake-tenant-b-value")
+    from app import secret_vault
+
+    # Dual-read: old-kid rows decrypt before any migration.
+    got = client.get("/agent/secrets/legacy-key", headers=XUSE)
+    assert got.status_code == 200 and got.json()["value"] == FAKE
+    assert secret_vault.old_kid_count() == 2
+    result = secret_vault.reencrypt_old_kids()
+    assert result["old_kid_before"] == 2
+    assert result["old_kid_after"] == 0
+    assert result["failed"] == []
+    assert secret_vault.old_kid_count() == 0
+    assert _kid_rows(fresh_db) == [
+        ("tenant-a", "legacy-key", "tenant-a:v1"),
+        ("tenant-b", "legacy-key", "tenant-b:v1"),
+    ]
+    got = client.get("/agent/secrets/legacy-key", headers=XUSE)
+    assert got.json()["value"] == FAKE
+
+
+def test_old_kid_zero(client, fresh_db):
+    _put(client)
+    from app import secret_vault
+
+    assert secret_vault.old_kid_count() == 0
+    _insert_old_kid_row("tenant-a", "legacy-key", FAKE)
+    assert secret_vault.old_kid_count() == 1
+    r = client.post("/secrets/rotate", headers=CURRENT)
+    assert r.status_code == 200 and r.json()["failed"] == []
+    assert secret_vault.old_kid_count() == 0
+
+
+def test_key_db_separate(client, fresh_db):
+    _put(client)
+    from app import secret_vault
+
+    key_path = secret_vault._master_key_path()
+    assert key_path.parent != Path(fresh_db).parent
+    assert key_path.is_file()
+    if os.name == "posix":
+        assert stat.S_IMODE(key_path.stat().st_mode) == 0o600
+        assert stat.S_IMODE(key_path.parent.stat().st_mode) == 0o700
+
+
+def test_grant_403(client):
+    _put(client, agent_ids=("xuse",))
+    # Ungranted agent and cross-tenant agent both 403, no oracle.
+    assert client.get("/agent/secrets/demo-api-key",
+                      headers=MUSE).status_code == 403
+    assert client.get("/agent/secrets/demo-api-key",
+                      headers=TENANT_B).status_code in (401, 403)
+    assert client.get("/agent/secrets/demo-api-key",
+                      headers=XUSE).status_code == 200
+
+
+# --- wuse #535 FAIL rework: kid verified, migration wired,
+# key precedence fail-closed, keys/ dir perms. ---
+
+def _set_kid(fresh_db, tenant_id, name, kid):
+    conn = sqlite3.connect(str(fresh_db))
+    conn.execute(
+        "UPDATE secrets SET key_id=? WHERE tenant_id=? AND name=?",
+        (kid, tenant_id, name))
+    conn.commit()
+    conn.close()
+
+
+@pytest.mark.parametrize("bad_kid", [
+    "tenant-a:v2", "tenant-a:v01", "tenant-a:v0", "tenant-b:v1",
+    "Tenant-A:v1", " tenant-a:v1", "tenant-a:v1 ", "tenant-a",
+    "garbage", "", "0" * 16,
+])
+def test_tenant_row_kid_tamper_fails_closed(client, fresh_db, bad_kid):
+    _put(client)
+    from app import secret_vault, storage as db
+
+    _set_kid(fresh_db, "tenant-a", "demo-api-key", bad_kid)
+    row = db.get_secret("tenant-a", "demo-api-key")
+    with pytest.raises(secret_vault.VaultError):
+        secret_vault._decrypt(
+            [secret_vault.current_master_key()],
+            "tenant-a", "demo-api-key", row)
+    # Legit kid restored: baseline still decrypts.
+    _set_kid(fresh_db, "tenant-a", "demo-api-key", "tenant-a:v1")
+    row = db.get_secret("tenant-a", "demo-api-key")
+    assert secret_vault._decrypt(
+        [secret_vault.current_master_key()],
+        "tenant-a", "demo-api-key", row) == FAKE
+
+
+@pytest.mark.parametrize("bad_kid", [
+    "garbage", "", "tenant-a:v1", "tenant-a:v2", "f" * 16,
+])
+def test_old_row_kid_tamper_fails_closed(client, fresh_db, bad_kid):
+    _insert_old_kid_row("tenant-a", "legacy-key", FAKE)
+    from app import secret_vault, storage as db
+
+    _set_kid(fresh_db, "tenant-a", "legacy-key", bad_kid)
+    row = db.get_secret("tenant-a", "legacy-key")
+    with pytest.raises(secret_vault.VaultError):
+        secret_vault._decrypt(
+            [secret_vault.current_master_key()],
+            "tenant-a", "legacy-key", row)
+
+
+@pytest.mark.parametrize("bad_kid", [None, 123, b"tenant-a:v1", 1.5])
+def test_non_string_kid_fails_closed(client, bad_kid):
+    _put(client)
+    from app import secret_vault, storage as db
+
+    row = dict(db.get_secret("tenant-a", "demo-api-key"))
+    row["key_id"] = bad_kid
+    with pytest.raises(secret_vault.VaultError):
+        secret_vault._decrypt(
+            [secret_vault.current_master_key()],
+            "tenant-a", "demo-api-key", row)
+
+
+def test_old_row_unknown_root_fingerprint_fails(client, fresh_db):
+    _insert_old_kid_row("tenant-a", "legacy-key", FAKE)
+    from app import secret_vault, storage as db
+
+    # Fingerprint of a root we do not hold authorizes nothing,
+    # even though the ciphertext is under the current root.
+    _set_kid(fresh_db, "tenant-a", "legacy-key",
+             secret_vault.key_id(b"\x09" * 32))
+    row = db.get_secret("tenant-a", "legacy-key")
+    with pytest.raises(secret_vault.VaultError):
+        secret_vault._decrypt(
+            [secret_vault.current_master_key()],
+            "tenant-a", "legacy-key", row)
+
+
+def test_startup_migration_entry_two_tenants(client, fresh_db):
+    _insert_old_kid_row("tenant-a", "legacy-key", FAKE,
+                        agent_ids=("xuse",))
+    _insert_old_kid_row("tenant-b", "legacy-key", "fake-tenant-b-value")
+    _insert_old_kid_row("tenant-b", "broken-key", "fake-broken-value")
+    _set_kid(fresh_db, "tenant-b", "broken-key", "garbage")
+    from app import secret_vault
+    from app.main import _migrate_old_kid_secrets
+
+    assert secret_vault.old_kid_count() == 3
+    result = _migrate_old_kid_secrets()
+    assert result["old_kid_before"] == 3
+    # Broken row stays old and is visible by tenant/name.
+    assert result["old_kid_after"] == 1
+    assert result["failed"] == ["tenant-b/broken-key"]
+    assert result["tenants"] == ["tenant-a", "tenant-b"]
+    got = client.get("/agent/secrets/legacy-key", headers=XUSE)
+    assert got.status_code == 200 and got.json()["value"] == FAKE
+    # Idempotent: second run only retries the broken row.
+    again = _migrate_old_kid_secrets()
+    assert again["old_kid_before"] == 1
+    assert again["failed"] == ["tenant-b/broken-key"]
+
+
+def test_rotate_reports_old_kid_counts(client, fresh_db):
+    _insert_old_kid_row("tenant-a", "legacy-key", FAKE)
+    r = client.post("/secrets/rotate", headers=CURRENT)
+    assert r.status_code == 200, r.text
+    assert r.json()["old_kid_before"] == 1
+    assert r.json()["old_kid_after"] == 0
+    assert r.json()["failed"] == []
+
+
+def test_both_key_files_differ_fails_closed(client, fresh_db):
+    _put(client)
+    from app import secret_vault
+
+    separated = Path(fresh_db).parent / "keys" / "secret-master.key"
+    legacy = Path(fresh_db).parent / "secret-master.key"
+    assert separated.is_file() and not legacy.exists()
+    legacy.write_text(
+        base64.urlsafe_b64encode(b"\x07" * 32).decode() + "\n")
+    with pytest.raises(secret_vault.VaultError):
+        secret_vault.current_master_key()
+    # Identical copy is fine and uses the separated key.
+    legacy.write_text(separated.read_text())
+    assert secret_vault.current_master_key() == \
+        secret_vault._load_or_create_key_file(separated)
+    got = client.get("/agent/secrets/demo-api-key", headers=XUSE)
+    assert got.json()["value"] == FAKE
+
+
+def test_preexisting_keys_dir_perms_tightened(client, fresh_db):
+    if os.name != "posix":
+        pytest.skip("posix modes only")
+    keys_dir = Path(fresh_db).parent / "keys"
+    keys_dir.mkdir(mode=0o777)
+    os.chmod(keys_dir, 0o777)
+    _put(client)
+    key_file = keys_dir / "secret-master.key"
+    assert stat.S_IMODE(keys_dir.stat().st_mode) == 0o700
+    assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
+    # Pre-existing key file in a wide dir: load path tightens too.
+    os.chmod(keys_dir, 0o777)
+    from app import secret_vault
+
+    secret_vault.current_master_key()
+    assert stat.S_IMODE(keys_dir.stat().st_mode) == 0o700
+
+
+# --- wuse #535 r3 FAIL: non-ASCII kid must fail closed as
+# VaultError (not TypeError from compare_digest(str, str)), and
+# one bad row must not abort migration for other tenants. ---
+
+NON_ASCII_KIDS = ["租户:v1", "tenant-a:v1é", "é" * 16, "tenant-a：v1"]
+
+
+@pytest.mark.parametrize("bad_kid", NON_ASCII_KIDS)
+def test_tenant_row_non_ascii_kid_fails_closed(client, fresh_db, bad_kid):
+    _put(client)
+    from app import secret_vault, storage as db
+
+    _set_kid(fresh_db, "tenant-a", "demo-api-key", bad_kid)
+    row = db.get_secret("tenant-a", "demo-api-key")
+    with pytest.raises(secret_vault.VaultError):
+        secret_vault._decrypt(
+            [secret_vault.current_master_key()],
+            "tenant-a", "demo-api-key", row)
+    # Legit ASCII kid restored: baseline still decrypts.
+    _set_kid(fresh_db, "tenant-a", "demo-api-key", "tenant-a:v1")
+    row = db.get_secret("tenant-a", "demo-api-key")
+    assert secret_vault._decrypt(
+        [secret_vault.current_master_key()],
+        "tenant-a", "demo-api-key", row) == FAKE
+
+
+@pytest.mark.parametrize("bad_kid", NON_ASCII_KIDS)
+def test_old_row_non_ascii_kid_fails_closed(client, fresh_db, bad_kid):
+    _insert_old_kid_row("tenant-a", "legacy-key", FAKE)
+    from app import secret_vault, storage as db
+
+    _set_kid(fresh_db, "tenant-a", "legacy-key", bad_kid)
+    row = db.get_secret("tenant-a", "legacy-key")
+    with pytest.raises(secret_vault.VaultError):
+        secret_vault._decrypt(
+            [secret_vault.current_master_key()],
+            "tenant-a", "legacy-key", row)
+
+
+def test_non_ascii_kid_migration_failed_others_migrate(client, fresh_db):
+    # Broken non-ASCII old row in tenant-a; good old rows in both
+    # tenants must still migrate, broken row lands in failed.
+    _insert_old_kid_row("tenant-a", "broken-key", "fake-broken-value")
+    _set_kid(fresh_db, "tenant-a", "broken-key", "租户:v1")
+    _insert_old_kid_row("tenant-a", "legacy-key", FAKE,
+                        agent_ids=("xuse",))
+    _insert_old_kid_row("tenant-b", "legacy-key", "fake-tenant-b-value")
+    from app import secret_vault
+    from app.main import _migrate_old_kid_secrets
+
+    assert secret_vault.old_kid_count() == 3
+    result = _migrate_old_kid_secrets()
+    assert result["old_kid_before"] == 3
+    assert result["old_kid_after"] == 1
+    assert result["failed"] == ["tenant-a/broken-key"]
+    assert result["tenants"] == ["tenant-a", "tenant-b"]
+    assert ("tenant-a", "legacy-key", "tenant-a:v1") in _kid_rows(fresh_db)
+    assert ("tenant-b", "legacy-key", "tenant-b:v1") in _kid_rows(fresh_db)
+    got = client.get("/agent/secrets/legacy-key", headers=XUSE)
+    assert got.status_code == 200 and got.json()["value"] == FAKE
+    # Per-tenant rotate likewise reports, never raises TypeError.
+    rotated = secret_vault.rotate("tenant-a")
+    assert rotated["failed"] == ["broken-key"]
