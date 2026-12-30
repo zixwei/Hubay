@@ -6,8 +6,8 @@ inventory). No behavior change; config and entitlement are
 imported under the same aliases main.py uses (config,
 entitlement_service), so the existing monkeypatch surface
 (app.config.ENTITLEMENT_GATE_ENABLED) keeps affecting this route.
-The /internal/entitlement/webhook route stays in main.py under
-its own internal prefix.
+The /internal/entitlement/webhook route lives in
+app/routers/internal.py under its own internal prefix.
 """
 from fastapi import APIRouter, Depends
 

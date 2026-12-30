@@ -752,6 +752,7 @@ from app.routers import needs_you as _needs_you_router
 from app.routers import plugins as _plugins_router
 from app.routers import push_tokens as _push_tokens_router
 from app.routers import identity_bindings as _identity_bindings_router
+from app.routers import internal as _internal_router
 from app.routers.identity_bindings import ACCOUNT_REF_HASH_PATTERN, _check_identity_ref  # noqa: F401  (shared helper, move-only)
 from app.routers import search as _search_router
 from app.routers import tenant_key as _tenant_key_router
@@ -767,6 +768,7 @@ app.include_router(_needs_you_router.router)
 app.include_router(_dispatch_score_router.router)
 app.include_router(_entitlement_router.router)
 app.include_router(_identity_bindings_router.router)
+app.include_router(_internal_router.router)
 app.include_router(_search_router.router)
 app.include_router(_tenant_key_router.router)
 app.include_router(_adapters_router.router)
@@ -2972,33 +2974,6 @@ def get_agent_subscription(agent_id: str, auth=Depends(require_api_key)):
         ),
         "subscription_status": db.subscription_status_for_agent(tenant_id, agent_id),
     }
-
-
-@app.post("/internal/entitlement/webhook")
-async def entitlement_webhook(request: Request):
-    """1b push path (webhook first, minute pull is the backstop):
-    Neon-side changes land immediately and invalidate the decision
-    cache, so revocation refuses within 5 minutes. HMAC-SHA256 over
-    the raw body; unset secret disables the endpoint (fail closed)."""
-    body = await request.body()
-    signature = request.headers.get("x-entitlement-signature") or ""
-    if not entitlement_service.verify_webhook_signature(body, signature):
-        raise HTTPException(status_code=401, detail="bad_signature")
-    try:
-        payload = json.loads(body or b"{}")
-    except ValueError:
-        raise HTTPException(status_code=400, detail="bad_json")
-    records = payload.get("records") if isinstance(payload, dict) else None
-    if records is None and isinstance(payload, dict) and payload.get("tenant_id"):
-        records = [payload]
-    if not isinstance(records, list):
-        raise HTTPException(status_code=400, detail="bad_records")
-    try:
-        result = await run_in_threadpool(
-            entitlement_service.apply_records, records, "neon-webhook")
-    except entitlement_service.EntitlementSyncError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    return {"ok": True, **result}
 
 
 # --- Payment entry (app/billing.py, docs/payment-entry-neon.md) ---
