@@ -763,6 +763,8 @@ from app.routers import events as _events_router
 from app.routers import webhooks as _webhooks_router
 from app.routers import github as _github_router
 from app.routers import billing as _billing_router
+from app.routers import workflows as _workflows_router
+from app.routers.workflows import WorkflowRunIn  # noqa: F401  (model import surface, move-only)
 from app.routers.billing import CheckoutIn  # noqa: F401  (model import surface, move-only)
 from app.routers.github import GithubLockIn, GithubPrLinkIn, _github_call  # noqa: F401  (model/helper import surface, move-only)
 from app.routers.webhooks import ALLOWED_JWS_ALGS, JWS_TIME_WINDOW_SECONDS  # noqa: F401  (constant import surface, move-only)
@@ -795,6 +797,7 @@ app.include_router(_events_router.router)
 app.include_router(_webhooks_router.router)
 app.include_router(_github_router.router)
 app.include_router(_billing_router.router)
+app.include_router(_workflows_router.router)
 app.include_router(_search_router.router)
 app.include_router(_tenant_key_router.router)
 app.include_router(_adapters_router.router)
@@ -5899,15 +5902,6 @@ def always_allow_approval(approval_id: str,
 # --- Workflow v0.1 (workflow-spec-v0.1) ---
 
 
-class WorkflowRunIn(BaseModel):
-    # The user's one-sentence goal; becomes {user_input} of the template.
-    goal: str = Field(min_length=1, max_length=workflow_service.GOAL_MAX_LENGTH)
-    # role -> agent_id for every role of the template (no extra roles).
-    agents: dict[str, str]
-    # Required: a retried create with the same key returns the same run.
-    client_idempotency_key: str = Field(pattern=r"^[A-Za-z0-9._:-]{1,128}$")
-
-
 def _advance_workflow(task):
     """Never turns a task status request into an error: a failure here is
     logged, and the run can be re-driven with POST
@@ -5937,75 +5931,6 @@ def _advance_workflow_approval(approval):
         logger.exception(
             "workflow advance failed for approval %s", approval.get("approval_id")
         )
-
-
-@app.get("/workflows")
-def list_workflows(auth=Depends(require_api_key)):
-    return workflow_service.list_workflows(auth["tenant_id"])
-
-
-@app.get("/workflows/{workflow_id}")
-def get_workflow(workflow_id: str, auth=Depends(require_api_key)):
-    workflow = workflow_service.get_workflow(workflow_id, auth["tenant_id"])
-    if workflow is None:
-        raise HTTPException(status_code=404, detail="workflow not found")
-    return workflow
-
-
-@app.post("/workflows/templates")
-def add_workflow_template(body: dict, auth=Depends(require_tenant_auth)):
-    """Import/add a user template (one-click install and shared-file import
-    are the same route). Bad format is refused whole."""
-    try:
-        template = workflow_service.add_template(
-            auth["tenant_id"], body, created_by=auth["tenant_id"])
-    except workflow_service.WorkflowConflict as e:
-        raise HTTPException(status_code=409, detail=str(e))
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    audit.record(auth["tenant_id"], "workflow.template.add", template["id"],
-                 {"template_id": template["id"], "name": template["name"],
-                  "principal": audit.principal(auth)})
-    return template
-
-
-@app.delete("/workflows/{workflow_id}")
-def delete_workflow_template(workflow_id: str, auth=Depends(require_tenant_auth)):
-    try:
-        deleted = workflow_service.delete_template(auth["tenant_id"], workflow_id)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    if not deleted:
-        raise HTTPException(status_code=404, detail="workflow not found")
-    audit.record(auth["tenant_id"], "workflow.template.delete", workflow_id,
-                 {"template_id": workflow_id, "principal": audit.principal(auth)})
-    return {"deleted": workflow_id}
-
-
-@app.post("/workflows/{workflow_id}/runs")
-def create_workflow_run(workflow_id: str, body: WorkflowRunIn,
-                        auth=Depends(require_tenant_auth)):
-    tenant_id = auth["tenant_id"]
-    try:
-        run, stored = workflow_service.create_run(
-            tenant_id, workflow_id, body.goal, body.agents,
-            body.client_idempotency_key, created_by=tenant_id,
-        )
-    except workflow_service.WorkflowNotFound:
-        raise HTTPException(status_code=404, detail="workflow not found")
-    except workflow_service.WorkflowConflict as e:
-        raise HTTPException(status_code=409, detail=str(e))
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    audit.record(
-        tenant_id,
-        "workflow.run.create" if stored else "workflow.run.create.duplicate",
-        run["run_id"],
-        {"run_id": run["run_id"], "workflow_id": workflow_id,
-         "workflow_version": run["workflow_version"], "stored": stored,
-         "principal": audit.principal(auth)},
-    )
-    return {**run, "stored": stored}
 
 
 @app.get("/workflow-runs")
