@@ -2259,6 +2259,9 @@ class SecretIn(BaseModel):
     # the countdown from this write. model_fields_set tells absent
     # apart from explicit null.
     validity_days: object = None
+    # Lead-agent overwrite guard: replacing an existing secret via an
+    # agent credential requires literal True. Tenant admin unchanged.
+    confirm_overwrite: object = None
 
 
 class SecretGrantsIn(BaseModel):
@@ -2273,8 +2276,62 @@ def _agent_id_list(raw):
     return raw
 
 
+def _is_lead_agent(auth) -> bool:
+    """Lead determination (fail closed): the agent record's role /
+    adapter permission is "lead", or the tenant's configured fleet
+    lead. No record or indeterminate -> not lead."""
+    agent_id = auth.get("agent_id")
+    if not agent_id:
+        return False
+    try:
+        record = db.get_agent(agent_id, tenant_id=auth["tenant_id"])
+        if record is None or record.get("disconnected_at"):
+            return False
+        if str(record.get("role") or "").strip().lower() == "lead":
+            return True
+        adapter = db.get_agent_adapter(auth["tenant_id"], agent_id)
+        if adapter:
+            perms = adapter.get("permissions")
+            if isinstance(perms, str):
+                try:
+                    perms = json.loads(perms)
+                except ValueError:
+                    perms = None
+            if isinstance(perms, (list, tuple)) and any(
+                    str(x).strip().lower() == "lead" for x in perms):
+                return True
+        return fleet_service.lead_agent_for(
+            auth["tenant_id"]) == str(agent_id).strip().lower()
+    except Exception:
+        return False
+
+
 @app.post("/secrets")
-def put_secret(body: SecretIn, auth=Depends(require_tenant_auth)):
+def put_secret(body: SecretIn, auth=Depends(require_api_key)):
+    # Tenant admin writes as before. A lead agent (own credential) may
+    # also write, with grants + audit; non-lead agents get 403.
+    # Protected names (HUB_ONLY_SECRETS, connector credential /
+    # tombstone / cleared) are tenant-admin only: every agent
+    # principal gets 403, lead and confirm_overwrite included.
+    if auth.get("agent_id") is not None:
+        if vault_service.is_agent_write_protected_name(body.name):
+            raise HTTPException(
+                status_code=403,
+                detail="protected secret name: "
+                       "tenant admin credential required")
+        if not _is_lead_agent(auth):
+            raise HTTPException(status_code=403,
+                                detail="lead credential required")
+        if body.confirm_overwrite is not True and isinstance(
+                body.name, str) and db.get_secret(
+                    auth["tenant_id"], body.name,
+                    with_ciphertext=False) is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="secret_overwrite_confirmation_required")
+    elif auth.get("role") is not None and auth.get("role") != "tenant_admin":
+        raise HTTPException(status_code=403,
+                            detail="tenant admin credential required")
     try:
         meta, created = vault_service.put_secret(
             auth["tenant_id"], body.name, body.value,
