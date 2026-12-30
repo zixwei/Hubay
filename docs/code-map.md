@@ -1,0 +1,84 @@
+# Hubay 代码地图 (后端拆分 / 前端共用隔开 / logo 回归清单)
+
+状态: 2026-12-30 ET 随 connect-codes 拆分 PR 落地。证据等级:
+Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)。
+与代码不一致时以代码和测试为准, 本图同 PR 更新。
+
+## 1. 后端: main.py 拆分现状
+
+`fleet-kit/app/main.py` 只许变小 (ceiling 护栏见
+[main-py-split-inventory.md](main-py-split-inventory.md)):
+本 PR 后 8,901 行 / 250 条 @app 路由 (基线 9,192 / 261)。
+一前缀一 PR, move-only, 路由快照零漂移, ceiling 同 PR 下调。
+
+已拆到 `fleet-kit/app/routers/` 的小前缀 (照此形继续搬):
+csp_report, needs_you, admin, entitlement, search,
+identity_bindings, tenant_key, internal, import_package,
+connect_codes (本 PR: POST /connect-codes + POST /connect/redeem
+及 ConnectCodeIn / ConnectRedeemIn 模型, main.py 仍重导出模型名)。
+更早已拆: adapters, plugins, push_tokens, inbox, dispatch_score,
+audit_s3_* 四件。app 内模块: runners, oauth_mcp, projects,
+blackboard, pwa, home_workbench, remote_mcp。
+
+搬运规矩 (每刀都守):
+- handler 原样搬, 只改 `@app.` -> `@router.`; 共享 helper 先抽
+  `app/` 公共模块, 禁 routers 反向 import main。
+- 依赖用与 main.py 相同的别名导入 (如 storage as db,
+  observability as audit), 保住既有 monkeypatch 面。
+- 路由快照 `fleet-kit/tests/main_route_inventory.json` 不改
+  (零漂移); ceiling 降到新实际值, 永不调高。
+- health / bootstrap 暂不搬: health 依赖 main 内 _CARDS_HEALTH
+  全局, bootstrap 依赖 main 内 _with_response_tier /
+  _with_participants_batch, 先抽公共模块再搬, 不硬搬。
+
+## 2. 前端: 共用与页面隔开
+
+`flutter-app/lib/` 四层, 依赖只许向下, 共用代码不进页面文件:
+
+| 层 | 目录 | 放什么 | 不放什么 |
+|---|---|---|---|
+| 入口 | `main.dart` | 装配, 路由, 顶层状态 | 业务逻辑, 页面细节 |
+| 页面 | `pages/` | 单页 UI 与页内状态 (agents/tasks/approvals/secrets/workflows 等) | 跨页共用组件/工具 |
+| 共用组件 | `widgets/` | 跨页组件 (app_top_bar, chat_bubble_row, fleet_board_pane, markdown_view 等) | 页面专属逻辑 |
+| 共用核心 | `core/` | 模型, api_client, 状态, 连接器, vendor_logos 等无 UI 或弱 UI 共用 | 页面 import |
+| 主题 | `theme/app_theme.dart` | 颜色/字阶/玻璃材质单一源 | 页内私设色值 |
+
+隔开规矩 (2026-12-30 实测现状, 新代码照此守):
+- `pages/` 不互引: 页面之间不 import 对方文件 (实测 0 处);
+  跨页要用的东西先抽到 `widgets/` 或 `core/` 再用。
+- `core/` / `widgets/` / `theme/` 不 import `pages/` (实测 0 处)。
+- 同一概念只许一个定义处: 状态词, 时间格式, quota 显示,
+  vendor logo 表都是单一源, 页面只引用不复制。
+- 巨文件只许变小: third_party_connectors.dart, agents_page.dart,
+  main.dart, quota_display.dart, models.dart 拆分时按上表归层,
+  不把共用逻辑继续堆进页面。
+
+## 3. Logo 回归清单
+
+单一源: `flutter-app/lib/core/vendor_logos.dart`
+(VENDOR_LOGOS 表 + kVendorAliases 别名 + vendorKey() +
+VendorAvatar 组件)。资产在 `flutter-app/assets/vendor/logo-*.png`,
+逐个登记在 `flutter-app/pubspec.yaml`。应用自身 logo 在顶栏
+(widgets/app_top_bar.dart), 与 vendor logo 是两回事, 不混。
+
+改 logo 表 / 别名 / 资产 / VendorAvatar 时逐项核:
+- [ ] 新 vendor: VENDOR_LOGOS 加键, 资产文件入
+      assets/vendor/, pubspec.yaml 同步登记一行, 三处齐全。
+- [ ] 别名: 产品自报名写法进 kVendorAliases, 不在页面里私加
+      if 判断; 裸名与产品标不混 (如 deepseek 与
+      deepseek-harness 是两个标)。
+- [ ] 未知 vendor: 露中性占位, 不露首字母, 绝不挂错 logo。
+- [ ] 显示面逐个看: Agents 列表/大圆, 会话头, 注册预览,
+      聊天行 (widgets/chat_bubble_row.dart), 群聊
+      (pages/group_chat_pane.dart), 任务详情, 密钥页,
+      工作流页, 项目弹窗。
+- [ ] 顶栏应用 logo + Hubay 字样 + 页标题同线 (app_top_bar)。
+- [ ] 跑测试: flutter-app/test/vendor_logos_test.dart,
+      chat_bubble_row_test.dart, agent_sort_test.dart,
+      app_top_bar_test.dart, audit_a1_a5_test.dart。
+- [ ] 真机/截图未验时标 UNKNOWN, 不以 CI 绿冒充 logo 已验。
+
+体积冗余查 (机器护栏, fleet-kit/tests/test_size_redundancy_guard.py):
+巨文件行数 ceiling 只许降不许升, 新文件超 4000 行拦截;
+logo 资产表/文件/pubspec 三处一致, 每资产登记恰一次,
+无同字节重复拷贝, 单资产不超 256KB。
