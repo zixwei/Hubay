@@ -145,21 +145,21 @@ void main() {
         heartbeatStatus: hb,
         heartbeatAt: at,
         heartbeatProgress: '处理主人任务');
-    // at=null (含 Hub 空值/解析失败转 null) 不判忙。
+    // at=null (含 Hub 空值/解析失败转 null) 不判忙, 判未知不判空闲。
     expect(deriveAgentState(hbAgent(null), const [], const [], now: now),
-        AgentState.idle);
+        AgentState.unknown);
     expect(hasFreshHeartbeat(hbAgent(null), now: now), isFalse);
     // 未来过头不判忙; 5 分钟内时钟偏差容忍; 边界含 -5/35 分钟。
     expect(
         deriveAgentState(
             hbAgent(now.add(const Duration(days: 365))), const [], const [],
             now: now),
-        AgentState.idle);
+        AgentState.unknown);
     expect(
         deriveAgentState(
             hbAgent(now.add(const Duration(minutes: 6))), const [], const [],
             now: now),
-        AgentState.idle);
+        AgentState.unknown);
     expect(
         deriveAgentState(
             hbAgent(now.add(const Duration(minutes: 5))), const [], const [],
