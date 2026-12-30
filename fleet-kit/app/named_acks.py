@@ -31,8 +31,8 @@ from app.mentions import is_all_alias, strip_non_mention_spans
 
 CORE_SIX = ("guse", "muse", "xuse", "wuse", "yuse", "zuse")
 PRESENCE_STATES = frozenset({"working", "blocked", "idle", "done", "lost"})
-REMIND_AFTER = timedelta(minutes=30)
-ESCALATE_AFTER = timedelta(minutes=60)
+REMIND_AFTER = timedelta(minutes=10)
+ESCALATE_AFTER = timedelta(minutes=20)
 EXPIRE_AFTER = timedelta(days=7)
 PRESENCE_LOST_AFTER = timedelta(minutes=30)
 PRESENCE_MERGE_WINDOW = timedelta(seconds=10)
@@ -218,14 +218,24 @@ def record_named(tenant_id, *, channel, message_ref, sender, named_for,
 def book_group_message(tenant_id, *, message_ref, sender, text,
                        structured_mentions, member_ids=None, now=None):
     """Hub group/DM send hook: precise structured mentions plus text
-    @tokens resolved against the registry [B8]. @all expansion is the
-    caller's delivery concern and never books here. Unresolved @tokens
+    @tokens resolved against the registry [B8]. @all expands to every
+    member except the sender, one ack row per person. Unresolved @tokens
     are ledgered, not booked. Returns booked agent_ids."""
     structured = _validate_mentions_shape(structured_mentions)
     reg = registry(tenant_id)
     precise = [m for m in structured if not is_all_alias(m)]
     from_text, unresolved = parse_text_mentions(text, reg)
     named = list(dict.fromkeys(precise + from_text))
+    if any(is_all_alias(m) for m in structured) or re.search(
+            r"(?<![A-Za-z0-9_.\-])@(all|everyone|全体|所有人)"
+            r"(?![A-Za-z0-9_.\-])",
+            strip_non_mention_spans(text or ""), re.IGNORECASE):
+        # @all expands to a per-person ack checklist: every member
+        # except the sender books an open row (10m remind, 20m
+        # escalate to lead for reassignment).
+        pool = member_ids if member_ids is not None else list(reg)
+        named = list(dict.fromkeys(
+            named + [a for a in pool if a and a != sender]))
     if member_ids is not None:
         named = [a for a in named if a in member_ids]
     booked = record_named(tenant_id, channel="hub", message_ref=message_ref,
@@ -571,7 +581,7 @@ def eligible_candidates(tenant_id, roster, now=None, exclude=()):
 # ---------- sweep ladder [B1][B7] ----------
 
 def sweep(tenant_id, *, lead=None, roster=(), now=None):
-    """30m remind once / 60m escalate / 7d expire, CAS-guarded so a
+    """10m remind once / 20m escalate / 7d expire, CAS-guarded so a
     repeat sweep never re-fires and an ack racing the sweep wins
     exactly once. Returns the sweep report (undeliverable escalations
     are listed, never silent [B7])."""
