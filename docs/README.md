@@ -1,6 +1,6 @@
 # Hubay 文档地图
 
-docs/ 全部 79 篇 Markdown 的分类索引。按读者任务分类, 状态以各篇原文状态行为准; 本图只标已知过期/待核项, 不替原文改状态。
+docs/ 全部 82 篇 Markdown 的分类索引。按读者任务分类, 状态以各篇原文状态行为准; 本图只标已知过期/待核项, 不替原文改状态。
 
 入口外链: [WHITEPAPER.md](../WHITEPAPER.md) 总览 · [fleet-kit-docs/](../fleet-kit-docs/README.md) Fleet Kit 1.0 详解 (01-09) · [fleet-kit/README.md](../fleet-kit/README.md) 快速上手 · [fleet-kit/DEPLOY.md](../fleet-kit/DEPLOY.md) 部署 · [plugins/octopus/README.md](../plugins/octopus/README.md) 插件包。
 
@@ -109,6 +109,7 @@ docs/ 全部 79 篇 Markdown 的分类索引。按读者任务分类, 状态以�
 | [plugins.md](plugins.md) | Hubay 插件打包格式与生命周期 (第一期骨架) | — |
 | [design/firebase-peripheral-plugin-20261228.md](design/firebase-peripheral-plugin-20261228.md) | Hubay Firebase 外围插件设计稿 (推送 / 崩溃统计) | 状态行待更新: A-E 已合入 v0.1.104, 真机 UNKNOWN |
 | [module-ownership.md](module-ownership.md) | Hubay 模块所有权边界表 | 定版候选, muse 验收后生效 |
+| [contract-freeze-status-source.md](contract-freeze-status-source.md) | 契约冻结与状态单一来源 (预防②) | 定版 2026-12-30 |
 | [testing.md](testing.md) | Hubay 测试地图: 套件、pins 与缺口清单 | 缺口 G1-G12 待立卡, 真机 UNKNOWN |
 | [main-py-split-inventory.md](main-py-split-inventory.md) | main.py 拆分盘点与护栏 (PR1 路由冻结) | 拆分批次待派单, 真机 UNKNOWN |
 
