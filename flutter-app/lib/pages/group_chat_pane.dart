@@ -17,13 +17,12 @@ import '../theme/app_theme.dart';
 import '../widgets/chat_bubble_row.dart';
 import '../core/l10n.dart';
 import '../core/time_format.dart';
+import '../core/upload_helpers.dart';
 import 'agents_page.dart'
     show
         LocalSendState,
-        formatUploadSize,
         newDispatchKey,
-        taskStatusLabel,
-        uploadMimeFor;
+        taskStatusLabel;
 
 /// 群聊 v0.1 (docs/group-chat-spec-v0.1.md §5) 的客户端部件。单独成文件,
 /// agents_page.dart 只接入口、左侧分区与右侧面板, 少改以免冲突。
@@ -86,7 +85,7 @@ String buildGroupFileMessage({
   String caption = '',
 }) {
   final String marker =
-      '【群文件】$name (${formatUploadSize(size)}) file_id=$fileId';
+      '【群文件】$name (${formatFileSize(size)}) file_id=$fileId';
   final String cap = caption.trim();
   return cap.isEmpty ? marker : '$marker\n$cap';
 }
@@ -1146,7 +1145,7 @@ Future<void> showGroupFilePreview(
       } else {
         body = Text(
             trf('此类型不支持预览 ({0}, {1}), 请下载查看',
-                <Object?>[contentType, formatUploadSize(bytes.length)]),
+                <Object?>[contentType, formatFileSize(bytes.length)]),
             style: theme.textTheme.labelMedium);
       }
       return AlertDialog(
@@ -1586,8 +1585,8 @@ class _GroupChatPaneState extends ConsumerState<GroupChatPane> {
       _snack(
           context,
           trf('发文件失败: 文件超过 {0} 上限 ({1})', <Object?>[
-            formatUploadSize(maxBytes),
-            formatUploadSize(file.size),
+            formatFileSize(maxBytes),
+            formatFileSize(file.size),
           ]));
       return;
     }
