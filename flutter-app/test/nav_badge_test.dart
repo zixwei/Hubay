@@ -11,6 +11,16 @@ import 'package:octopus/core/badge_refresh.dart';
 import 'package:octopus/core/models.dart';
 import 'package:octopus/widgets/nav_badge.dart';
 
+// main.dart 已拆 part 文件: 源码形状断言读主文件 + 各 part 拼接
+// (原序), 断言口径与拆分前一致。
+String _mainSource() => <String>[
+      'lib/main.dart',
+      'lib/main_settings_page.dart',
+      'lib/main_shell.dart',
+      'lib/main_update.dart',
+      'lib/main_settings_panel.dart',
+    ].map((String p) => File(p).readAsStringSync()).join('\n');
+
 void main() {
   group('navBadgeLabel', () {
     test('returns null for zero and negative counts', () {
@@ -104,7 +114,7 @@ void main() {
     });
 
     test('prefix list is the single source both shells consume', () {
-      final String main = File('lib/main.dart').readAsStringSync();
+      final String main = _mainSource();
       final String agents =
           File('lib/pages/agents_page.dart').readAsStringSync();
       expect(main, contains('badgeRefreshOnEvent(event.type)'));
@@ -116,7 +126,7 @@ void main() {
 
     test('nav switch refreshes badges (local markRead/archive/delete)',
         () {
-      final String main = File('lib/main.dart').readAsStringSync();
+      final String main = _mainSource();
       // 自定义导航自绘入口: 点击走 _selectNav(pageIndex)。
       expect(main, contains('_selectNav(entry.pageIndex)'));
       final int start = main.indexOf('void _selectNav');
@@ -212,7 +222,7 @@ void main() {
 
     test('shell listens to the shared signal and refreshes both counts',
         () {
-      final String main = File('lib/main.dart').readAsStringSync();
+      final String main = _mainSource();
       expect(
           main, contains('badgeRefreshSignal.addListener('
               '_onBadgeRefreshRequested)'));

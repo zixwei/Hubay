@@ -14,6 +14,16 @@ import 'package:octopus/pages/files_page.dart';
 import 'package:octopus/widgets/lazy_keep_alive_stack.dart';
 import 'package:octopus/widgets/nav_badge.dart';
 
+// main.dart 已拆 part 文件: 源码形状断言读主文件 + 各 part 拼接
+// (原序), 断言口径与拆分前一致。
+String _mainSource() => <String>[
+      'lib/main.dart',
+      'lib/main_settings_page.dart',
+      'lib/main_shell.dart',
+      'lib/main_update.dart',
+      'lib/main_settings_panel.dart',
+    ].map((String p) => File(p).readAsStringSync()).join('\n');
+
 void main() {
   group('BadgeRefreshThrottle (nav-switch badge refresh)', () {
     test('first acquire passes, inside window blocked, boundary passes', () {
@@ -265,7 +275,7 @@ void main() {
             hubs, contains('$page(visitGeneration: widget.visitGeneration)'),
             reason: page);
       }
-      final String main = File('lib/main.dart').readAsStringSync();
+      final String main = _mainSource();
       expect(main, contains('_visitGenerations[index]++'));
       // 账本入口已删: 壳层不再 build LedgerPage, 存储/连接器
       // 代际索引随导航前移一位 (3/4)。
@@ -277,7 +287,7 @@ void main() {
 
   group('shell wiring (source)', () {
     test('main uses lazy keep-alive + counts + throttle', () {
-      final String main = File('lib/main.dart').readAsStringSync();
+      final String main = _mainSource();
       expect(main, contains('LazyKeepAliveStack('));
       expect(main, contains('api.activeTaskCount()'));
       expect(main, contains('_navBadgeThrottle.tryAcquire'));
