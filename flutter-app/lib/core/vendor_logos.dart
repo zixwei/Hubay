@@ -16,7 +16,7 @@ const Map<String, String> VENDOR_LOGOS = <String, String>{
   'grok': 'assets/vendor/logo-grok.png',
   // Grok Bot 官方应用图标: 白圆脸双黑眼黑底, 与 Grok 黑洞标不同。
   // 来源: 官方 App Store listing (apps.apple.com/us/app/grok-bot/id6794501026)
-  // 512px 图标原文件, 不是只剩双眼的透明裁切图。
+  // 512px 图标, 裁掉应用图标灰边框后入仓, 不是只剩双眼的透明裁切图。
   'grok-bot': 'assets/vendor/logo-grok-bot.png',
   'cue': 'assets/vendor/logo-cue.png',
   'antigravity': 'assets/vendor/logo-antigravity.png',
