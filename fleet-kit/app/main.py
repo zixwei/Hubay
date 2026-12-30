@@ -756,6 +756,8 @@ from app.routers import internal as _internal_router
 from app.routers import connect_codes as _connect_codes_router
 from app.routers import import_package as _import_package_router
 from app.routers import approval_grants as _approval_grants_router
+from app.routers import agent_secrets as _agent_secrets_router
+from app.vault_errors import _VAULT_ERROR_STATUS, _vault_http  # noqa: F401  (shared helper, move-only)
 from app.routers.connect_codes import ConnectCodeIn, ConnectRedeemIn  # noqa: F401  (model import surface, move-only)
 from app.routers.identity_bindings import ACCOUNT_REF_HASH_PATTERN, _check_identity_ref  # noqa: F401  (shared helper, move-only)
 from app.routers import search as _search_router
@@ -776,6 +778,7 @@ app.include_router(_internal_router.router)
 app.include_router(_connect_codes_router.router)
 app.include_router(_import_package_router.router)
 app.include_router(_approval_grants_router.router)
+app.include_router(_agent_secrets_router.router)
 app.include_router(_search_router.router)
 app.include_router(_tenant_key_router.router)
 app.include_router(_adapters_router.router)
@@ -2030,36 +2033,6 @@ def revoke_connect_keys(agent_id: str, auth=Depends(require_tenant_auth)):
 # echoed in any response -- validation is manual and error details are
 # fixed codes (app/secret_vault.py).
 
-_VAULT_ERROR_STATUS = {
-    "invalid_secret_name": 400,
-    "invalid_secret_value": 400,
-    "invalid_agent_id": 400,
-    "invalid_validity_days": 400,
-    "unknown_agent": 400,
-    "secret_value_too_large": 413,
-    "secret_not_found": 404,
-    "secret_not_granted": 403,
-    "hub_only_secret": 400,
-    # #342 connector tombstone pair write layer: monotonicity and
-    # managed-record protections are client errors, never 404s that
-    # would pretend the waterline record does not exist.
-    "cleared_stamp_regression": 409,
-    "managed_secret": 400,
-    "managed_secret_expiry": 400,
-    "managed_secret_delete_protected": 409,
-    "managed_secret_rename_protected": 409,
-    "secret_name_exists": 409,
-    "secret_vault_unavailable": 503,
-    "secret_decrypt_failed": 503,
-}
-
-
-def _vault_http(exc: vault_service.VaultError) -> HTTPException:
-    code = str(exc)
-    return HTTPException(
-        status_code=_VAULT_ERROR_STATUS.get(code, 400), detail=code)
-
-
 class SecretIn(BaseModel):
     name: object = None
     value: object = None
@@ -2495,30 +2468,6 @@ def set_secret_grants(name: str, body: SecretGrantsIn,
                  {"agent_ids": meta["agent_ids"],
                   "principal": audit.principal(auth)})
     return meta
-
-
-@app.get("/agent/secrets")
-def list_agent_secrets(auth=Depends(require_agent_auth)):
-    return vault_service.list_for_agent(auth["tenant_id"], auth["agent_id"], requester_tenant_id=auth["tenant_id"])
-
-
-@app.get("/agent/secrets/{name}")
-def get_agent_secret(name: str, auth=Depends(require_agent_auth)):
-    try:
-        value = vault_service.get_for_agent(
-            auth["tenant_id"], auth["agent_id"], name, requester_tenant_id=auth["tenant_id"])
-    except vault_service.VaultError as exc:
-        # 403 for ungranted and nonexistent alike (no existence oracle);
-        # the denial audit records who asked for which name.
-        raise _vault_http(exc)
-    # Audit who took which secret name, when (entry timestamp) -- never
-    # the value. Recorded before the value is returned: if the audit
-    # write fails, the read fails with it (fail closed).
-    audit.record(auth["tenant_id"], "secret.access", name,
-                 {"principal": audit.principal(auth)})
-    return JSONResponse(
-        {"name": name, "value": value},
-        headers={"Cache-Control": "no-store"})
 
 
 # --- #c98gun subscription admission ---
