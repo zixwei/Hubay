@@ -14,6 +14,7 @@ import 'billing_purchase.dart';
 import 'config.dart';
 import 'errors.dart';
 import 'models.dart';
+import 'time_format.dart';
 import 'l10n.dart';
 import 'app_log.dart';
 
@@ -2898,8 +2899,8 @@ class HomeTaskItem {
     final DateTime? at = truthAsOf ?? updatedAt;
     if (at == null) return tr('状态时间未知');
     final DateTime local = at.toLocal();
-    final String hh = local.hour.toString().padLeft(2, '0');
-    final String mm = local.minute.toString().padLeft(2, '0');
+    final String hh = twoDigit(local.hour);
+    final String mm = twoDigit(local.minute);
     return trf('截至 {0}-{1} {2}:{3}', <Object?>[
       local.month,
       local.day,

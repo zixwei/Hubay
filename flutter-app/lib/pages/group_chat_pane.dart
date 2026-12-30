@@ -16,6 +16,7 @@ import '../core/vendor_logos.dart';
 import '../theme/app_theme.dart';
 import '../widgets/chat_bubble_row.dart';
 import '../core/l10n.dart';
+import '../core/time_format.dart';
 import 'agents_page.dart'
     show
         LocalSendState,
@@ -174,13 +175,6 @@ List<List<GroupTimelineEntry>> groupAckRuns(List<GroupTimelineEntry> entries) {
     }
   }
   return runs;
-}
-
-String _formatTime(DateTime? t) {
-  if (t == null) return '';
-  final DateTime l = t.toLocal();
-  String two(int v) => v.toString().padLeft(2, '0');
-  return '${l.month}/${l.day} ${two(l.hour)}:${two(l.minute)}';
 }
 
 void _snack(BuildContext context, String text) {
@@ -2209,7 +2203,7 @@ class _GroupAckStatusLine extends StatelessWidget {
       }
       if (name.isNotEmpty && !names.contains(name)) names.add(name);
     }
-    final String time = _formatTime(run.last.createdAt);
+    final String time = formatLocalMonthDayTime(run.last.createdAt);
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.sm),
       child: Center(
@@ -2350,7 +2344,7 @@ class _GroupEntryView extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: AppSpacing.sm),
         child: Center(
           child: Text(
-              trf('已撤回一条消息 · {0}', <Object?>[_formatTime(entry.createdAt)]),
+              trf('已撤回一条消息 · {0}', <Object?>[formatLocalMonthDayTime(entry.createdAt)]),
               style: theme.textTheme.labelMedium
                   ?.copyWith(fontStyle: FontStyle.italic)),
         ),
@@ -2368,7 +2362,7 @@ class _GroupEntryView extends StatelessWidget {
                 entry.displayName,
                 what,
                 reason,
-                _formatTime(entry.createdAt)
+                formatLocalMonthDayTime(entry.createdAt)
               ]),
               style: theme.textTheme.labelMedium
                   ?.copyWith(color: AppColors.statusRed)),
@@ -2386,17 +2380,17 @@ class _GroupEntryView extends StatelessWidget {
               : entry.senderDisplayName);
       final String header = entry.mentions.isEmpty
           ? (own
-              ? trf('我 · 全员 · {0}', <Object?>[_formatTime(entry.createdAt)])
+              ? trf('我 · 全员 · {0}', <Object?>[formatLocalMonthDayTime(entry.createdAt)])
               : trf('{0} · 全员 · {1}',
-                  <Object?>[sender, _formatTime(entry.createdAt)]))
+                  <Object?>[sender, formatLocalMonthDayTime(entry.createdAt)]))
           : (own
               ? trf('我 · @{0} · ',
                       <Object?>[entry.mentions.map(nameOf).join(' @')]) +
-                  '${_formatTime(entry.createdAt)}'
+                  '${formatLocalMonthDayTime(entry.createdAt)}'
               : trf('{0} · @{1} · {2}', <Object?>[
                   sender,
                   entry.mentions.map(nameOf).join(' @'),
-                  _formatTime(entry.createdAt),
+                  formatLocalMonthDayTime(entry.createdAt),
                 ]));
       return Align(
         alignment: own ? Alignment.centerRight : Alignment.centerLeft,
@@ -2480,7 +2474,7 @@ class _GroupEntryView extends StatelessWidget {
           : entry.displayName,
       if (entry.taskKind == 'handoff') tr('转交任务'),
       taskStatusLabel(entry.taskStatus),
-      _formatTime(entry.createdAt),
+      formatLocalMonthDayTime(entry.createdAt),
     ].join(' · ');
     return Align(
       alignment: Alignment.centerLeft,

@@ -14,6 +14,7 @@ import '../widgets/content_column.dart';
 import '../widgets/password_field.dart';
 import '../core/l10n.dart';
 import '../core/app_log.dart';
+import '../core/time_format.dart';
 
 /// 密钥库管理页 (docs/secret-vault.md): 新增 / 更新值 / 删除 /
 /// 授权给哪些 agent。已保存项再次点击显示内容 (#r9bsit): 结构化值
@@ -133,14 +134,6 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
     return '';
   }
 
-  String _formatTime(DateTime? time) {
-    if (time == null) return '';
-    final DateTime local = time.toLocal();
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${local.year}-${two(local.month)}-${two(local.day)} '
-        '${two(local.hour)}:${two(local.minute)}';
-  }
-
   /// 到期状态一行: 已过期 (Hub 判定, 或到期时刻已过) 明说成员
   /// 取不到、须填新有效期续期; expires_at 解析不出时用无日期版,
   /// 绝不误报「永不过期」。未过期有到期时刻报剩余天数 (Hub 给的
@@ -153,13 +146,13 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
       return expiresAt == null
           ? tr('已过期, 成员已取不到, 须填新有效期续期 (只更新值不恢复)。')
           : trf('已过期 (到期 {0}), 成员已取不到, 须填新有效期续期 (只更新值不恢复)。',
-              <Object?>[_formatTime(expiresAt)]);
+              <Object?>[formatLocalDateTime(expiresAt)]);
     }
     if (expiresAt == null) return tr('永不过期');
     final int days = secret.daysRemaining ??
         (expiresAt.difference(DateTime.now()).inMinutes / (60 * 24)).ceil();
     return trf('还剩 {0} 天到期 ({1}), 到期前 7/3/1 天各提醒一次。',
-        <Object?>[days, _formatTime(expiresAt)]);
+        <Object?>[days, formatLocalDateTime(expiresAt)]);
   }
 
   /// 有效期输入解析: 留空返回 null (新建=永不过期, 更新=保持
@@ -428,7 +421,7 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
                     <Object?>[
                       reminder.name,
                       reminder.daysRemaining ?? reminder.thresholdDays,
-                      _formatTime(reminder.expiresAt),
+                      formatLocalDateTime(reminder.expiresAt),
                     ]),
                 style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onErrorContainer),
@@ -473,7 +466,7 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
                       tr('在这里填 SMTP 账号, 加密存在 Hub 密钥库里, 成员取不到。')
                   : tr('发信账号已存在 Hub 密钥库里, Hub 发唤醒邮件时自己读, ') +
                       tr('成员取不到。') +
-                      (smtp.updatedAt == null ? '' : trf(' 更新于 {0}。', <Object?>[_formatTime(smtp.updatedAt)])) +
+                      (smtp.updatedAt == null ? '' : trf(' 更新于 {0}。', <Object?>[formatLocalDateTime(smtp.updatedAt)])) +
                       tr('点开看已填内容: 服务器、账号等会回显, 密码不回显、') +
                       tr('留空保留, 改账号不用重填密码。'),
               style: theme.textTheme.bodySmall,
@@ -880,7 +873,7 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
                       overflow: TextOverflow.ellipsis),
                 ),
                 if (secret.updatedAt != null)
-                  Text(trf('更新于 {0}', <Object?>[_formatTime(secret.updatedAt)]),
+                  Text(trf('更新于 {0}', <Object?>[formatLocalDateTime(secret.updatedAt)]),
                       style: theme.textTheme.bodySmall),
               ],
             ),
@@ -948,7 +941,7 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
                 if (!secret.enabled) tr('已停用, 成员取不到'),
                 if (secret.lastAccessedAt != null)
                   trf('最近取用 {0} ({1})', <Object?>[
-                    _formatTime(secret.lastAccessedAt),
+                    formatLocalDateTime(secret.lastAccessedAt),
                     _agentLabel(secret.lastAccessedBy ?? ''),
                   ])
                 else
@@ -1405,7 +1398,7 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
         return trf('{0} (临时授权已到期)', <Object?>[_agentLabel(agentId)]);
       }
       return trf('{0} (临时至 {1})',
-          <Object?>[_agentLabel(agentId), _formatTime(grant.expiresAt)]);
+          <Object?>[_agentLabel(agentId), formatLocalDateTime(grant.expiresAt)]);
     }
     return _agentLabel(agentId);
   }
@@ -1629,11 +1622,11 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
                                         ? trf('{0} · 临时授权已到期 ({1})',
                                             <Object?>[
                                               _agentLabel(grant.agentId),
-                                              _formatTime(grant.expiresAt),
+                                              formatLocalDateTime(grant.expiresAt),
                                             ])
                                         : trf('{0} · 临时至 {1}', <Object?>[
                                             _agentLabel(grant.agentId),
-                                            _formatTime(grant.expiresAt),
+                                            formatLocalDateTime(grant.expiresAt),
                                           ]),
                               ),
                             ),
@@ -1784,7 +1777,7 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
                 Text(lastAccessedAt == null
                     ? tr('还没被取用过')
                     : trf('最近取用 {0} ({1}), 共取用 {2} 次', <Object?>[
-                        _formatTime(lastAccessedAt),
+                        formatLocalDateTime(lastAccessedAt),
                         _agentLabel(lastBy is String ? lastBy : ''),
                         data['access_count'] ?? 0,
                       ])),
@@ -1795,7 +1788,7 @@ class _SecretsPageState extends ConsumerState<SecretsPage> {
                   for (final SecretAuditEntry entry in entries)
                     Text(
                       <String>[
-                        _formatTime(entry.createdAt),
+                        formatLocalDateTime(entry.createdAt),
                         _auditActionLabel(entry.action),
                         if (entry.agentId != null)
                           _agentLabel(entry.agentId!),

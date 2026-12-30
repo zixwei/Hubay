@@ -14,6 +14,7 @@ import '../widgets/app_top_bar.dart';
 import '../widgets/content_column.dart';
 import 'third_party_connectors_section.dart';
 import '../core/l10n.dart';
+import '../core/time_format.dart';
 
 class ConnectorsPage extends ConsumerStatefulWidget {
   const ConnectorsPage({super.key, this.visitGeneration = 0});
@@ -492,14 +493,6 @@ class _ConnectorsPageState extends ConsumerState<ConnectorsPage> {
   }
 }
 
-String _fmtDate(DateTime? value) {
-  if (value == null) return '-';
-  final DateTime local = value.toLocal();
-  String two(int n) => n.toString().padLeft(2, '0');
-  return '${local.year}-${two(local.month)}-${two(local.day)}'
-      ' ${two(local.hour)}:${two(local.minute)}';
-}
-
 class _ConnectorCard extends StatelessWidget {
   const _ConnectorCard({
     required this.connector,
@@ -591,17 +584,17 @@ class _ConnectorCard extends StatelessWidget {
                   const SizedBox(height: 8),
                   _DetailRow(
                       label: tr('创建时间'),
-                      value: _fmtDate(connector.createdAt)),
+                      value: formatLocalDateTime(connector.createdAt, nullText: '-')),
                   const SizedBox(height: 8),
                   _DetailRow(
                       label: tr('更新时间'),
-                      value: _fmtDate(connector.updatedAt)),
+                      value: formatLocalDateTime(connector.updatedAt, nullText: '-')),
                   const SizedBox(height: 8),
                   _DetailRow(
                       label: tr('最近健康测试'),
                       value: connector.lastCheckedAt == null
                           ? tr('尚未测试')
-                          : '${_fmtDate(connector.lastCheckedAt)}'
+                          : '${formatLocalDateTime(connector.lastCheckedAt, nullText: '-')}'
                               ' · ${connector.lastCheckStatus}'
                               '${connector.lastCheckError.isEmpty ? '' : ' · ${connector.lastCheckError}'}'),
                   const SizedBox(height: 8),

@@ -32,6 +32,7 @@ import 'core/vendor_logos.dart';
 import 'core/thin_client.dart';
 import 'core/tunnel.dart';
 import 'core/window_bounds.dart';
+import 'core/time_format.dart';
 import 'pages/agents_page.dart';
 import 'pages/home_workbench_page.dart';
 import 'pages/approvals_page.dart';
@@ -3415,8 +3416,7 @@ String formatEt(DateTime? utc) {
   final DateTime dstEnd = nthSunday(u.year, 11, 1).add(const Duration(hours: 6));
   final bool dst = !u.isBefore(dstStart) && u.isBefore(dstEnd);
   final DateTime et = u.subtract(Duration(hours: dst ? 4 : 5));
-  String two(int n) => n.toString().padLeft(2, '0');
-  return '${et.year}-${two(et.month)}-${two(et.day)} ${two(et.hour)}:${two(et.minute)} ET';
+  return '${et.year}-${twoDigit(et.month)}-${twoDigit(et.day)} ${formatHourMinute(et)} ET';
 }
 
 /// 设置面板 (§4.6): 语言 / 外观 / 权限 / 通知 / 个性化 / 订阅 / 软件更新 / 高级设置。

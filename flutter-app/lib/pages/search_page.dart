@@ -12,6 +12,7 @@ import 'files_page.dart';
 import 'group_chat_pane.dart';
 import 'task_detail_page.dart';
 import '../core/l10n.dart';
+import '../core/time_format.dart';
 
 /// 全局搜索: 一个搜索框搜任务 (标题+正文)、任务消息、群聊消息、
 /// 共享文件 (按文件名), 结果按类型分组, 点一条进对应详情
@@ -377,8 +378,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     if (hit.status.isNotEmpty) parts.add(hit.status);
     final DateTime? at = hit.createdAt?.toLocal();
     if (at != null) {
-      String two(int v) => v.toString().padLeft(2, '0');
-      parts.add(trf('{0}月{1}日 {2}:{3}', <Object?>[at.month, at.day, two(at.hour), two(at.minute)]));
+      parts.add(trf('{0}月{1}日 {2}:{3}',
+          <Object?>[at.month, at.day, twoDigit(at.hour), twoDigit(at.minute)]));
     }
     return parts.join(' · ');
   }

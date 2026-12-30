@@ -13,6 +13,7 @@ import '../core/third_party_connectors.dart';
 import '../theme/app_theme.dart';
 import '../widgets/password_field.dart';
 import '../core/l10n.dart';
+import '../core/time_format.dart';
 
 /// 一键登录失败后是否自动展开粘贴备路 (第 8 条 B2): 除明确
 /// 用户取消外任何失败都展开, 不限异常类型 -- Notion 失败不全是
@@ -990,9 +991,8 @@ class _AccountRow extends StatelessWidget {
     final List<String> parts = <String>[];
     final DateTime? at = account.connectedAt;
     if (at != null) {
-      String two(int v) => v.toString().padLeft(2, '0');
       parts.add(trf('连接于 {0}', <Object?>[
-        '${two(at.month)}-${two(at.day)} ${two(at.hour)}:${two(at.minute)}'
+        '${twoDigit(at.month)}-${twoDigit(at.day)} ${formatHourMinute(at)}'
       ]));
     }
     switch (connectorAccountHealth(d, account, now: DateTime.now())) {
