@@ -8,7 +8,7 @@ Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)�
 
 `fleet-kit/app/main.py` 只许变小 (ceiling 护栏见
 [main-py-split-inventory.md](main-py-split-inventory.md)):
-本 PR 后 6,237 行 / 138 条 @app 路由 (基线 9,192 / 261)。
+本 PR 后 5,554 行 / 104 条 @app 路由 (基线 9,192 / 261)。
 一前缀一 PR, move-only, 路由快照零漂移, ceiling 同 PR 下调。
 
 已拆到 `fleet-kit/app/routers/` 的小前缀 (照此形继续搬):
@@ -39,7 +39,7 @@ main.py 仍重导出模型),
 workflow-runs (并入 routers/workflows.py, GET 列表/详情 +
 POST reconcile/cancel/pause/resume/retry + DELETE 及 _run_control
 helper; _advance_workflow* 是任务/审批钩子非路由, 留 main.py),
-files (本 PR: GET/POST /files + POST /files/url +
+files ( GET/POST /files + POST /files/url +
 GET /files/{file_id} + GET /files/{file_id}/download +
 PATCH/DELETE /files/{file_id} 及 WebMaterialIn 模型与
 _file_call/_require_file_project/_visible_file_row helper,
@@ -60,9 +60,13 @@ _is_lead_agent helper, main.py 仍重导出模型与 helper),
 auth (/auth 12 路由, browser session 5 + login identity 7,
 及 _session_response/_mint_session/_login_* helper 与
 _LOGIN_HEADERS, main.py 仍重导出 helper),
-oauth (本 PR: /oauth 10 路由及 OAuth*In 模型与
+oauth (/oauth 10 路由及 OAuth*In 模型与
 _oauth_http/_oauth_audit_hook helper, main.py 仍重导出
-模型与 helper, refresh loop 继续用 _oauth_audit_hook)。
+模型与 helper, refresh loop 继续用 _oauth_audit_hook),
+group_chats (本 PR: /group-chats 34 路由及 Group*In/Room*In
+模型与 _group_call 等 helper, main.py 仍重导出模型与
+_group_call; 共享 _rest_burn 抽到 app/rest_burn.py,
+main.py 重导出)。
 更早已拆: adapters, plugins, push_tokens, inbox, dispatch_score,
 audit_s3_* 四件。app 内模块: runners, oauth_mcp, projects,
 blackboard, pwa, home_workbench, remote_mcp。
