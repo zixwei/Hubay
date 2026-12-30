@@ -755,6 +755,7 @@ from app.routers import identity_bindings as _identity_bindings_router
 from app.routers import internal as _internal_router
 from app.routers import connect_codes as _connect_codes_router
 from app.routers import import_package as _import_package_router
+from app.routers import approval_grants as _approval_grants_router
 from app.routers.connect_codes import ConnectCodeIn, ConnectRedeemIn  # noqa: F401  (model import surface, move-only)
 from app.routers.identity_bindings import ACCOUNT_REF_HASH_PATTERN, _check_identity_ref  # noqa: F401  (shared helper, move-only)
 from app.routers import search as _search_router
@@ -774,6 +775,7 @@ app.include_router(_identity_bindings_router.router)
 app.include_router(_internal_router.router)
 app.include_router(_connect_codes_router.router)
 app.include_router(_import_package_router.router)
+app.include_router(_approval_grants_router.router)
 app.include_router(_search_router.router)
 app.include_router(_tenant_key_router.router)
 app.include_router(_adapters_router.router)
@@ -6241,27 +6243,6 @@ def always_allow_approval(approval_id: str,
         "grant_id": grant["grant_id"],
     })
     return {"approval": updated, "grant": grant}
-
-
-@app.get("/approval-grants")
-def list_approval_grants_route(auth=Depends(require_api_key)):
-    if auth.get("auth_kind") != "tenant":
-        raise HTTPException(status_code=403, detail="tenant_key_required")
-    return {"grants": approvals_service.list_standing_grants(
-        auth["tenant_id"])}
-
-
-@app.delete("/approval-grants/{grant_id}")
-def revoke_approval_grant_route(grant_id: str,
-                                auth=Depends(require_api_key)):
-    if auth.get("auth_kind") != "tenant":
-        raise HTTPException(status_code=403, detail="tenant_key_required")
-    tenant_id = auth["tenant_id"]
-    if not approvals_service.revoke_standing_grant(tenant_id, grant_id):
-        raise HTTPException(status_code=404, detail="not_found")
-    audit.record(tenant_id, "approvals.standing_grant_revoked",
-                 grant_id, {"grant_id": grant_id})
-    return {"revoked": True}
 
 
 # --- Workflow v0.1 (workflow-spec-v0.1) ---
