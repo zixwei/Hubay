@@ -1,14 +1,16 @@
-"""Workflow template routes (main.py split, move-only).
+"""Workflow template and run routes (main.py split, move-only).
 
 Moved verbatim from app/main.py: GET /workflows,
 GET /workflows/{workflow_id}, POST /workflows/templates,
 DELETE /workflows/{workflow_id} and
-POST /workflows/{workflow_id}/runs, plus the WorkflowRunIn model.
-No behavior change; workflows/observability are imported under the
-same aliases main.py uses (workflow_service/audit), so the existing
-monkeypatch surface keeps affecting these routes. The
-/workflow-runs prefix and the _advance_workflow* helpers stay in
-main.py for a later cut. See docs/code-map.md.
+POST /workflows/{workflow_id}/runs, plus the WorkflowRunIn model;
+then the /workflow-runs prefix (GET list/detail, POST reconcile,
+POST cancel/pause/resume/retry, DELETE) plus its _run_control
+helper. No behavior change; workflows/observability are imported
+under the same aliases main.py uses (workflow_service/audit), so
+the existing monkeypatch surface keeps affecting these routes.
+The _advance_workflow* helpers stay in main.py (task/approval
+hooks, not routes). See docs/code-map.md.
 """
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -96,3 +98,61 @@ def create_workflow_run(workflow_id: str, body: WorkflowRunIn,
          "principal": audit.principal(auth)},
     )
     return {**run, "stored": stored}
+
+
+@router.get("/workflow-runs")
+def list_workflow_runs(auth=Depends(require_api_key)):
+    return workflow_service.list_runs(auth["tenant_id"])
+
+
+@router.get("/workflow-runs/{run_id}")
+def get_workflow_run(run_id: str, auth=Depends(require_api_key)):
+    run = workflow_service.get_run(run_id, auth["tenant_id"])
+    if run is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    return run
+
+
+@router.post("/workflow-runs/{run_id}/reconcile")
+def reconcile_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
+    if workflow_service.get_run(run_id, auth["tenant_id"]) is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    workflow_service.advance(run_id)
+    return workflow_service.get_run(run_id, auth["tenant_id"])
+
+
+def _run_control(run_id, action, auth):
+    try:
+        result = workflow_service.control_run(run_id, auth["tenant_id"], action)
+    except workflow_service.RunConflict as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    if result is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    audit.record(auth["tenant_id"], f"workflow.run.{action}", run_id,
+                 {"run_id": run_id, "principal": audit.principal(auth)})
+    return result
+
+
+@router.post("/workflow-runs/{run_id}/cancel")
+def cancel_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
+    return _run_control(run_id, "cancel", auth)
+
+
+@router.post("/workflow-runs/{run_id}/pause")
+def pause_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
+    return _run_control(run_id, "pause", auth)
+
+
+@router.post("/workflow-runs/{run_id}/resume")
+def resume_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
+    return _run_control(run_id, "resume", auth)
+
+
+@router.post("/workflow-runs/{run_id}/retry")
+def retry_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
+    return _run_control(run_id, "retry", auth)
+
+
+@router.delete("/workflow-runs/{run_id}")
+def delete_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
+    return _run_control(run_id, "delete", auth)

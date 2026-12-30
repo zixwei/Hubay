@@ -5933,64 +5933,6 @@ def _advance_workflow_approval(approval):
         )
 
 
-@app.get("/workflow-runs")
-def list_workflow_runs(auth=Depends(require_api_key)):
-    return workflow_service.list_runs(auth["tenant_id"])
-
-
-@app.get("/workflow-runs/{run_id}")
-def get_workflow_run(run_id: str, auth=Depends(require_api_key)):
-    run = workflow_service.get_run(run_id, auth["tenant_id"])
-    if run is None:
-        raise HTTPException(status_code=404, detail="workflow run not found")
-    return run
-
-
-@app.post("/workflow-runs/{run_id}/reconcile")
-def reconcile_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
-    if workflow_service.get_run(run_id, auth["tenant_id"]) is None:
-        raise HTTPException(status_code=404, detail="workflow run not found")
-    workflow_service.advance(run_id)
-    return workflow_service.get_run(run_id, auth["tenant_id"])
-
-
-def _run_control(run_id, action, auth):
-    try:
-        result = workflow_service.control_run(run_id, auth["tenant_id"], action)
-    except workflow_service.RunConflict as e:
-        raise HTTPException(status_code=409, detail=str(e))
-    if result is None:
-        raise HTTPException(status_code=404, detail="workflow run not found")
-    audit.record(auth["tenant_id"], f"workflow.run.{action}", run_id,
-                 {"run_id": run_id, "principal": audit.principal(auth)})
-    return result
-
-
-@app.post("/workflow-runs/{run_id}/cancel")
-def cancel_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
-    return _run_control(run_id, "cancel", auth)
-
-
-@app.post("/workflow-runs/{run_id}/pause")
-def pause_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
-    return _run_control(run_id, "pause", auth)
-
-
-@app.post("/workflow-runs/{run_id}/resume")
-def resume_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
-    return _run_control(run_id, "resume", auth)
-
-
-@app.post("/workflow-runs/{run_id}/retry")
-def retry_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
-    return _run_control(run_id, "retry", auth)
-
-
-@app.delete("/workflow-runs/{run_id}")
-def delete_workflow_run(run_id: str, auth=Depends(require_tenant_auth)):
-    return _run_control(run_id, "delete", auth)
-
-
 # --- Group chat v0.1 (docs/group-chat-spec-v0.1.md) ---
 #
 # Create / list / get / messages / timeline take either key
