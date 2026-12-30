@@ -41,6 +41,30 @@ curl http://127.0.0.1:8000/health
 {"status": "ok", "service": "agent-fleet-hub", "version": "1.0.0-fleet-kit"}
 ```
 
+## 设置 OAuth MCP 公网 origin (ChatGPT/Codex/Grok/Cursor)
+
+当 Hub 通过公网 HTTPS origin 对外可达时, 在启动前于 `.env` 中设置:
+
+```bash
+AI_FLEET_HUB_PUBLIC_URL=https://hub.example.com
+```
+
+该值只填写 origin, 不要带路径。修改后需要重启或重新创建容器/服务
+使其生效。未设置时 OAuth discovery 返回 503 (fail-closed),
+ChatGPT/Codex/Grok/Cursor 等客户端无法完成 OAuth MCP 握手。
+
+验证 OAuth discovery 是否正常:
+
+```bash
+curl -fsS https://hub.example.com/.well-known/oauth-protected-resource
+curl -fsS https://hub.example.com/.well-known/oauth-authorization-server
+```
+
+两者都应返回 200 JSON, 且 `issuer`, `resource` 与公网 origin 一致。
+
+注意: 如果以后更换公网 origin, 需要重新绑定各 OAuth 客户端,
+并重新配置插件包中的公网地址。
+
 ## 数据如何持久化
 
 - 服务使用 `AI_FLEET_DB=sqlite:////data/fleet.db`（注意是四个斜杠：
