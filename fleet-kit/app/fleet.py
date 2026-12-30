@@ -324,7 +324,8 @@ def add_task(tenant_id, auth, task_id, title, depends_on=(), hub_task_id=None,
              reviewer=None, assignee=None, level="normal", acceptance="",
              instruction=None, deliverables=(), acceptance_criteria=(),
              non_goals=(), priority=0, blocking_release=False, unresolved=(),
-             category="", confirm_category=False):
+             category="", confirm_category=False, auto_claim=False,
+             lease_minutes=None):
     # #qsbm6z review F3: one normalization + self-review guard for every
     # card-creation path (agent key and tenant key alike; Board.add_task
     # enforces the same rule as a backstop). reviewer == assignee would
@@ -364,15 +365,39 @@ def add_task(tenant_id, auth, task_id, title, depends_on=(), hub_task_id=None,
                 recipient_agent_id=assignee, kind="fleet_dispatch",
                 ref_id=task_id, level=level,
                 sender_agent_id=role_of(auth))
-    return mutate(tenant_id, lambda b: b.add_task(
-        task_id, title, depends_on=list(depends_on), dispatcher=role_of(auth),
-        reviewer=reviewer, assignee=assignee,
-        acceptance=[acceptance] if acceptance else [],
-        instruction=instruction, deliverables=deliverables,
-        acceptance_criteria=acceptance_criteria, non_goals=non_goals,
-        priority=priority, blocking_release=blocking_release,
-        unresolved=unresolved, category=category,
-        confirm_category=confirm_category), after_extra=after)
+    def _add_and_maybe_claim(board):
+        # Explicit dispatch only (auto_claim=True): claim the
+        # lease in the same transaction -- holder + attempt +
+        # working heartbeat -- so a direct dispatch never reads
+        # as idle. Ordinary creation keeps pending_handoff.
+        # Payment/R-01 cards never auto-claim
+        # (dispatch_auto.should_auto_claim); a claim Board refuses
+        # (deps/unresolved/blocker) leaves the card
+        # pending_handoff for the normal ACK ladder, it does not
+        # fail the dispatch.
+        from app import dispatch_auto
+        task = board.add_task(
+            task_id, title, depends_on=list(depends_on),
+            dispatcher=role_of(auth), reviewer=reviewer,
+            assignee=assignee,
+            acceptance=[acceptance] if acceptance else [],
+            instruction=instruction, deliverables=deliverables,
+            acceptance_criteria=acceptance_criteria,
+            non_goals=non_goals, priority=priority,
+            blocking_release=blocking_release, unresolved=unresolved,
+            category=category, confirm_category=confirm_category)
+        if dispatch_auto.should_auto_claim(
+                assignee=assignee, category=category,
+                auto_claim=auto_claim):
+            lease = (timedelta(minutes=lease_minutes)
+                     if lease_minutes is not None else None)
+            try:
+                board.claim(task_id, assignee, lease=lease,
+                            restatement="auto-claimed at dispatch")
+            except FleetError:
+                pass  # stays pending_handoff; ACK ladder owns it
+        return task
+    return mutate(tenant_id, _add_and_maybe_claim, after_extra=after)
 
 
 def claim(tenant_id, auth, task_id, lease_minutes=None, expected_version=None,
@@ -836,8 +861,15 @@ def heartbeat_view(hb, now, tenant_id=None):
         presence_state = "stale"
     else:
         presence_state = "unknown"
+    from app import dispatch_auto
+    derived = dispatch_auto.derive_member_state(
+        heartbeat_status=hb.status.value, heartbeat_at=hb.at,
+        lease_expires=hb.lease_expires, held_attempt=hb.attempt_id,
+        now=now)
     return {
         "role": hb.role,
+        "derived_state": derived["state"],
+        "derived_source": derived["source"],
         "status": truth["state"],
         "reported_status": hb.status.value,
         "attempt_id": hb.attempt_id,
@@ -872,13 +904,23 @@ def board_view(tenant_id):
     for c in board.cards.values():
         row = approvals_service.approval_for_card(tenant_id, c.id)
         approval_ids[c.id] = row["approval_id"] if row else None
+    from app import dispatch_auto
+    task_views = [task_view(t, links) for t in tasks]
+    heartbeat_views = [heartbeat_view(h, now, tenant_id)
+                       for h in sorted(board.status_table.values(),
+                                       key=lambda x: x.role)]
     return {
+        "member_states": {
+            h["role"]: {"state": h["derived_state"],
+                        "source": h["derived_source"]}
+            for h in heartbeat_views},
+        "timeout_alerts": dispatch_auto.timeout_alerts(
+            task_views, heartbeat_views, now=now),
         # taskflow step 3 B6 v3: server clock anchor, same `now`
         # heartbeat_view lease_expired is judged against.
         "server_time": _iso(now),
-        "tasks": [task_view(t, links) for t in tasks],
-        "heartbeats": [heartbeat_view(h, now, tenant_id)
-                       for h in sorted(board.status_table.values(), key=lambda x: x.role)],
+        "tasks": task_views,
+        "heartbeats": heartbeat_views,
         "questions": [
             {"question_id": q.id, "attempt_id": q.attempt_id, "raised_by": q.raised_by,
              "text": q.text, "options": dict(q.options), "recommendation": q.recommendation,

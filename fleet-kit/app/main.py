@@ -320,7 +320,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.routing import Match
 
-from app import config
+from app import config, dispatch_auto
 from app import identity
 from app.identity import (
     UNAUTHENTICATED_ACTOR,
@@ -8022,7 +8022,7 @@ class FleetNonGoalIn(BaseModel):
     judge: str = Field(min_length=1, max_length=2000)
 
 
-class FleetTaskIn(BaseModel):
+class FleetTaskIn(dispatch_auto.DispatchFields, BaseModel):
     task_id: str = Field(pattern=FLEET_ID_PATTERN)
     title: str = Field(min_length=1, max_length=500)
     depends_on: list[str] = []
@@ -8302,7 +8302,7 @@ def fleet_add_task(body: FleetTaskIn, auth=Depends(require_api_key)):
                         blocking_release=body.blocking_release,
                         unresolved=body.unresolved,
                         category=body.category,
-                        confirm_category=body.confirm_category)
+                        confirm_category=body.confirm_category, **body.dispatch_kwargs())
     except Exception:
         _rest_burn(auth, auth["tenant_id"], "fleet_add_task",
                      consumed_approval)
