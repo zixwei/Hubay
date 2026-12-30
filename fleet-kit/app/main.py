@@ -746,6 +746,7 @@ from app.routers import adapters as _adapters_router
 from app.routers import csp_report as _csp_report_router
 from app.routers.csp_report import _csp_report_store  # noqa: F401  (test import surface, move-only)
 from app.routers import dispatch_score as _dispatch_score_router
+from app.routers import entitlement as _entitlement_router
 from app.routers import inbox as _inbox_router
 from app.routers import needs_you as _needs_you_router
 from app.routers import plugins as _plugins_router
@@ -760,6 +761,7 @@ app.include_router(_csp_report_router.router)
 app.include_router(_inbox_router.router)
 app.include_router(_needs_you_router.router)
 app.include_router(_dispatch_score_router.router)
+app.include_router(_entitlement_router.router)
 app.include_router(_adapters_router.router)
 app.include_router(_plugins_router.router)
 app.include_router(_push_tokens_router.router)
@@ -2990,26 +2992,6 @@ def get_agent_subscription(agent_id: str, auth=Depends(require_api_key)):
             tenant_id, agent_id, datetime.now(timezone.utc)
         ),
         "subscription_status": db.subscription_status_for_agent(tenant_id, agent_id),
-    }
-
-
-@app.get("/entitlement/status")
-def entitlement_status(auth=Depends(require_api_key)):
-    """1a: the caller's entitlement state + 1b sync health. Allowlisted
-    in every state so a refused client can always read its reason.
-    payment_ref and credentials are never returned."""
-    state = entitlement_service.sync_state()
-    return {
-        "tenant_id": auth["tenant_id"],
-        "agent_id": auth.get("agent_id"),
-        "state": entitlement_service.entitlement_state(
-            auth["tenant_id"], auth.get("agent_id")),
-        "gate_enabled": config.ENTITLEMENT_GATE_ENABLED,
-        "sync": {
-            "last_success_at": state["last_success_at"],
-            "last_reconcile_at": state["last_reconcile_at"],
-            "consecutive_failures": state["consecutive_failures"],
-        },
     }
 
 
