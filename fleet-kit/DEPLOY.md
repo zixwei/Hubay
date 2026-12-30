@@ -60,7 +60,7 @@ curl -fsS https://hub.example.com/.well-known/oauth-protected-resource
 curl -fsS https://hub.example.com/.well-known/oauth-authorization-server
 ```
 
-两者都应返回 200 JSON, 且 `issuer`, `resource` 与公网 origin 一致。
+两者都应返回 200 JSON, 且 `issuer` 等于公网 origin, `resource` 等于公网 origin 加 `/mcp`。
 
 注意: 如果以后更换公网 origin, 需要重新绑定各 OAuth 客户端,
 并重新配置插件包中的公网地址。
