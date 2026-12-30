@@ -16,22 +16,41 @@ table level and stop main.py growing back:
    decorators may go down as prefixes move out, never up. Split PRs
    lower the ceilings to the new actuals in the same PR.
 
+Collection runs in a fresh subprocess: several audit tests
+re-include routers into the shared app object (test_audit_s3_*),
+which would otherwise pollute the in-process route table with
+duplicates depending on test order.
+
 Run:  python -m pytest tests/test_main_route_inventory.py -q
 """
 import json
 import os
 import re
-
-from app.main import app
-from app.route_inventory import collect_routes, route_keys
+import subprocess
+import sys
 
 HERE = os.path.dirname(__file__)
+FLEET_KIT = os.path.normpath(os.path.join(HERE, ".."))
 SNAPSHOT = os.path.join(HERE, "main_route_inventory.json")
-MAIN_PY = os.path.join(HERE, "..", "app", "main.py")
+MAIN_PY = os.path.join(FLEET_KIT, "app", "main.py")
 
 # fd277d3 actuals. Lower in split PRs; never raise.
 MAIN_PY_LINE_CEILING = 9192
 MAIN_PY_ROUTE_CEILING = 261
+
+_COLLECT = (
+    "import json;"
+    "from app.main import app;"
+    "from app.route_inventory import collect_routes;"
+    "print(json.dumps(collect_routes(app)))"
+)
+
+
+def _fresh_routes():
+    out = subprocess.run(
+        [sys.executable, "-c", _COLLECT], cwd=FLEET_KIT,
+        capture_output=True, text=True, timeout=120, check=True)
+    return [tuple(row) for row in json.loads(out.stdout)]
 
 
 def _frozen():
@@ -40,7 +59,7 @@ def _frozen():
 
 
 def test_route_table_matches_frozen_snapshot():
-    current = route_keys(app)
+    current = sorted(f"{m} {p}" for m, p, _mod in _fresh_routes())
     frozen = _frozen()
     added = sorted(set(current) - set(frozen))
     removed = sorted(set(frozen) - set(current))
@@ -53,7 +72,7 @@ def test_route_table_matches_frozen_snapshot():
 
 
 def test_no_duplicate_routes():
-    keys = route_keys(app)
+    keys = [f"{m} {p}" for m, p, _mod in _fresh_routes()]
     assert len(keys) == len(set(keys))
 
 
@@ -64,7 +83,7 @@ def test_main_py_only_shrinks():
     decorators = len(re.findall(
         r"^@app\.(?:get|post|put|patch|delete|websocket|head|options)\(",
         source, re.M))
-    main_routes = sum(1 for _m, _p, module in collect_routes(app)
+    main_routes = sum(1 for _m, _p, module in _fresh_routes()
                       if module == "app.main")
     assert lines <= MAIN_PY_LINE_CEILING, (
         f"app/main.py grew to {lines} lines (ceiling "
