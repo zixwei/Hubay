@@ -50,14 +50,15 @@ blackboard, pwa, home_workbench, remote_mcp。
 
 隔开规矩 (2026-12-30 实测现状, 新代码照此守):
 - `pages/` 不互引: 跨页要用的东西先抽到 `widgets/` 或 `core/`
-  再用。存量待拆 (2026-12-30 实测, 逐刀清): approvals /
-  task_detail / tasks 引 agents_page 的 kSeedAgentIds,
-  workflows 引 isDisplayMember, group_chat_pane 引
+  再用。存量待拆 (2026-12-30 实测, 逐刀清): group_chat_pane 引
   LocalSendState/newDispatchKey/taskStatusLabel; agents_page
   引 global_board_pane/group_chat_pane/project_dialog/
   task_detail_page。上传共用件 (MIME 表/uploadMimeFor/大小
   显示/上限分块) 已抽 `core/upload_helpers.dart`, files_page
-  不再引 agents_page。
+  不再引 agents_page; 种子成员 kSeedAgentIds/isDisplayMember
+  已抽 `core/seed_agents.dart` (agents_page 只重导出保 main
+  调用方不变), approvals/tasks/task_detail/workflows 不再
+  为它引 agents_page。
 - `core/` / `widgets/` / `theme/` 不 import `pages/` (实测 0 处)。
 - 同一概念只许一个定义处: 状态词, quota 显示, 文件大小
   显示 (core/upload_helpers.formatFileSize, models 只重导出),

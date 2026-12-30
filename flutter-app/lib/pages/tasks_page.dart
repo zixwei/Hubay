@@ -17,7 +17,7 @@ import '../theme/app_theme.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/fleet_board_pane.dart';
 import '../widgets/motion.dart';
-import 'agents_page.dart' show kSeedAgentIds;
+import '../core/seed_agents.dart' show kSeedAgentIds;
 import 'task_detail_page.dart';
 import '../core/l10n.dart';
 import '../core/app_log.dart';
