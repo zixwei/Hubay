@@ -11,7 +11,7 @@ agent 用自己的钥匙取用, 没授权的一律 403。程序里「密钥库�
 
 | 接口 | 谁能用 | 说明 |
 |---|---|---|
-| `POST /secrets` | 租户钥匙 (主人) | 新增或更新一条; `agent_ids` 给了就同时替换授权名单, 不给则保持原授权; `keep_sensitive_fields=true` 时结构化更新留空的敏感字段保留已存值; `validity_days` 见下「有效期」 |
+| `POST /secrets` | 租户钥匙 (主人) 或 lead agent 钥匙 | lead 判定: agent 记录 role/permission=lead 或租户配置的 fleet lead, 无记录/判不出 fail-closed 403, 非 lead 403; lead 覆盖已有条目须 `confirm_overwrite=true` 否则 409; 写入带授权名单与审计 (只记名) | 新增或更新一条; `agent_ids` 给了就同时替换授权名单, 不给则保持原授权; `keep_sensitive_fields=true` 时结构化更新留空的敏感字段保留已存值; `validity_days` 见下「有效期」 |
 | `GET /secrets` | 租户钥匙 | 名字 + 授权名单 + 时间 + 到期倒计时, 无原文、无密文 |
 | `GET /secrets/expiry/reminders` | 租户钥匙 | 领到期提醒: 到期前 7/3/1 天各一条, 每条只发一次 (原子认领) |
 | `PUT /secrets/{name}/expiry` | 租户钥匙 | 只改有效期不重填值: `validity_days` 正整数重新计时, `null` 永不过期, 缺字段拒绝 |

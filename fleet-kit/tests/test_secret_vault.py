@@ -1162,3 +1162,56 @@ def test_non_ascii_kid_migration_failed_others_migrate(client, fresh_db):
     # Per-tenant rotate likewise reports, never raises TypeError.
     rotated = secret_vault.rotate("tenant-a")
     assert rotated["failed"] == ["broken-key"]
+
+
+def _make_lead(agent_id="muse"):
+    from app import storage as db
+    rec = db.get_agent(agent_id, tenant_id="tenant-a")
+    db.update_agent_profile(agent_id, "tenant-a", rec["name"], "lead")
+
+
+def test_lead_agent_writes_secret_with_grants_and_audit(client):
+    _make_lead()
+    r = client.post("/secrets", headers=MUSE, json={
+        "name": "lead-written", "value": FAKE, "agent_ids": ["xuse"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["created"] is True
+    assert r.json()["agent_ids"] == ["xuse"]
+    assert FAKE not in r.text
+    got = client.get("/agent/secrets/lead-written", headers=XUSE)
+    assert got.status_code == 200 and got.json()["value"] == FAKE
+    audit = client.get("/audit", headers=TENANT).json()
+    creates = [e for e in audit if e["action"] == "secret.create"
+               and e.get("target") == "lead-written"]
+    assert creates and "muse" in json.dumps(creates)
+    assert FAKE not in json.dumps(audit)
+
+
+def test_non_lead_agent_write_403(client):
+    r = client.post("/secrets", headers=XUSE, json={
+        "name": "nope", "value": FAKE, "agent_ids": ["xuse"]})
+    assert r.status_code == 403
+    assert r.json() == {"detail": "lead credential required"}
+    assert client.get("/secrets", headers=TENANT).json() == []
+
+
+def test_lead_overwrite_requires_confirmation(client):
+    _make_lead()
+    body = {"name": "lead-written", "value": FAKE,
+            "agent_ids": ["xuse"]}
+    assert client.post("/secrets", headers=MUSE,
+                       json=body).status_code == 200
+    again = client.post("/secrets", headers=MUSE, json={
+        **body, "value": "fake-rotated-value"})
+    assert again.status_code == 409
+    assert again.json() == {
+        "detail": "secret_overwrite_confirmation_required"}
+    ok = client.post("/secrets", headers=MUSE, json={
+        **body, "value": "fake-rotated-value",
+        "confirm_overwrite": True})
+    assert ok.status_code == 200 and ok.json()["created"] is False
+    got = client.get("/agent/secrets/lead-written", headers=XUSE)
+    assert got.json()["value"] == "fake-rotated-value"
+    # Tenant admin path unchanged: no confirmation needed.
+    assert _put(client, name="lead-written",
+                value=FAKE).status_code == 200
