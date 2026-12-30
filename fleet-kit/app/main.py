@@ -392,18 +392,40 @@ def _route_template_label(request):
     /health and grew hold stats per id (B1, 2026-12-19). Unmatched
     paths get one fixed label, never the raw path."""
     partial = None
-    for route in request.app.routes:
+    for route, prefix in _walk_routes(request.app.routes):
+        scope = request.scope
+        if prefix:
+            path = scope.get("path", "")
+            if not path.startswith(prefix):
+                continue
+            scope = {**scope, "path": path[len(prefix):] or "/"}
         try:
-            match, _child = route.matches(request.scope)
+            match, _child = route.matches(scope)
         except Exception:
             continue
         if match == Match.FULL:
-            return getattr(route, "path", None) or "(unmatched)"
+            path = getattr(route, "path", None)
+            return prefix + path if path else "(unmatched)"
         if match == Match.PARTIAL and partial is None:
             # Path matched, method did not (405): template still
             # identifies the route family without leaking ids.
-            partial = getattr(route, "path", None)
+            path = getattr(route, "path", None)
+            partial = prefix + path if path else None
     return partial or "(unmatched)"
+
+
+def _walk_routes(routes, prefix=""):
+    """Flatten app.routes, recursing into FastAPI >= 0.163 lazy
+    _IncludedRouter wrappers (same shape route_inventory walks);
+    without this, routes moved to app/routers/ label "(unmatched)"
+    and hold stats lose their template (deliveries ack, 2026-12-30)."""
+    for route in routes:
+        if type(route).__name__ == "_IncludedRouter":
+            ctx = route.include_context
+            yield from _walk_routes(route.original_router.routes,
+                                    prefix + (ctx.prefix or ""))
+        else:
+            yield route, prefix
 
 
 @app.middleware("http")
@@ -771,7 +793,10 @@ from app.routers import skills as _skills_router
 from app.routers import approvals as _approvals_router
 from app.routers import deliveries as _deliveries_router
 from app.routers.approvals import ApprovalDecisionBody, ApprovalRequestBody, _advance_fleet_action_card, _advance_workflow, _advance_workflow_approval  # noqa: F401  (model/helper import surface, move-only)
-from app.routers.deliveries import ReplyStateIn, _watch_batch  # noqa: F401  (model/helper import surface, move-only)
+from app.routers.deliveries import (  # noqa: F401  (model/helper/handler import surface, move-only)
+    ReplyStateIn, _watch_batch, ack_delivery, correct_reply_state,
+    deliveries_dual_run, deliveries_health, deliveries_stream,
+    my_deliveries, resend_delivery, retry_deliveries, watch_deliveries)
 from app.routers.skills import AutoSkillIn, SkillInstallIn, _agent_in_tenant_or_404  # noqa: F401  (model/helper import surface, move-only)
 from app.routers.workflows import WorkflowRunIn  # noqa: F401  (model import surface, move-only)
 from app.routers.billing import CheckoutIn  # noqa: F401  (model import surface, move-only)

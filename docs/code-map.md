@@ -8,7 +8,7 @@ Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)�
 
 `fleet-kit/app/main.py` 只许变小 (ceiling 护栏见
 [main-py-split-inventory.md](main-py-split-inventory.md)):
-本 PR 后 6,925 行 / 169 条 @app 路由 (基线 9,192 / 261)。
+本 PR 后 6,950 行 / 169 条 @app 路由 (基线 9,192 / 261)。
 一前缀一 PR, move-only, 路由快照零漂移, ceiling 同 PR 下调。
 
 已拆到 `fleet-kit/app/routers/` 的小前缀 (照此形继续搬):

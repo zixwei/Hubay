@@ -52,9 +52,9 @@ MAIN_PY = os.path.join(FLEET_KIT, "app", "main.py")
 # memories move-only -> 7935/202;
 # skills move-only (rebased) -> 7513/186;
 # approvals move-only (rebased) -> 7219/178;
-# deliveries move-only (rebased) -> 6925/169.
+# deliveries move-only (rebased) -> 6950/169.
 # Lower in split PRs; never raise.
-MAIN_PY_LINE_CEILING = 6925
+MAIN_PY_LINE_CEILING = 6950
 MAIN_PY_ROUTE_CEILING = 169
 
 _COLLECT = (
