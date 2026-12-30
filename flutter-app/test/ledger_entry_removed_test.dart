@@ -4,8 +4,18 @@ import 'package:flutter_test/flutter_test.dart';
 
 // 账本可见入口删除矩阵: 左侧导航 / 保活槽 / 启动页深链 / 设置选项
 // 全部不可达; 后端账本表/API/页代码一并删除 (主人确认删表)。
+// main.dart 已拆 part 文件: 源码形状断言读主文件 + 各 part 拼接
+// (原序), 断言口径与拆分前一致。
+String _mainSource() => <String>[
+      'lib/main.dart',
+      'lib/main_settings_page.dart',
+      'lib/main_shell.dart',
+      'lib/main_update.dart',
+      'lib/main_settings_panel.dart',
+    ].map((String p) => File(p).readAsStringSync()).join('\n');
+
 void main() {
-  final String main = File('lib/main.dart').readAsStringSync();
+  final String main = _mainSource();
 
   test('left nav has no ledger entry and no ledger page builder', () {
     expect(main, isNot(contains("tr('账本')")));
