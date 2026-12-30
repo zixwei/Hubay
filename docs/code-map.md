@@ -8,7 +8,7 @@ Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)�
 
 `fleet-kit/app/main.py` 只许变小 (ceiling 护栏见
 [main-py-split-inventory.md](main-py-split-inventory.md)):
-本 PR 后 7,935 行 / 202 条 @app 路由 (基线 9,192 / 261)。
+本 PR 后 7,761 行 / 193 条 @app 路由 (基线 9,192 / 261)。
 一前缀一 PR, move-only, 路由快照零漂移, ceiling 同 PR 下调。
 
 已拆到 `fleet-kit/app/routers/` 的小前缀 (照此形继续搬):
@@ -44,10 +44,12 @@ GET /files/{file_id} + GET /files/{file_id}/download +
 PATCH/DELETE /files/{file_id} 及 WebMaterialIn 模型与
 _file_call/_require_file_project/_visible_file_row helper,
 main.py 仍重导出模型与 helper),
-memories (本 PR: GET/POST /memories + POST archive-task/import +
+memories (GET/POST /memories + POST archive-task/import +
 GET export/详情 + PATCH/DELETE 详情 + POST confirm/reject/undo/
 archive/rollback + GET ops/revisions 及 _memory_call/_memory_audit
-helper)。
+helper),
+skills (本 PR: /skills 9 路由及 AutoSkillIn/SkillInstallIn 模型与
+_agent_in_tenant_or_404 helper, main.py 仍重导出模型与 helper)。
 更早已拆: adapters, plugins, push_tokens, inbox, dispatch_score,
 audit_s3_* 四件。app 内模块: runners, oauth_mcp, projects,
 blackboard, pwa, home_workbench, remote_mcp。
