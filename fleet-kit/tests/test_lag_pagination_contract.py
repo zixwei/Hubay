@@ -134,6 +134,34 @@ def test_messages_since_dual_shape(client):
                           params={"since": bad}).status_code == 422
 
 
+def test_messages_limit_since_paging(client):
+    """limit+since: one page, real has_more, next_cursor is the
+    page's last seq; following it drains without dupes. No
+    limit keeps the old shape; bad limit 422."""
+    _seed_messages()
+    seqs = [m["seq"] for m in client.get("/tasks/task-0/messages").json()]
+    r = client.get("/tasks/task-0/messages",
+                   params={"since": 0, "limit": 2})
+    body = r.json()
+    assert [m["message_id"] for m in body["messages"]] == ["m0", "m1"]
+    assert body["has_more"] is True and body["total"] == 3
+    assert body["next_cursor"] == seqs[1]
+    r2 = client.get("/tasks/task-0/messages",
+                    params={"since": body["next_cursor"], "limit": 2})
+    body2 = r2.json()
+    assert [m["message_id"] for m in body2["messages"]] == ["m2"]
+    assert body2["has_more"] is False
+    assert body2["next_cursor"] == seqs[-1]
+    # since without limit unchanged: all fresh, has_more False.
+    r3 = client.get("/tasks/task-0/messages", params={"since": 0})
+    assert len(r3.json()["messages"]) == 3
+    assert r3.json()["has_more"] is False
+    for bad in ("0", "201", "-1", "abc"):
+        assert client.get("/tasks/task-0/messages",
+                          params={"since": 0,
+                                  "limit": bad}).status_code == 422
+
+
 def test_messages_since_403_unfiltered(client):
     _seed_messages()
     main.app.dependency_overrides[main.require_api_key] = lambda: {
@@ -438,3 +466,33 @@ def test_cursor_int64_overflow_422_never_500(client):
         "before_task_id": neg}).status_code == 422
     assert client.get("/tasks/task-0/timeline", params={
         "before_seq": str(2**63)}).status_code == 422
+
+
+def test_messages_limit_alone_pages_from_zero(client):
+    """B-LIMIT-ALONE-IGNORED: ?limit=2 without since pages from
+    seq 0 (dict shape, bounded body), never silently returns
+    the full bare list. No params keeps bare list; bad limit
+    alone still 422."""
+    _seed_messages()
+    seqs = [m["seq"] for m in client.get(
+        "/tasks/task-0/messages").json()]
+    r = client.get("/tasks/task-0/messages", params={"limit": 2})
+    assert r.status_code == 200
+    body = r.json()
+    assert isinstance(body, dict)
+    assert [m["message_id"] for m in body["messages"]] == [
+        "m0", "m1"]
+    assert body["has_more"] is True and body["total"] == 3
+    assert body["next_cursor"] == seqs[1]
+    r2 = client.get("/tasks/task-0/messages", params={
+        "since": body["next_cursor"], "limit": 2})
+    assert [m["message_id"] for m in r2.json()["messages"]] == ["m2"]
+    assert r2.json()["has_more"] is False
+    # limit covering all: has_more False, cursor at max seq.
+    r3 = client.get("/tasks/task-0/messages", params={"limit": 200})
+    assert len(r3.json()["messages"]) == 3
+    assert r3.json()["has_more"] is False
+    assert r3.json()["next_cursor"] == seqs[-1]
+    for bad in ("0", "201", "-1", "abc"):
+        assert client.get("/tasks/task-0/messages",
+                          params={"limit": bad}).status_code == 422

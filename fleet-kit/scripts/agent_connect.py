@@ -296,7 +296,10 @@ def _load_persisted_cache() -> None:
     if isinstance(cursors, dict):
         for scope_key, per_task in cursors.items():
             if isinstance(per_task, dict):
-                _INBOX_CURSORS.setdefault(scope_key, per_task)
+                # Cap on load too: a disk file written before the
+                # authoritative-prune fix may hold >256 tasks.
+                items = list(per_task.items())[-_ETAG_CACHE_MAX:]
+                _INBOX_CURSORS.setdefault(scope_key, dict(items))
 
 
 def _persist_cache() -> None:
@@ -324,8 +327,26 @@ def _persist_cache() -> None:
         except (OSError, ValueError):
             pass
         merged.update(_ETAG_CACHE)
+        # B-CURSOR-CAP-RESURRECT: a scope present in memory is
+        # authoritative -- replace the disk copy wholesale so
+        # 256-cap evictions actually land instead of being merged
+        # back from the old disk state. Scopes only on disk (other
+        # identities) are kept, capped to the newest 256.
+        for scope_key in list(cursors):
+            per_task = cursors[scope_key]
+            if not isinstance(per_task, dict):
+                cursors[scope_key] = {}
+            elif len(per_task) > _ETAG_CACHE_MAX:
+                cursors[scope_key] = dict(
+                    list(per_task.items())[-_ETAG_CACHE_MAX:])
         for scope_key, per_task in _INBOX_CURSORS.items():
-            cursors.setdefault(scope_key, {}).update(per_task)
+            if not per_task:
+                # Empty in-memory scope (load raced/missed the
+                # file) must not wipe another process's disk
+                # scope; keep the capped disk copy above.
+                continue
+            cursors[scope_key] = dict(
+                list(per_task.items())[-_ETAG_CACHE_MAX:])
         entries = []
         for (hub_url, req_path, scope), (etag, payload) in (
                 list(merged.items())[-_ETAG_CACHE_MAX:]):
@@ -719,19 +740,68 @@ def _inbox_scope_key() -> str:
     return "|".join(_etag_cache_key(HUB_URL, "/inbox", AGENT_KEY))
 
 
+# inbox messages 分页 (2026-12-29 yuse 实测): 首次全量单任务
+# messages 约 32KB, 传输中途截断 IncompleteRead 三发全挂
+# (partial/expected 28811/32241 等), cursor 未种, 单任务失败
+# 整表 fail-fast exit1。修法: limit+since 逐页拉, 每页成功
+# 立即原子持久化 cursor+history (部分进度也种 cursor, 下轮
+# since 续拉不丢页); 页失败 limit 减半换参数重试至多 2 次
+# (20->10->5, 同参数不原样重打), 仍败 per-task 降级。
+_INBOX_MESSAGES_PAGE = 20
+_INBOX_MESSAGES_MAX_PAGES = 100
+
+
+def _persist_inbox_task(scope, task_id, cursor, history):
+    # Refresh recency so the 256 cap evicts least-recently-used,
+    # not a task that is actively paging.
+    scope.pop(task_id, None)
+    scope[task_id] = {"cursor": cursor, "messages": history}
+    while len(scope) > _ETAG_CACHE_MAX:
+        scope.pop(next(iter(scope)))
+    _persist_cache()
+
+
+def _fetch_messages_page(task, cursor, limit):
+    """One messages page with parameter-change retries.
+
+    Returns (status, data, endpoint). Transport truncation
+    (status 0 after request()'s own GET retries) or 5xx: halve
+    limit and retry the same page, at most 2 parameter changes
+    (G-11: never re-fire the identical request). 400/404/422
+    (old Hub rejecting limit): one since-only fallback; its
+    failure returns as-is for per-task degradation, cursor
+    stays at the last persisted page."""
+    page_limit = limit
+    for shrink in range(3):
+        endpoint = (f"/tasks/{task}/messages"
+                    f"?since={cursor}&limit={page_limit}")
+        status, data = request("GET", endpoint)
+        if status in (400, 404, 422):
+            endpoint = f"/tasks/{task}/messages?since={cursor}"
+            status, data = request("GET", endpoint)
+            return status, data, endpoint
+        if status == 200 or not (status == 0 or status >= 500):
+            return status, data, endpoint
+        if shrink == 2:
+            return status, data, endpoint
+        page_limit = max(1, page_limit // 2)
+    return status, data, endpoint  # pragma: no cover
+
+
 def _task_with_messages(t, incremental=False):
     """(status, task+messages) -- a DM's text lives in the task.body
     message and a reply in a later message, so listing tasks alone
     cannot show what was said either way.
 
-    incremental=True (#jty691): the Hub messages endpoint takes
-    ?since=<seq> and returns {messages, next_cursor}; the cursor
-    plus normalized history persist beside the state file, so a
-    one-shot inbox only downloads messages newer than the last
-    run and merges them into the cached history (output shape
-    unchanged). An old Hub that answers a bare list to ?since=
-    degrades to full replace; 400/404/422 falls back to one full
-    fetch; 403 and other errors surface unchanged."""
+    incremental=True (#jty691 + truncation fix): page through
+    ?since=<seq>&limit=20, merging into persisted history; each
+    page persists cursor+history atomically before the next, so
+    a truncated run still seeds the cursor and the next run
+    resumes. An old Hub answering a bare list degrades to full
+    replace. A page that still fails after limit-halving
+    degrades this task only: cached/partial messages plus a
+    messages_error record, status 200 so cmd_inbox continues
+    with the rest and lists the failure under degraded[]."""
     task_id = str(t.get("task_id", ""))
     task = urllib.parse.quote(task_id, safe="")
     if not incremental:
@@ -742,60 +812,98 @@ def _task_with_messages(t, incremental=False):
     _load_persisted_cache()
     scope = _INBOX_CURSORS.setdefault(_inbox_scope_key(), {})
     saved = scope.get(task_id)
-    if not (isinstance(saved, dict)
+    if (isinstance(saved, dict)
             and isinstance(saved.get("cursor"), int)
-            and saved["cursor"] > 0
+            and saved["cursor"] >= 0
             and isinstance(saved.get("messages"), list)):
-        # cursor 0 = messages carried no seq; since semantics
-        # cannot be trusted, stay on full fetch.
-        saved = None
-    if saved is None:
-        status, msgs = request("GET", f"/tasks/{task}/messages")
-        if status != 200 or not isinstance(msgs, list):
-            return status, msgs
-        history = _normalized_messages(msgs, keep_seq=True)
-        cursor = max([m["_seq"] for m in history], default=0)
+        history = [m for m in saved["messages"]
+                   if isinstance(m, dict)]
+        cursor = saved["cursor"]
     else:
-        status, data = request(
-            "GET", f"/tasks/{task}/messages?since={saved['cursor']}")
-        if status in (400, 404, 422):
-            status, data = request("GET", f"/tasks/{task}/messages")
-            if status != 200 or not isinstance(data, list):
-                return status, data
+        history, cursor = [], 0
+    seen_seq = {m.get("_seq") for m in history}
+    error = None
+    for _page in range(_INBOX_MESSAGES_MAX_PAGES):
+        status, data, endpoint = _fetch_messages_page(
+            task, cursor, _INBOX_MESSAGES_PAGE)
+        if status != 200:
+            error = {"task_id": task_id, "endpoint": endpoint,
+                     "status": status,
+                     "detail": (data.get("detail")
+                                if isinstance(data, dict)
+                                else str(data))}
+            break
+        if isinstance(data, list):
+            # Old Hub ignoring since/limit: full list, replace.
             history = _normalized_messages(data, keep_seq=True)
             cursor = max([m["_seq"] for m in history], default=0)
-        elif status != 200:
-            return status, data
-        elif isinstance(data, list):
-            # Old Hub ignoring ?since=: full list, replace.
-            history = _normalized_messages(data, keep_seq=True)
-            cursor = max([m["_seq"] for m in history], default=0)
-        elif isinstance(data, dict) and isinstance(
-                data.get("messages"), list):
-            history = [m for m in saved["messages"]
-                       if isinstance(m, dict)]
-            seen_seq = {m.get("_seq") for m in history}
-            for m in _normalized_messages(
-                    data["messages"], keep_seq=True):
-                if m["_seq"] not in seen_seq:
-                    history.append(m)
-                    seen_seq.add(m["_seq"])
-            history.sort(key=lambda m: m.get("_seq") or 0)
-            try:
-                cursor = int(data.get("next_cursor")
-                             or saved["cursor"])
-            except (TypeError, ValueError):
-                cursor = saved["cursor"]
-            cursor = max(cursor, saved["cursor"])
-        else:
-            return status, data
-    scope[task_id] = {"cursor": cursor, "messages": history}
-    while len(scope) > _ETAG_CACHE_MAX:
-        scope.pop(next(iter(scope)))
-    _persist_cache()
+            _persist_inbox_task(scope, task_id, cursor, history)
+            break
+        if not (isinstance(data, dict)
+                and isinstance(data.get("messages"), list)):
+            error = {"task_id": task_id, "endpoint": endpoint,
+                     "status": status,
+                     "detail": "unexpected messages payload shape"}
+            break
+        page_seqs = []
+        for m in _normalized_messages(data["messages"],
+                                      keep_seq=True):
+            page_seqs.append(m["_seq"])
+            # seq 0 = no seq carried; never dedupe those away.
+            if m["_seq"] == 0 or m["_seq"] not in seen_seq:
+                history.append(m)
+                seen_seq.add(m["_seq"])
+        history.sort(key=lambda m: m.get("_seq") or 0)
+        try:
+            next_cursor = int(data.get("next_cursor") or cursor)
+        except (TypeError, ValueError):
+            next_cursor = cursor
+        prev_cursor = cursor
+        cursor = max(next_cursor, cursor)
+        _persist_inbox_task(scope, task_id, cursor, history)
+        if not data.get("has_more"):
+            break
+        if not data["messages"]:
+            # has_more with an empty page would spin forever.
+            error = {"task_id": task_id, "endpoint": endpoint,
+                     "status": status,
+                     "detail": "has_more with empty page"}
+            break
+        if (page_seqs and all(seq > 0 for seq in page_seqs)
+                and max(page_seqs) <= prev_cursor):
+            # Fake progress: cursor advances but the page carries
+            # no message past prev_cursor -- same spin, degrade.
+            error = {"task_id": task_id, "endpoint": endpoint,
+                     "status": status,
+                     "detail": "has_more with non-advancing "
+                               "messages"}
+            break
+        if next_cursor <= prev_cursor:
+            # B-NOPROGRESS-PAGE-LOOP: has_more but the cursor did
+            # not advance -- refetching the same page can never
+            # make progress. Degrade now (history already
+            # persisted, cursor unmoved) instead of hammering
+            # the identical page up to the 100-page cap.
+            error = {"task_id": task_id, "endpoint": endpoint,
+                     "status": status,
+                     "detail": "has_more with non-advancing "
+                               "next_cursor"}
+            break
+    else:
+        error = {"task_id": task_id,
+                 "endpoint": f"/tasks/{task}/messages",
+                 "status": 0,
+                 "detail": "messages page cap reached, "
+                           "resume next run"}
     public = [{k: v for k, v in m.items() if k != "_seq"}
               for m in history]
-    return 200, {**t, "messages": public}
+    entry = {**t, "messages": public}
+    if error is not None:
+        entry["messages_error"] = error
+        print(f"agent_connect: inbox degraded task {task_id} "
+              f"{error['endpoint']} status={error['status']} "
+              f"{error['detail']}", file=sys.stderr)
+    return 200, entry
 
 
 def cmd_ack(args) -> int:
@@ -887,7 +995,7 @@ def cmd_inbox(args) -> int:
     status, chats = request("GET", "/group-chats")
     if status != 200:
         return emit(status, chats)
-    mine, sent, seen = [], [], set()
+    mine, sent, seen, degraded = [], [], set(), []
     for t in tasks:
         if t.get("status") not in OPEN_STATUSES:
             continue
@@ -903,20 +1011,42 @@ def cmd_inbox(args) -> int:
         if t.get("task_id") in seen:
             continue
         seen.add(t.get("task_id"))
+        # Per-task degradation: one task's messages failing
+        # (truncation, 403, 5xx) must not fail the whole inbox;
+        # the entry carries cached/partial messages and the
+        # failure is recorded under degraded[] + stderr.
         m_status, entry = _task_with_messages(t, incremental=True)
         if m_status != 200:
-            return emit(m_status, entry)
+            degraded.append({
+                "task_id": t.get("task_id"),
+                "endpoint": f"/tasks/{t.get('task_id')}/messages",
+                "status": m_status,
+                "detail": (entry.get("detail")
+                           if isinstance(entry, dict)
+                           else str(entry))})
+            entry = {**t, "messages": [],
+                     "messages_error": degraded[-1]}
+        elif isinstance(entry, dict) and entry.get("messages_error"):
+            degraded.append(entry["messages_error"])
         bucket.append(entry)
     acked = []
-    if getattr(args, "ack", False):
+    # B-ACK-ON-DEGRADED: if any task's messages failed to load,
+    # its pending delivery was never read -- acking would swallow
+    # the wake/retry. Skip ack entirely while degraded is
+    # non-empty (old fail-fast returned before ack); the next
+    # clean run acks. ack_skipped_degraded makes it explicit.
+    ack_skipped = bool(getattr(args, "ack", False) and degraded)
+    if getattr(args, "ack", False) and not degraded:
         acked, error = _ack_pending_deliveries()
         if error is not None:
             return emit(*error)
     return emit(200, {
         "agent_id": AGENT_ID,
         "acked_deliveries": acked,
+        "ack_skipped_degraded": ack_skipped,
         "open_tasks": mine,
         "sent_tasks": sent,
+        "degraded": degraded,
         "group_chats": [
             {
                 "chat_id": c.get("chat_id"),
