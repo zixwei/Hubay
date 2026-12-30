@@ -34,10 +34,11 @@ FLEET_KIT = os.path.normpath(os.path.join(HERE, ".."))
 SNAPSHOT = os.path.join(HERE, "main_route_inventory.json")
 MAIN_PY = os.path.join(FLEET_KIT, "app", "main.py")
 
-# fd277d3 actuals 9192/261; csp-report move-only -> 9171/260.
+# fd277d3 actuals 9192/261; csp-report move-only -> 9171/260;
+# needs-you move-only -> 9167/259.
 # Lower in split PRs; never raise.
-MAIN_PY_LINE_CEILING = 9171
-MAIN_PY_ROUTE_CEILING = 260
+MAIN_PY_LINE_CEILING = 9167
+MAIN_PY_ROUTE_CEILING = 259
 
 _COLLECT = (
     "import json;"
