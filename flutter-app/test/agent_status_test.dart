@@ -174,8 +174,8 @@ void main() {
         deriveAgentState(hbAgent(now.subtract(const Duration(minutes: 36))),
             const [], const [],
             now: now),
-        AgentState.idle);
-    // 非 String / 非法 / 超大 heartbeat_at 解析转 null 后不判忙。
+        AgentState.unknown);
+    // 非 String / 非法 / 超大 heartbeat_at 解析转 null: working 证据坏了判未知, 不判忙也不判空闲。
     for (final Object bad in <Object>[
       1766000000,
       <String, Object>{'at': '2026-12-17T12:00:00Z'},
@@ -192,7 +192,8 @@ void main() {
         'heartbeat_at': bad,
       });
       expect(a.heartbeatAt, isNull, reason: '$bad');
-      expect(deriveAgentState(a, const [], const [], now: now), AgentState.idle,
+      expect(deriveAgentState(a, const [], const [], now: now),
+          AgentState.unknown,
           reason: '$bad');
     }
     // heartbeat_status 非 String 转空串, 不判忙。
