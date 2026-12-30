@@ -538,11 +538,12 @@ def test_scope_list_vs_read_split(client):
 def test_scope_classification_registry_pin(client):
     from app.main import app
 
-    get_templates = set()
-    for route in app.routes:
-        methods = getattr(route, "methods", None) or set()
-        if "GET" in methods:
-            get_templates.add(getattr(route, "path", ""))
+    # FastAPI >= 0.163 keeps included routers lazy in app.routes;
+    # collect_routes is the single source that walks them.
+    from app.route_inventory import collect_routes
+
+    get_templates = {path for method, path, _module
+                     in collect_routes(app) if method == "GET"}
     # Every static-ending GET template is either list-classified or
     # in the explicit read-exception table -- a new collection
     # surface cannot silently inherit read.
