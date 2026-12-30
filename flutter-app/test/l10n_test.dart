@@ -346,8 +346,8 @@ const Map<String, int> _bareCjkWhitelist = <String, int>{
   // QA 卡标题标记匹配 (非显示文案, muse 2026-12-27 定版过滤):
   'pages/approvals_page.dart|测试卡': 1,
   'pages/approvals_page.dart|qa卡': 1,
-  'pages/agents_page.dart|执行': 1,
-  'pages/agents_page.dart|[,，/]': 1,
+  'pages/agents_page_dialogs.dart|执行': 1,
+  'pages/agents_page_dialogs.dart|[,，/]': 1,
   'core/l10n.dart|、': 1,
   // 黑板 @全体 按钮插入的 Hub token (非显示文案, 按钮标签走 tr):
   // contains 检查与两种插入形态各一处。
