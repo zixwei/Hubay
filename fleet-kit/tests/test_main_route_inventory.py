@@ -35,10 +35,11 @@ SNAPSHOT = os.path.join(HERE, "main_route_inventory.json")
 MAIN_PY = os.path.join(FLEET_KIT, "app", "main.py")
 
 # fd277d3 actuals 9192/261; csp-report move-only -> 9171/260;
-# needs-you move-only -> 9167/259; admin move-only -> 9157/258.
+# needs-you move-only -> 9167/259; admin move-only -> 9157/258;
+# entitlement move-only -> 9139/257.
 # Lower in split PRs; never raise.
-MAIN_PY_LINE_CEILING = 9157
-MAIN_PY_ROUTE_CEILING = 258
+MAIN_PY_LINE_CEILING = 9139
+MAIN_PY_ROUTE_CEILING = 257
 
 _COLLECT = (
     "import json;"
