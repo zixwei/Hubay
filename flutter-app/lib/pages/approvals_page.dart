@@ -19,6 +19,7 @@ import '../widgets/app_top_bar.dart';
 import '../widgets/content_column.dart';
 import '../core/l10n.dart';
 import '../core/app_log.dart';
+import '../core/time_format.dart';
 
 enum _ApprovalFilter { all, pending, needsInfo, granted, denied, revoked, withdrawn, expired }
 
@@ -1034,12 +1035,6 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
     }
   }
 
-  String _formatDateTime(DateTime? dt) {
-    if (dt == null) return '-';
-    final DateTime local = dt.toLocal();
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${local.year}-${two(local.month)}-${two(local.day)} ${two(local.hour)}:${two(local.minute)}';
-  }
 
   /// 大白话后果说明: 只覆盖已知操作, 其余按"操作 + 目标"如实描述, 不编后果。
   String _consequence(Approval a) {
@@ -2026,7 +2021,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
             ),
             const SizedBox(height: AppSpacing.xs),
             Text(
-              trf('申请人: {0}  ·  {1}', <Object?>[approval.requestedBy, _formatDateTime(approval.createdAt)]),
+              trf('申请人: {0}  ·  {1}', <Object?>[approval.requestedBy, formatLocalDateTime(approval.createdAt, nullText: '-')]),
               style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: AppSpacing.xs),
@@ -2048,7 +2043,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
                 trf('决策人: {0}', <Object?>[approval.decidedBy.isEmpty ? '-' : approval.decidedBy]),
               ),
               const SizedBox(height: AppSpacing.xs),
-              Text(trf('决策时间: {0}', <Object?>[_formatDateTime(approval.decidedAt)])),
+              Text(trf('决策时间: {0}', <Object?>[formatLocalDateTime(approval.decidedAt, nullText: '-')])),
               const SizedBox(height: AppSpacing.xs),
               Text(trf('是否已使用: {0}', <Object?>[approval.used ? tr('是') : tr('否')])),
               _buildDetailSection(theme, approval),

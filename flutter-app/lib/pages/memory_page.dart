@@ -16,6 +16,7 @@ import '../widgets/app_top_bar.dart';
 import '../widgets/content_column.dart';
 import '../core/l10n.dart';
 import '../core/app_log.dart';
+import '../core/time_format.dart';
 
 /// 共享记忆库页 (docs/shared-memory.md): 全队一本账, 分三层。
 /// 共享层所有 agent 可读; 私有层默认私有只有本人; 临时层是单任务
@@ -616,9 +617,9 @@ class _MemoryPageState extends ConsumerState<MemoryPage> {
       if (entry.category.isNotEmpty) entry.category,
       trf('{0} 写的', <Object?>[entry.authorLabel]),
       if (entry.source.isNotEmpty) trf('来源: {0}', <Object?>[entry.source]),
-      if (entry.verifiedAt != null) trf('核实 {0}', <Object?>[_formatTime(entry.verifiedAt!)]),
+      if (entry.verifiedAt != null) trf('核实 {0}', <Object?>[formatLocalDate(entry.verifiedAt)]),
       if (entry.validUntil != null)
-        trf('有效期至 {0}', <Object?>[_formatTime(entry.validUntil!)]),
+        trf('有效期至 {0}', <Object?>[formatLocalDate(entry.validUntil)]),
       if (entry.expired) tr('已过期'),
       if (entry.status == 'pending') tr('待确认'),
       if (entry.status == 'rejected') tr('已拒绝'),
@@ -726,11 +727,6 @@ class _MemoryPageState extends ConsumerState<MemoryPage> {
     );
   }
 
-  static String _formatTime(DateTime time) {
-    final DateTime local = time.toLocal();
-    String two(int value) => value.toString().padLeft(2, '0');
-    return '${local.year}-${two(local.month)}-${two(local.day)}';
-  }
 }
 
 class _MemoryEditDialog extends StatefulWidget {

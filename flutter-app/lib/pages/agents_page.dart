@@ -35,6 +35,7 @@ import 'group_chat_pane.dart';
 import 'project_dialog.dart';
 import 'task_detail_page.dart';
 import '../core/l10n.dart';
+import '../core/time_format.dart';
 
 export '../core/agent_state.dart';
 
@@ -263,10 +264,8 @@ String connectCodeExpiryHint(Map<String, dynamic> res) {
   if (expires == null) {
     return tr('60 分钟内有效, 只能用一次');
   }
-  final String hh = expires.hour.toString().padLeft(2, '0');
-  final String mm = expires.minute.toString().padLeft(2, '0');
   return trf('60 分钟内有效 (到 {0}:{1}), 只能用一次',
-      <Object?>[hh, mm]);
+      <Object?>[twoDigit(expires.hour), twoDigit(expires.minute)]);
 }
 
 /// agent 卡右侧「取消连接」入口 (#j7xnag: 删六个点拖动手柄,

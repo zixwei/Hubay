@@ -17,6 +17,7 @@ import '../widgets/content_column.dart';
 import 'agents_page.dart' show uploadMimeFor;
 import '../core/l10n.dart';
 import '../core/app_log.dart';
+import '../core/time_format.dart';
 
 /// 共享文件库页: 本租户的文件列表 / 上传 / 下载 / 删除。
 /// 程序端用租户 key, agent 用 agent key, 同一个库; 上限以 Hub
@@ -580,7 +581,7 @@ class _FilesPageState extends ConsumerState<FilesPage> {
                 const SizedBox(height: 2),
                 Text(
                   trf('{0} · {1} 上传', <Object?>[formatFileSize(file.size), file.uploaderLabel]) +
-                  '${file.createdAt == null ? '' : ' · ${_formatTime(file.createdAt!)}'}',
+                  '${file.createdAt == null ? '' : ' · ${formatLocalDateTime(file.createdAt)}'}',
                   style: theme.textTheme.labelMedium,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -644,10 +645,4 @@ class _FilesPageState extends ConsumerState<FilesPage> {
     };
   }
 
-  static String _formatTime(DateTime time) {
-    final DateTime local = time.toLocal();
-    String two(int value) => value.toString().padLeft(2, '0');
-    return '${local.year}-${two(local.month)}-${two(local.day)} '
-        '${two(local.hour)}:${two(local.minute)}';
-  }
 }

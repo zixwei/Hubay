@@ -23,7 +23,7 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 LINE_CEILINGS = {
     "fleet-kit/app/storage/__init__.py": 9826,
     "flutter-app/lib/core/third_party_connectors.dart": 6666,
-    "flutter-app/lib/pages/agents_page.dart": 5653,
+    "flutter-app/lib/pages/agents_page.dart": 5652,
     "flutter-app/lib/main.dart": 4608,
     "flutter-app/lib/core/quota_display.dart": 4548,
     "flutter-app/lib/core/models.dart": 4211,
@@ -106,3 +106,23 @@ def test_logo_assets_registered_once_and_not_redundant():
             f"{rel} duplicates bytes of {hashes.get(digest)}; "
             "one asset per vendor, no redundant copies")
         hashes[digest] = rel
+
+
+def test_no_private_time_formatters_in_pages():
+    """Time formatting single source: core/time_format.dart.
+
+    Pages must not re-grow private _formatTime/_fmtTime/_fmtDate
+    copies (docs/code-map.md section 2); import the shared core
+    helpers instead.
+    """
+    pages = os.path.join(ROOT, "flutter-app", "lib", "pages")
+    offenders = []
+    for name in sorted(os.listdir(pages)):
+        if not name.endswith(".dart"):
+            continue
+        src = open(os.path.join(pages, name), encoding="utf-8").read()
+        if re.search(r"String _f(?:ormat|mt)(?:Time|Date|DateTime)\b", src):
+            offenders.append(name)
+    assert not offenders, (
+        f"private time formatters back in pages {offenders}; "
+        "use flutter-app/lib/core/time_format.dart")

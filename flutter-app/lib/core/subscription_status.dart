@@ -1,4 +1,5 @@
 import 'l10n.dart';
+import 'time_format.dart';
 /// #c98gun part 2: 客户端订阅状态文案与到期提醒 (纯逻辑, 可单测)。
 /// 状态口径以 Hub 为准: valid / pending_verification / expired /
 /// revoked / missing。提醒规则: 有效但 7 天内到期 -> 黄色提醒;
@@ -39,11 +40,7 @@ SubscriptionReminder subscriptionReminder(
   DateTime? now,
 }) {
   final DateTime at = now ?? DateTime.now();
-  String dateText(DateTime d) {
-    final DateTime l = d.toLocal();
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${l.year}-${two(l.month)}-${two(l.day)}';
-  }
+  String dateText(DateTime d) => formatLocalDate(d);
 
   switch (status) {
     case 'valid':

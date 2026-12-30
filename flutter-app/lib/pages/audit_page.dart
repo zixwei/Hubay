@@ -11,6 +11,7 @@ import '../core/errors.dart';
 import '../core/models.dart';
 import '../theme/app_theme.dart';
 import '../core/l10n.dart';
+import '../core/time_format.dart';
 
 /// 结果 + 审计独立页 (Buildathon #b9f7g0 attempt 4, 12-18 切片):
 /// 结果列表 + 审计链状态卡 + 成本三档卡。数据来自
@@ -119,11 +120,6 @@ class _AuditPageState extends ConsumerState<AuditPage> {
         style: theme.textTheme.bodySmall,
       ),
     ]);
-  }
-
-  String _fmtTime(DateTime? value) {
-    if (value == null) return '';
-    return value.toLocal().toString().substring(0, 19);
   }
 
   @override
@@ -250,7 +246,7 @@ class _AuditPageState extends ConsumerState<AuditPage> {
       Text(
         trf('校验范围: {0} · 本任务审计条目 {1} 条', <Object?>[chain.scopeLabel, chain.taskEntryCount]) +
         (chain.latestSeq == null ? '' : trf(' · 最新 seq {0}', <Object?>[chain.latestSeq])) +
-        '${chain.latestAt == null ? '' : ' · ${_fmtTime(chain.latestAt)}'}',
+        '${chain.latestAt == null ? '' : ' · ${formatLocalDateTimeSeconds(chain.latestAt)}'}',
         style: theme.textTheme.bodySmall,
       ),
       Row(children: <Widget>[
@@ -306,7 +302,7 @@ class _AuditPageState extends ConsumerState<AuditPage> {
           child: Text(
             '${r.label}' +
             '${r.actor.isEmpty ? '' : ' · ${r.actor}'}' +
-            ' · ${_fmtTime(r.at)}' +
+            ' · ${formatLocalDateTimeSeconds(r.at)}' +
             '${r.detailSummary.isEmpty ? '' : '\n${r.detailSummary}'}',
             style: theme.textTheme.bodyMedium,
           ),
@@ -327,7 +323,7 @@ class _AuditPageState extends ConsumerState<AuditPage> {
           child: Text(
             '${item.recipientAgentId} · ${item.terminalLabel}' +
             trf(' · 尝试 {0}/{1}', <Object?>[item.attempts, item.maxAttempts]) +
-            (item.ackedAt == null ? '' : trf(' · 确认于 {0}', <Object?>[_fmtTime(item.ackedAt)])) +
+            (item.ackedAt == null ? '' : trf(' · 确认于 {0}', <Object?>[formatLocalDateTimeSeconds(item.ackedAt)])) +
             (item.terminalState == 'undelivered'
                 ? tr(' · 未送达, 回任务页重新派发重试')
                 : ''),
@@ -402,7 +398,7 @@ class _AuditPageState extends ConsumerState<AuditPage> {
                   onTap: () async {
                     await Clipboard.setData(ClipboardData(
                         text:
-                            '#${e.seq} ${e.action} ${e.target} ${_fmtTime(e.at)} hash_ok=${e.hashOk}'));
+                            '#${e.seq} ${e.action} ${e.target} ${formatLocalDateTimeSeconds(e.at)} hash_ok=${e.hashOk}'));
                     if (mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(content: Text(tr('已复制审计条目'))),
@@ -410,7 +406,7 @@ class _AuditPageState extends ConsumerState<AuditPage> {
                     }
                   },
                   child: Text(
-                    '#${e.seq} ${e.action} · ${e.target} · ${_fmtTime(e.at)}',
+                    '#${e.seq} ${e.action} · ${e.target} · ${formatLocalDateTimeSeconds(e.at)}',
                     style: theme.textTheme.bodySmall,
                   ),
                 ),
@@ -438,8 +434,8 @@ class _AuditPageState extends ConsumerState<AuditPage> {
           padding: const EdgeInsets.only(bottom: AppSpacing.xs),
           child: Text(
             '${a.attemptId} · ${a.role} · ${a.status}' +
-            ' · ${_fmtTime(a.startedAt)} -> ' +
-            trf('{0}', <Object?>[a.endedAt == null ? tr('进行中') : _fmtTime(a.endedAt)]) +
+            ' · ${formatLocalDateTimeSeconds(a.startedAt)} -> ' +
+            trf('{0}', <Object?>[a.endedAt == null ? tr('进行中') : formatLocalDateTimeSeconds(a.endedAt)]) +
             '${a.note.isEmpty ? '' : '\n${a.note}'}',
             style: theme.textTheme.bodySmall,
           ),
@@ -495,7 +491,7 @@ class _AuditPageState extends ConsumerState<AuditPage> {
                 child: Text(
                   '${e.label}' +
                   '${e.actor.isEmpty ? '' : ' · ${e.actor}'}' +
-                  ' · ${_fmtTime(e.at)}' +
+                  ' · ${formatLocalDateTimeSeconds(e.at)}' +
                   '${e.detailSummary.isEmpty ? '' : '\n${e.detailSummary}'}',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: e.eventType == 'risk_blocked'
@@ -541,7 +537,7 @@ class _AuditPageState extends ConsumerState<AuditPage> {
       if (nexus.proofRecorded) ...[
         const SizedBox(height: AppSpacing.xs),
         Text(
-          trf('证明时间 {0} · 证明哈希 {1}', <Object?>[_fmtTime(nexus.proofAt), nexus.proofHashShort]),
+          trf('证明时间 {0} · 证明哈希 {1}', <Object?>[formatLocalDateTimeSeconds(nexus.proofAt), nexus.proofHashShort]),
           style: theme.textTheme.bodySmall,
         ),
         if (nexus.proofSourceAgent != null &&
@@ -549,7 +545,7 @@ class _AuditPageState extends ConsumerState<AuditPage> {
           const SizedBox(height: AppSpacing.xs),
           Text(
             trf('登记来源 {0} · ', <Object?>[nexus.proofSourceAgent]) +
-            trf('登记时间 {0}', <Object?>[_fmtTime(nexus.proofRegisteredAt)]),
+            trf('登记时间 {0}', <Object?>[formatLocalDateTimeSeconds(nexus.proofRegisteredAt)]),
             style: theme.textTheme.bodySmall,
           ),
         ],

@@ -18,6 +18,7 @@ import '../widgets/chat_bubble_row.dart';
 import 'agents_page.dart' show kSeedAgentIds;
 import 'audit_page.dart';
 import '../core/l10n.dart';
+import '../core/time_format.dart';
 
 class TaskDetailPage extends ConsumerStatefulWidget {
   const TaskDetailPage({super.key, required this.taskId});
@@ -995,7 +996,7 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
           lease.currentAttempt == null ? '' : ' · ${lease.currentAttempt}';
       final String until = lease.leaseExpires == null
           ? ''
-          : trf(' · 租约至 {0}', <Object?>[_fmtTime(lease.leaseExpires)]);
+          : trf(' · 租约至 {0}', <Object?>[formatLocalDateTimeSeconds(lease.leaseExpires)]);
       final String left = lease.secondsRemaining == null
           ? ''
           : leaseExpired
@@ -1016,11 +1017,11 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
       if (tl.heartbeatCurrent != null)
         trf('心跳: {0} {1}', <Object?>[tl.heartbeatCurrent!.role, tl.heartbeatCurrent!.status]) +
             '${tl.heartbeatCurrent!.progress.isEmpty ? '' : ' · ${tl.heartbeatCurrent!.progress}'}' +
-            ' · ${_fmtTime(tl.heartbeatCurrent!.at)}',
+            ' · ${formatLocalDateTimeSeconds(tl.heartbeatCurrent!.at)}',
       if (tl.heartbeatHistory.isNotEmpty)
         trf('心跳历史 {0} 条 · 最新 ', <Object?>[tl.heartbeatHistory.length]) +
             '${tl.heartbeatHistory.last.summary} · ' +
-            '${_fmtTime(tl.heartbeatHistory.last.at)}',
+            '${formatLocalDateTimeSeconds(tl.heartbeatHistory.last.at)}',
     ];
     final List<String> gapNotes = <String>[
       if (tl.gaps.contains('heartbeat_history_missing'))
@@ -1087,7 +1088,7 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
                           '${e.label}' +
                           '${e.actor.isEmpty ? '' : ' · ${e.actor}'}' +
                           '${e.recipient.isEmpty ? '' : ' → ${e.recipient}'}' +
-                          ' · ${_fmtTime(e.at)}' +
+                          ' · ${formatLocalDateTimeSeconds(e.at)}' +
                           '${detail.isEmpty ? '' : '\n$detail'}',
                           style: theme.textTheme.labelMedium?.copyWith(
                               color: blocked ? scheme.error : null),
@@ -1137,11 +1138,6 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
       default:
         return scheme.outline;
     }
-  }
-
-  String _fmtTime(DateTime? value) {
-    if (value == null) return '';
-    return value.toLocal().toString().substring(0, 19);
   }
 
   Widget _buildMessages() {

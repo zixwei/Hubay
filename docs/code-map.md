@@ -47,8 +47,12 @@ blackboard, pwa, home_workbench, remote_mcp。
 - `pages/` 不互引: 页面之间不 import 对方文件 (实测 0 处);
   跨页要用的东西先抽到 `widgets/` 或 `core/` 再用。
 - `core/` / `widgets/` / `theme/` 不 import `pages/` (实测 0 处)。
-- 同一概念只许一个定义处: 状态词, 时间格式, quota 显示,
-  vendor logo 表都是单一源, 页面只引用不复制。
+- 同一概念只许一个定义处: 状态词, quota 显示,
+  vendor logo 表都是单一源, 页面只引用不复制。时间格式单一源
+  `core/time_format.dart` (twoDigit/formatHourMinute/
+  formatLocalDateTime[Seconds]/formatLocalDate/
+  formatLocalMonthDayTime, null 文案由调用方传), 页面禁再写
+  _formatTime/_fmtTime 私有副本。
 - 巨文件只许变小: third_party_connectors.dart, agents_page.dart,
   main.dart, quota_display.dart, models.dart 拆分时按上表归层,
   不把共用逻辑继续堆进页面。

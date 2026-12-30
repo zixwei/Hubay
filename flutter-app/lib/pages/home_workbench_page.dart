@@ -7,6 +7,7 @@ import '../core/api_client.dart';
 import '../core/errors.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
+import '../core/time_format.dart';
 import '../theme/app_theme.dart';
 
 /// 首页三列 (预览 muse PASS 定版): 待我定 / 进行中 / 待验收。
@@ -155,9 +156,8 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
   String get _lastLoadedLabel {
     final DateTime? at = _lastLoadedAt;
     if (at == null) return tr('状态时间未知');
-    final String hh = at.hour.toString().padLeft(2, '0');
-    final String mm = at.minute.toString().padLeft(2, '0');
-    return trf('截至 {0}-{1} {2}:{3}', <Object?>[at.month, at.day, hh, mm]);
+    return trf('截至 {0}-{1} {2}:{3}',
+        <Object?>[at.month, at.day, twoDigit(at.hour), twoDigit(at.minute)]);
   }
 
   String _newKey(String prefix) =>
@@ -502,8 +502,7 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
                 final DateTime? asOf = a.truthAsOf?.toLocal();
                 final String asOfSuffix = asOf == null
                     ? ''
-                    : ' ${asOf.hour.toString().padLeft(2, '0')}:'
-                        '${asOf.minute.toString().padLeft(2, '0')}';
+                    : ' ${formatHourMinute(asOf)}';
                 final String truthSuffix =
                     (a.presenceState == 'stale' ||
                             a.truthFreshness == 'stale')
