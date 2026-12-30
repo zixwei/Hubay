@@ -1,6 +1,6 @@
 # Hubay 代码地图 (后端拆分 / 前端共用隔开 / logo 回归清单)
 
-状态: 2026-12-30 ET 随 workflow-runs 拆分 PR 更新。证据等级:
+状态: 2026-12-30 ET 随 memories 拆分 PR 更新。证据等级:
 Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)。
 与代码不一致时以代码和测试为准, 本图同 PR 更新。
 
@@ -8,7 +8,7 @@ Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)�
 
 `fleet-kit/app/main.py` 只许变小 (ceiling 护栏见
 [main-py-split-inventory.md](main-py-split-inventory.md)):
-本 PR 后 8,126 行 / 217 条 @app 路由 (基线 9,192 / 261)。
+本 PR 后 7,935 行 / 202 条 @app 路由 (基线 9,192 / 261)。
 一前缀一 PR, move-only, 路由快照零漂移, ceiling 同 PR 下调。
 
 已拆到 `fleet-kit/app/routers/` 的小前缀 (照此形继续搬):
@@ -36,9 +36,13 @@ workflows (GET /workflows + GET /workflows/{workflow_id} +
 POST /workflows/templates + DELETE /workflows/{workflow_id} +
 POST /workflows/{workflow_id}/runs 及 WorkflowRunIn 模型,
 main.py 仍重导出模型),
-workflow-runs (本 PR: 并入 routers/workflows.py, GET 列表/详情 +
+workflow-runs (并入 routers/workflows.py, GET 列表/详情 +
 POST reconcile/cancel/pause/resume/retry + DELETE 及 _run_control
-helper; _advance_workflow* 是任务/审批钩子非路由, 留 main.py)。
+helper; _advance_workflow* 是任务/审批钩子非路由, 留 main.py),
+memories (本 PR: GET/POST /memories + POST archive-task/import +
+GET export/详情 + PATCH/DELETE 详情 + POST confirm/reject/undo/
+archive/rollback + GET ops/revisions 及 _memory_call/_memory_audit
+helper)。
 更早已拆: adapters, plugins, push_tokens, inbox, dispatch_score,
 audit_s3_* 四件。app 内模块: runners, oauth_mcp, projects,
 blackboard, pwa, home_workbench, remote_mcp。
