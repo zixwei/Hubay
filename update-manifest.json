@@ -1,7 +1,7 @@
 {
-  "notes": "0.1.109: main-split move-only cuts (#544 #545 #547 #548 #549 #552 #553 #554); prevention2 contract freeze + status single source (#546); B2 offsite backup hook + restore spot-check (#550); founder permanent Pro (#551). Reconnect cloud Hub after update.",
-  "version": "0.1.109",
-  "windows_sha256": "5a1a52dfe02c9f7d38829902c76c1605517f79e144a5593a8e775e8316d8f19a",
+  "notes": "0.1.110: includes #555 #557 main-split. Reconnect cloud Hub after update.",
+  "version": "0.1.110",
+  "windows_sha256": "265758bced0260190940ab55a5351f943a79ec52958ea3b1bd7d278d2b459edc",
   "windows_size_mb": 53.0,
-  "windows_url": "https://github.com/zixwei/Hubay/releases/download/v0.1.109/hubay-setup-0.1.109.exe"
+  "windows_url": "https://github.com/zixwei/Hubay/releases/download/v0.1.110/hubay-setup-0.1.110.exe"
 }
