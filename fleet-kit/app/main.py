@@ -740,32 +740,10 @@ app.add_middleware(entitlement_service.EntitlementGateMiddleware)
 # toggles CSP mode, core headers stay on.
 from app import security_headers as _security_headers
 
-_csp_report_store = _security_headers.CSPReportStore()
-
-
-@app.post("/csp-report", include_in_schema=False)
-async def _csp_report(request: Request):
-    # Stream with a hard cap; Content-Length is not trusted.
-    body = b""
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > _security_headers.CSP_REPORT_MAX_BYTES:
-            break
-    tenant_key = "anon"
-    origin = request.headers.get("origin") or ""
-    if origin:
-        from urllib.parse import urlsplit as _urlsplit
-
-        tenant_key = (_urlsplit(origin).hostname or "anon")[:128]
-    status, payload = _csp_report_store.ingest(
-        body,
-        client_ip=request.client.host if request.client else "unknown",
-        tenant_key=tenant_key)
-    return JSONResponse(payload, status_code=status)
-
-
 app.add_middleware(_OAuthHeadersMiddleware)
 from app.routers import adapters as _adapters_router
+from app.routers import csp_report as _csp_report_router
+from app.routers.csp_report import _csp_report_store  # noqa: F401  (test import surface, move-only)
 from app.routers import dispatch_score as _dispatch_score_router
 from app.routers import inbox as _inbox_router
 from app.routers import plugins as _plugins_router
@@ -775,6 +753,7 @@ from app.routers import audit_s3_perms as _s3p
 from app.routers import audit_s3_secrets as _s3s
 from app.routers import audit_s3_thirdparty as _s3t
 
+app.include_router(_csp_report_router.router)
 app.include_router(_inbox_router.router)
 app.include_router(_dispatch_score_router.router)
 app.include_router(_adapters_router.router)
