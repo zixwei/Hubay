@@ -1,6 +1,6 @@
 # Hubay 文档地图
 
-docs/ 全部 83 篇 Markdown 的分类索引。按读者任务分类, 状态以各篇原文状态行为准; 本图只标已知过期/待核项, 不替原文改状态。
+docs/ 全部 84 篇 Markdown 的分类索引。按读者任务分类, 状态以各篇原文状态行为准; 本图只标已知过期/待核项, 不替原文改状态。
 
 入口外链: [WHITEPAPER.md](../WHITEPAPER.md) 总览 · [fleet-kit-docs/](../fleet-kit-docs/README.md) Fleet Kit 1.0 详解 (01-09) · [fleet-kit/README.md](../fleet-kit/README.md) 快速上手 · [fleet-kit/DEPLOY.md](../fleet-kit/DEPLOY.md) 部署 · [plugins/octopus/README.md](../plugins/octopus/README.md) 插件包。
 
@@ -49,6 +49,7 @@ docs/ 全部 83 篇 Markdown 的分类索引。按读者任务分类, 状态以�
 | [notion-oauth.md](notion-oauth.md) | Notion 一键登录 (官方 OAuth) | — |
 | [google-login.md](google-login.md) | Google 登录 (桌面版) | — |
 | [login-identity-design.md](login-identity-design.md) | ChatGPT + Google 登录设计 (后端核心已实现, 未注册 client) | — |
+| [tenant-key-recovery-runbook.md](tenant-key-recovery-runbook.md) | Tenant key 断连恢复 Runbook (自设密钥, 2026-12-30 实跑 PASS) | — |
 | [github-link.md](github-link.md) | GitHub 原生联动 (P3) | — |
 | [skillpedia-connect.md](skillpedia-connect.md) | Skillpedia 接入 Hubay (第一片 #wh7dgs + 内嵌页 0.1.19 + 切片 2+3 agent 命令 0.1.22 + 作者生态第 3 件星标/风险/一键装) | — |
 | [runway-midjourney-connect.md](runway-midjourney-connect.md) | Runway / Midjourney 连接器评估 (2026-12-17 核查) | — |
