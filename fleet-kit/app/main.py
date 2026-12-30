@@ -741,6 +741,7 @@ app.add_middleware(entitlement_service.EntitlementGateMiddleware)
 from app import security_headers as _security_headers
 
 app.add_middleware(_OAuthHeadersMiddleware)
+from app.routers import admin as _admin_router
 from app.routers import adapters as _adapters_router
 from app.routers import csp_report as _csp_report_router
 from app.routers.csp_report import _csp_report_store  # noqa: F401  (test import surface, move-only)
@@ -754,6 +755,7 @@ from app.routers import audit_s3_perms as _s3p
 from app.routers import audit_s3_secrets as _s3s
 from app.routers import audit_s3_thirdparty as _s3t
 
+app.include_router(_admin_router.router)
 app.include_router(_csp_report_router.router)
 app.include_router(_inbox_router.router)
 app.include_router(_needs_you_router.router)
@@ -1547,18 +1549,6 @@ def rotate_browser_session(request: Request):
     new_token, csrf, kicked = out
     sess = _bs.validate_session(new_token, touch=False)
     return _session_response(sess["tenant_id"], new_token, csrf, kicked)
-
-
-@app.post("/admin/sessions/revoke-all")
-def revoke_all_browser_sessions(auth=Depends(require_tenant_auth)):
-    from app import browser_sessions as _bs
-    n = _bs.revoke_all(auth["tenant_id"], reason="admin_revoke_all")
-    try:
-        audit.record(auth["tenant_id"], "session.revoke_all",
-                     auth["tenant_id"], {"revoked": n})
-    except Exception:
-        pass
-    return {"revoked": n}
 
 
 # --- Tenant export / deletion (data-responsibility threshold 4) -----
