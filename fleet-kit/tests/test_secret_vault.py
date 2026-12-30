@@ -1215,3 +1215,102 @@ def test_lead_overwrite_requires_confirmation(client):
     # Tenant admin path unchanged: no confirmation needed.
     assert _put(client, name="lead-written",
                 value=FAKE).status_code == 200
+
+
+# --- Protected names: agent principal 403 (wuse FAIL 6554297732) ---
+
+_PROTECTED_DETAIL = {
+    "detail": "protected secret name: tenant admin credential required"}
+# Connector sync writes sit behind the client-version gate (426);
+# send the current-client shape so the 403 itself is what is pinned.
+_MUSE_CURRENT = {**MUSE, "X-Octopus-Client-Version": "0.1.90",
+                 "X-Octopus-Sync-Protocol": "2"}
+
+
+@pytest.mark.parametrize("name", [
+    "octopus-wake-smtp",
+    "hubay-fcm-service-account",
+    "hubay-quota-manus",
+    "hubay-quota-deepseek",
+    "hubay-quota-xai",
+])
+def test_lead_write_hub_only_secret_403(client, name):
+    # B-HUB-ONLY-LEAD-WRITE pin: create and overwrite both 403, even
+    # with confirm_overwrite; the tenant-written value is untouched.
+    _make_lead()
+    assert _put(client, name=name, agent_ids=()).status_code == 200
+    for body in (
+            {"name": name, "value": "fake-lead-value",
+             "agent_ids": ["muse"], "confirm_overwrite": True},
+            {"name": name, "value": "fake-lead-value"}):
+        r = client.post("/secrets", headers=MUSE, json=body)
+        assert r.status_code == 403, r.text
+        assert r.json() == _PROTECTED_DETAIL
+    listed = client.get("/secrets", headers=TENANT).json()
+    assert [s["name"] for s in listed] == [name]
+    assert listed[0]["agent_ids"] == []
+
+
+def test_lead_create_hub_only_secret_403(client):
+    _make_lead()
+    r = client.post("/secrets", headers=MUSE, json={
+        "name": "hubay-fcm-service-account", "value": FAKE,
+        "agent_ids": ["muse"]})
+    assert r.status_code == 403 and r.json() == _PROTECTED_DETAIL
+    assert client.get("/secrets", headers=TENANT).json() == []
+
+
+@pytest.mark.parametrize("name", [
+    "connector.github.muse",
+    "connector-tombstone.github.muse",
+    "connector-cleared.github.muse",
+])
+def test_lead_write_connector_names_403(client, name):
+    # B-CONNECTOR-PAIR-LEAD-WRITE pin: credential / tombstone /
+    # cleared all 403 for an agent principal -- no overwrite, no
+    # self-grant, no tombstone creation without (or with) confirm.
+    _make_lead()
+    r = client.post("/secrets", headers=_MUSE_CURRENT, json={
+        "name": name, "value": FAKE, "agent_ids": ["muse"],
+        "confirm_overwrite": True})
+    assert r.status_code == 403, r.text
+    assert r.json() == _PROTECTED_DETAIL
+    assert client.get("/secrets", headers=TENANT).json() == []
+
+
+def test_lead_overwrite_connector_credential_403(client):
+    _make_lead()
+    cred = {"name": "connector.github.muse",
+            "value": json.dumps({"token": FAKE, "version": 1}),
+            "agent_ids": []}
+    assert client.post(
+        "/secrets", headers=CURRENT, json=cred).status_code == 200
+    r = client.post("/secrets", headers=_MUSE_CURRENT, json={
+        **cred, "value": json.dumps({"token": "fake-lead-token",
+                                      "version": 2}),
+        "agent_ids": ["muse"], "confirm_overwrite": True})
+    assert r.status_code == 403 and r.json() == _PROTECTED_DETAIL
+    listed = client.get("/secrets", headers=TENANT).json()
+    cred_rows = [s for s in listed if s["name"] == cred["name"]]
+    assert cred_rows and cred_rows[0]["agent_ids"] == []
+    # The lead cannot read it back either (no self-grant happened).
+    assert client.get(
+        "/agent/secrets/connector.github.muse",
+        headers=MUSE).status_code == 403
+
+
+@pytest.mark.parametrize("name", [
+    "Connector.github.muse",
+    "connector.github",
+    "connector-tombstone.github.muse.extra",
+    "Octopus-Wake-Smtp",
+])
+def test_lead_write_protected_name_variants_403(client, name):
+    # Fail-closed shape pins: case / segment-count variants of a
+    # protected name are still agent-write 403.
+    _make_lead()
+    r = client.post("/secrets", headers=_MUSE_CURRENT, json={
+        "name": name, "value": FAKE, "agent_ids": ["muse"],
+        "confirm_overwrite": True})
+    assert r.status_code == 403, r.text
+    assert r.json() == _PROTECTED_DETAIL

@@ -2310,7 +2310,15 @@ def _is_lead_agent(auth) -> bool:
 def put_secret(body: SecretIn, auth=Depends(require_api_key)):
     # Tenant admin writes as before. A lead agent (own credential) may
     # also write, with grants + audit; non-lead agents get 403.
+    # Protected names (HUB_ONLY_SECRETS, connector credential /
+    # tombstone / cleared) are tenant-admin only: every agent
+    # principal gets 403, lead and confirm_overwrite included.
     if auth.get("agent_id") is not None:
+        if vault_service.is_agent_write_protected_name(body.name):
+            raise HTTPException(
+                status_code=403,
+                detail="protected secret name: "
+                       "tenant admin credential required")
         if not _is_lead_agent(auth):
             raise HTTPException(status_code=403,
                                 detail="lead credential required")

@@ -806,6 +806,23 @@ def _is_pair_record_name(name) -> bool:
     return parsed is not None and parsed[0] in ("tombstone", "cleared")
 
 
+def is_agent_write_protected_name(name) -> bool:
+    """Names an agent principal may never write (lead included):
+    HUB_ONLY_SECRETS (owner-written, Hub-read only) and every
+    connector cloud-sync name -- credential, tombstone and cleared
+    alike (owner app sync only; a lead write could overwrite a
+    credential, self-grant it, or forge/clear a tombstone).
+    Fail-closed on shape: any name whose first dot segment is a
+    connector prefix (any case, any segment count) is protected,
+    not only the exact three-segment records."""
+    if not isinstance(name, str):
+        return False
+    lowered = name.strip().lower()
+    if lowered in {n.lower() for n in HUB_ONLY_SECRETS}:
+        return True
+    return lowered.split(".", 1)[0] in _CONNECTOR_KINDS
+
+
 def _now_ms() -> int:
     return int(datetime.now(timezone.utc).timestamp() * 1000)
 
