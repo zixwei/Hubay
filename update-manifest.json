@@ -1,7 +1,7 @@
 {
-  "notes": "0.1.108: Home workbench dispatch/progress/acceptance (#514 #516 #517 #520 #521 #532 #534); liquid glass UI (#512); status truth + evidence grades (#523); quota adapters + 3 pilots (#525); inbox ETag cache (#533) and per-task degrade + paging (#538); per-tenant secret vault keys (#535); lead agents can write secrets with grants + audit (#540); reviewer endpoint (#539); module ownership boundary (#536); testing/CI hardening (#526-#531). Reconnect cloud Hub after update.",
-  "version": "0.1.108",
-  "windows_sha256": "12546c084e693c1fe2371fb66159d735f1cb5e2d8388e8453408bf051d5beb3a",
-  "windows_size_mb": 52.9,
-  "windows_url": "https://github.com/zixwei/Hubay/releases/download/v0.1.108/hubay-setup-0.1.108.exe"
+  "notes": "0.1.109: main-split move-only cuts (#544 #545 #547 #548 #549 #552 #553 #554); prevention2 contract freeze + status single source (#546); B2 offsite backup hook + restore spot-check (#550); founder permanent Pro (#551). Reconnect cloud Hub after update.",
+  "version": "0.1.109",
+  "windows_sha256": "5a1a52dfe02c9f7d38829902c76c1605517f79e144a5593a8e775e8316d8f19a",
+  "windows_size_mb": 53.0,
+  "windows_url": "https://github.com/zixwei/Hubay/releases/download/v0.1.109/hubay-setup-0.1.109.exe"
 }
