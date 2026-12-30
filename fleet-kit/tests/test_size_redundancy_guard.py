@@ -1,0 +1,108 @@
+"""Size / redundancy guard (体积冗余查, docs/code-map.md).
+
+Two ratchets, both only shrink:
+1. Known giant files have line ceilings at their 2026-12-30
+   actuals. Split PRs lower the ceiling in the same PR; never
+   raise. New giant files (>4000 lines) outside the list fail,
+   so bloat cannot move house silently.
+2. Vendor logo assets are not redundant: every VENDOR_LOGOS
+   asset exists, is registered in pubspec.yaml exactly once,
+   no logo-*.png on disk is unregistered, no two assets share
+   the same bytes (duplicate copy), and each asset stays under
+   the size cap so the bundle cannot quietly fatten.
+
+Run:  python -m pytest tests/test_size_redundancy_guard.py -q
+"""
+import hashlib
+import os
+import re
+
+ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
+
+# 2026-12-30 actuals; lower in split PRs, never raise.
+LINE_CEILINGS = {
+    "fleet-kit/app/storage/__init__.py": 9826,
+    "flutter-app/lib/core/third_party_connectors.dart": 6666,
+    "flutter-app/lib/pages/agents_page.dart": 5653,
+    "flutter-app/lib/main.dart": 4608,
+    "flutter-app/lib/core/quota_display.dart": 4548,
+    "flutter-app/lib/core/models.dart": 4211,
+}
+# main.py has its own ceiling in test_main_route_inventory.py.
+NEW_GIANT_LINE_LIMIT = 4000
+SCAN_DIRS = ("fleet-kit/app", "flutter-app/lib")
+SCAN_EXTS = (".py", ".dart")
+
+LOGO_DIR = os.path.join(ROOT, "flutter-app", "assets", "vendor")
+LOGO_SIZE_CAP_BYTES = 256 * 1024
+
+
+def _lines(path):
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        return sum(1 for _ in fh)
+
+
+def test_giant_files_only_shrink():
+    for rel, ceiling in LINE_CEILINGS.items():
+        actual = _lines(os.path.join(ROOT, rel))
+        assert actual <= ceiling, (
+            f"{rel} grew to {actual} lines (ceiling {ceiling}); "
+            "split it and lower the ceiling, never raise it")
+
+
+def test_no_new_giant_files():
+    known = set(LINE_CEILINGS) | {"fleet-kit/app/main.py"}
+    offenders = []
+    for scan in SCAN_DIRS:
+        for base, _dirs, files in os.walk(os.path.join(ROOT, scan)):
+            if "__pycache__" in base:
+                continue
+            for name in files:
+                if not name.endswith(SCAN_EXTS):
+                    continue
+                path = os.path.join(base, name)
+                rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
+                if rel in known:
+                    continue
+                if _lines(path) > NEW_GIANT_LINE_LIMIT:
+                    offenders.append(rel)
+    assert not offenders, (
+        f"new giant files over {NEW_GIANT_LINE_LIMIT} lines: "
+        f"{offenders}; split before landing")
+
+
+def _vendor_logo_assets():
+    src = open(os.path.join(
+        ROOT, "flutter-app", "lib", "core", "vendor_logos.dart"),
+        encoding="utf-8").read()
+    return re.findall(r"'(assets/vendor/logo-[^']+\.png)'", src)
+
+
+def test_logo_assets_registered_once_and_not_redundant():
+    declared = _vendor_logo_assets()
+    assert declared, "VENDOR_LOGOS table not found"
+    assert len(declared) == len(set(declared)), (
+        "duplicate asset path in VENDOR_LOGOS")
+    pubspec = open(os.path.join(ROOT, "flutter-app", "pubspec.yaml"),
+                   encoding="utf-8").read()
+    on_disk = sorted(
+        "assets/vendor/" + name for name in os.listdir(LOGO_DIR)
+        if name.startswith("logo-") and name.endswith(".png"))
+    assert sorted(declared) == on_disk, (
+        f"VENDOR_LOGOS {sorted(declared)} != assets on disk {on_disk}; "
+        "table, files and pubspec must stay in sync (docs/code-map.md)")
+    hashes = {}
+    for rel in declared:
+        assert pubspec.count(rel) == 1, (
+            f"{rel} registered {pubspec.count(rel)} times in "
+            "pubspec.yaml, want exactly once")
+        path = os.path.join(ROOT, "flutter-app", rel)
+        size = os.path.getsize(path)
+        assert size <= LOGO_SIZE_CAP_BYTES, (
+            f"{rel} is {size} bytes, over cap {LOGO_SIZE_CAP_BYTES}; "
+            "compress the logo instead of fattening the bundle")
+        digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
+        assert digest not in hashes, (
+            f"{rel} duplicates bytes of {hashes.get(digest)}; "
+            "one asset per vendor, no redundant copies")
+        hashes[digest] = rel

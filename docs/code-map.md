@@ -77,3 +77,8 @@ VendorAvatar 组件)。资产在 `flutter-app/assets/vendor/logo-*.png`,
       chat_bubble_row_test.dart, agent_sort_test.dart,
       app_top_bar_test.dart, audit_a1_a5_test.dart。
 - [ ] 真机/截图未验时标 UNKNOWN, 不以 CI 绿冒充 logo 已验。
+
+体积冗余查 (机器护栏, fleet-kit/tests/test_size_redundancy_guard.py):
+巨文件行数 ceiling 只许降不许升, 新文件超 4000 行拦截;
+logo 资产表/文件/pubspec 三处一致, 每资产登记恰一次,
+无同字节重复拷贝, 单资产不超 256KB。
