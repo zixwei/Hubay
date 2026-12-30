@@ -63,3 +63,26 @@ endpoint, 不搬单机单用户假设。
 - ETag 只哈希稳定字段: `age_seconds` 每秒变, 哈希前剥离
   (`stable_for_etag`), 否则 304 失效。
 - 真机/真账号未验一律 UNKNOWN, 不靠信封宣称已通。
+
+## 6. Work-session 租约 (2026-12-30)
+
+拆文件/PR 等板外工作没有卡 attempt, 旧口径只靠人工 status file,
+过期又被 watch 报 idle、keepalive 在线又把过期 working 判空闲,
+于是干活显示空闲。现口径:
+
+- 开始/续期: 派单到达 resident watch 自动忙 (通用标签
+  「处理主人任务」, 不露内容); 领卡自动 working (既有); 每次
+  被接受的 working 心跳续租。无 attempt 的 working 租约
+  `WORK_SESSION_LEASE = 15 分钟` (`octopus/fleet/constants.py`),
+  有 attempt 用卡租约。
+- 释放: 只有显式新鲜 `idle`/`done` 报告释放为空闲/完成。
+  status file 删除/过期不报 idle, 只停报。
+- 超时: 租约到期或 working 报告超新鲜窗 (30 分钟) 一律
+  `unknown`, 永不 idle。keepalive (`last_seen`) 只证 watch
+  进程活着, 不续租、不清租、不把过期忙碌翻回在线/空闲。
+- 派生单一源: `app/status_truth.py: work_session_state()`,
+  `/agents` 行带 `work_session_state` +
+  `work_session_lease_expires_at`, board heartbeats 同字段;
+  卡 attempt 租约到期仍 `lease_expired` (可退回), 与
+  work-session 过期 `unknown` 分开。前台 `deriveAgentState`
+  同口径: 过期 working/租约降未知, 新鲜 idle 才空闲。

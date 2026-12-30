@@ -206,7 +206,7 @@ def test_status_file_expiry(tmp_path):
     assert ac._read_status_file(str(p), 1800, now=now)["status"] == "idle"
 
 
-def test_watch_reports_status_file_then_idle_once_on_expiry(
+def test_watch_reports_status_file_then_unknown_on_expiry(
         tmp_path, monkeypatch):
     p = tmp_path / "status.json"
     _write(p, {"status": "working", "progress": "处理主人任务"})
@@ -215,7 +215,7 @@ def test_watch_reports_status_file_then_idle_once_on_expiry(
         (200, {"events": [], "next_cursor": 1}),   # watch cycle 1
         (200, {"ok": True}),                        # heartbeat working
         (200, {"events": [], "next_cursor": 2}),   # watch cycle 2
-        (200, {"ok": True}),                        # heartbeat idle once
+        (200, {"ok": True}),                        # bare keepalive
         (401, {"detail": "revoked"}),               # stop loop
     ])
 
@@ -238,7 +238,9 @@ def test_watch_reports_status_file_then_idle_once_on_expiry(
     heartbeats = [b for m, path, b in calls if path.endswith("/heartbeat")]
     assert heartbeats[0] == {"status": "working",
                              "progress": "处理主人任务"}
-    assert heartbeats[1] == {"status": "idle", "progress": ""}
+    # Expiry is unknown, never idle: bare keepalive only, the server
+    # work-session lease expires on its own clock.
+    assert heartbeats[1] == {}
 
 
 def test_status_file_nonobject_matrix_never_raises(tmp_path):

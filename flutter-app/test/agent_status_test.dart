@@ -52,7 +52,8 @@ void main() {
           heartbeatProgress: '处理主人任务');
       expect(deriveAgentState(a, const [], const []), AgentState.running);
     }
-    // Stale heartbeat must not fake busy.
+    // Stale heartbeat must not fake busy, and expiry is unknown,
+    // never idle (work-session lease, 2026-12-30).
     final stale = Agent(
         agentId: 'xuse',
         name: 'xuse',
@@ -60,7 +61,7 @@ void main() {
         presenceState: 'online',
         heartbeatStatus: 'working',
         heartbeatAt: now.subtract(const Duration(hours: 2)));
-    expect(deriveAgentState(stale, const [], const []), AgentState.idle);
+    expect(deriveAgentState(stale, const [], const []), AgentState.unknown);
     // Offline still wins over heartbeat.
     final off = Agent(
         agentId: 'xuse',
@@ -89,7 +90,7 @@ void main() {
         leaseTaskId: 'T-1',
         leaseAttemptId: 'T-1#1',
         leaseExpiresAt: DateTime.now().subtract(const Duration(minutes: 1)));
-    expect(deriveAgentState(expired, const [], const []), AgentState.idle);
+    expect(deriveAgentState(expired, const [], const []), AgentState.unknown);
     expect(hasActiveLease(expired), isFalse);
   });
   test('heartbeat fields parse from Hub json', () {
@@ -276,7 +277,7 @@ void main() {
         heartbeatAt: now,
         heartbeatAttemptId: 'T-9#1');
     expect(hasFreshHeartbeat(freshBlocked, now: now), isTrue);
-    // 心跳不新鲜且无租约 -> idle, 不冒充忙。
+    // 心跳不新鲜且无租约 -> unknown, 不冒充忙也不冒充空闲。
     final staleOnly = Agent(
         agentId: 'xuse',
         name: 'xuse',
@@ -285,7 +286,7 @@ void main() {
         heartbeatStatus: 'blocked',
         heartbeatAt: now.subtract(const Duration(hours: 2)));
     expect(deriveAgentState(staleOnly, const [], const [], now: now),
-        AgentState.idle);
+        AgentState.unknown);
   });
 
   test('member self-report labels: runtime and model, unreported honest', () {
@@ -351,7 +352,7 @@ void main() {
           deriveAgentState(mk(hb: 'idle', at: now), const [], const [],
               now: now),
           AgentState.idle);
-      // 忙碌心跳超时降空闲, 不假运行。
+      // 忙碌心跳超时降未知, 不假运行也不假空闲。
       expect(
           deriveAgentState(
               mk(
@@ -361,14 +362,14 @@ void main() {
               const [],
               const [],
               now: now),
-          AgentState.idle);
+          AgentState.unknown);
     });
-    test('旧 working 任务 + 过期 working 心跳降空闲 (presence 在线也不假运行)', () {
+    test('旧 working 任务 + 过期 working 心跳降未知 (presence 在线也不假运行/假空闲)', () {
       final a = mk(
           hb: 'working',
           at: now.subtract(const Duration(hours: 3)),
           progress: '旧任务');
-      expect(deriveAgentState(a, [task], const [], now: now), AgentState.idle);
+      expect(deriveAgentState(a, [task], const [], now: now), AgentState.unknown);
     });
     test('旧 working 任务 + 新鲜 idle 心跳降空闲', () {
       expect(

@@ -3,6 +3,13 @@ from datetime import timedelta
 LEASE_DEFAULT = timedelta(minutes=60)      # renewed to now+lease on every heartbeat
 LEASE_MAX = timedelta(hours=4)             # longest lease a claimer may declare
 HEARTBEAT_MAX_GAP = timedelta(minutes=30)  # lease holders must beat at least this often
+# Work-session lease (2026-12-30): off-board work (Muse Network
+# dispatch, PR work) has no card attempt, so a working heartbeat
+# itself is the lease: start/renew on every accepted working beat,
+# released by an explicit idle/done beat, and on expiry the member
+# is UNKNOWN -- never idle. Keepalive (last_seen) only proves the
+# watcher process lives; it must not renew or clear this lease.
+WORK_SESSION_LEASE = timedelta(minutes=15)
 BREAKER_SAME_METHOD = 2                    # same method tag fails 2x -> banned, switch route
 BREAKER_TASK_ATTEMPTS = 3                  # 3 failed attempts -> task blocked, escalate to lead
 SNAPSHOT_MAX_LINES = 20

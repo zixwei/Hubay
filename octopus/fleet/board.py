@@ -6,7 +6,8 @@ from dataclasses import fields as dc_fields, replace as dc_replace
 from datetime import datetime, timezone, timedelta
 from typing import Callable, Optional
 
-from .constants import (LEASE_DEFAULT, LEASE_MAX, HEARTBEAT_MAX_GAP, BREAKER_SAME_METHOD,
+from .constants import (LEASE_DEFAULT, LEASE_MAX, HEARTBEAT_MAX_GAP, WORK_SESSION_LEASE,
+                        BREAKER_SAME_METHOD,
                         BREAKER_TASK_ATTEMPTS, SNAPSHOT_MAX_LINES, QUESTION_DEFAULT_AFTER,
                         QUESTION_EXPIRES_AFTER, HANDOFF_REMIND_AFTER, HANDOFF_CHECK_AFTER,
                         HANDOFF_REASSIGN_AFTER, TASK_CATEGORIES, PAYMENT_KEYWORDS,
@@ -746,11 +747,12 @@ class Board:
                 t = self._require_current(attempt_id, role)
                 if t.lease_expires and self.clock() > t.lease_expires:
                     raise FleetError(f"lease on {attempt_id} already expired; re-read the board")
-                # Only WORKING / BLOCKED heartbeats renew the lease; IDLE / DONE do not.
+                # Only WORKING / BLOCKED heartbeats renew the lease.
+                # IDLE / DONE release the work session (lease=None on
+                # the heartbeat row); the card lease itself is the
+                # task's, untouched here.
                 if status in (AgentStatus.WORKING, AgentStatus.BLOCKED):
                     t.lease_expires = self.clock() + (t.lease_length or LEASE_DEFAULT)
-                    lease = t.lease_expires
-                else:
                     lease = t.lease_expires
                 if t.status == TaskStatus.CLAIMED and status == AgentStatus.WORKING:
                     t.status = TaskStatus.IN_PROGRESS
@@ -762,11 +764,17 @@ class Board:
             elif status == AgentStatus.WORKING and progress != OWNER_TASK_PROGRESS:
                 # Working without a card is only the generic main-chat
                 # busy sync (owner dispatched in the member's own
-                # chat): exact generic label, no content, no lease.
-                # Anything else must carry its attempt id.
+                # chat): exact generic label, no content. It starts /
+                # renews a work-session lease (below). Anything else
+                # must carry its attempt id.
                 raise FleetError(
                     "working heartbeats must carry an attempt id "
                     f"(or progress={OWNER_TASK_PROGRESS!r} for main-chat busy)")
+            if status == AgentStatus.WORKING and not attempt_id:
+                # Work-session lease: off-board work auto-busy. Each
+                # accepted working beat renews; expiry reads unknown,
+                # never idle (views enforce that half).
+                lease = self.clock() + WORK_SESSION_LEASE
             hb = Heartbeat(role, status, attempt_id, self.clock(), lease,
                            progress, generation=self._next_generation(role))
             self.status_table[role] = hb
