@@ -762,6 +762,8 @@ from app.routers import tenants as _tenants_router
 from app.routers import events as _events_router
 from app.routers import webhooks as _webhooks_router
 from app.routers import github as _github_router
+from app.routers import billing as _billing_router
+from app.routers.billing import CheckoutIn  # noqa: F401  (model import surface, move-only)
 from app.routers.github import GithubLockIn, GithubPrLinkIn, _github_call  # noqa: F401  (model/helper import surface, move-only)
 from app.routers.webhooks import ALLOWED_JWS_ALGS, JWS_TIME_WINDOW_SECONDS  # noqa: F401  (constant import surface, move-only)
 from app.iso_time import _parse_iso_ts  # noqa: F401  (shared helper, move-only)
@@ -792,6 +794,7 @@ app.include_router(_tenants_router.router)
 app.include_router(_events_router.router)
 app.include_router(_webhooks_router.router)
 app.include_router(_github_router.router)
+app.include_router(_billing_router.router)
 app.include_router(_search_router.router)
 app.include_router(_tenant_key_router.router)
 app.include_router(_adapters_router.router)
@@ -2741,65 +2744,6 @@ def get_agent_subscription(agent_id: str, auth=Depends(require_api_key)):
     }
 
 
-# --- Payment entry (app/billing.py, docs/payment-entry-neon.md) ---
-# /billing/ is entitlement-allowlisted so a refused client can always
-# reach renewal. Real collection is fail-closed behind the billing
-# kill switch + mode gates; defaults refuse every charge path.
-
-
-class CheckoutIn(BaseModel):
-    plan: str = Field(min_length=1)
-    success_url: str = Field(min_length=1)
-    cancel_url: str = Field(min_length=1)
-    idempotency_key: str = Field(min_length=1)
-
-
-@app.get("/billing/plans")
-def billing_plans(auth=Depends(require_api_key)):
-    """Plan catalogue + whether collection is open. No secrets."""
-    return billing_service.plans()
-
-
-@app.post("/billing/checkout-session")
-def billing_checkout_session(body: CheckoutIn,
-                             auth=Depends(require_api_key)):
-    try:
-        return billing_service.create_stripe_checkout_session(
-            tenant_id=auth["tenant_id"],
-            agent_id=auth.get("agent_id") or "",
-            plan=body.plan, success_url=body.success_url,
-            cancel_url=body.cancel_url,
-            idempotency_key=body.idempotency_key)
-    except billing_service.BillingDisabled as e:
-        raise HTTPException(status_code=403, detail=str(e))
-    except billing_service.BillingConfigError as e:
-        raise HTTPException(status_code=503, detail=str(e))
-
-
-@app.post("/billing/webhook/stripe")
-async def billing_stripe_webhook(request: Request):
-    """Signature-verified, deduped; returns the Neon entitlement
-    action. Grants nothing here (reconcile-before-grant in Neon)."""
-    body = await request.body()
-    try:
-        return billing_service.handle_stripe_webhook(
-            body, request.headers.get("stripe-signature") or "")
-    except billing_service.BillingConfigError as e:
-        raise HTTPException(status_code=401, detail=str(e))
-    except ValueError:
-        raise HTTPException(status_code=400, detail="bad_json")
-
-
-@app.post("/billing/paypal/order")
-def billing_paypal_order(body: CheckoutIn,
-                         auth=Depends(require_api_key)):
-    try:
-        return billing_service.create_paypal_order(
-            tenant_id=auth["tenant_id"], plan=body.plan)
-    except billing_service.BillingDisabled as e:
-        raise HTTPException(status_code=403, detail=str(e))
-    except billing_service.BillingConfigError as e:
-        raise HTTPException(status_code=503, detail=str(e))
 
 
 # --- Google sign-in identity binding (docs/google-login.md) ---
