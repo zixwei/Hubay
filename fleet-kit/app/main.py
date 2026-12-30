@@ -754,6 +754,7 @@ from app.routers import push_tokens as _push_tokens_router
 from app.routers import identity_bindings as _identity_bindings_router
 from app.routers.identity_bindings import ACCOUNT_REF_HASH_PATTERN, _check_identity_ref  # noqa: F401  (shared helper, move-only)
 from app.routers import search as _search_router
+from app.routers import tenant_key as _tenant_key_router
 from app.routers import audit_s3_connectors as _s3c
 from app.routers import audit_s3_perms as _s3p
 from app.routers import audit_s3_secrets as _s3s
@@ -767,6 +768,7 @@ app.include_router(_dispatch_score_router.router)
 app.include_router(_entitlement_router.router)
 app.include_router(_identity_bindings_router.router)
 app.include_router(_search_router.router)
+app.include_router(_tenant_key_router.router)
 app.include_router(_adapters_router.router)
 app.include_router(_plugins_router.router)
 app.include_router(_push_tokens_router.router)
@@ -1929,31 +1931,6 @@ def reorder_agents(body: AgentOrderIn, auth=Depends(require_tenant_auth)):
         {"agent_ids": ids, "principal": audit.principal(auth)},
     )
     return {"agent_ids": ordered}
-
-
-@app.post("/tenant-key/rotate")
-def rotate_tenant_key(auth=Depends(require_tenant_auth)):
-    """One-click tenant key rotation for the desktop: generates a fresh
-    tenant key, revokes every earlier tenant key for this tenant, and
-    returns the new key once to this authenticated request. The desktop
-    writes it to secure storage; it is never shown or logged."""
-    if auth.get("auth_kind") != "tenant":
-        raise HTTPException(status_code=403, detail="tenant key required")
-    from app import identity as _identity
-    from app import tenant_key_rotate as _tkr
-
-    tenant_id = auth["tenant_id"]
-    env_hashes = [
-        h for h, t in _identity._hashed_entries(_identity._tenant_key_map())
-        if t == tenant_id
-    ]
-    single = _identity._single_key_hash()
-    if single and tenant_id == config.DEFAULT_TENANT:
-        env_hashes.append(single)
-    new_key = _tkr.rotate(tenant_id, env_hashes, pepper=_identity._pepper())
-    audit.record(tenant_id, "tenant_key.rotate", tenant_id,
-                 {"principal": audit.principal(auth)})
-    return {"tenant_id": tenant_id, "tenant_key": new_key}
 
 
 @app.get("/agents")
