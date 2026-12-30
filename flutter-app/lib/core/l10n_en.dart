@@ -1,7 +1,7 @@
 // 英文字典: 键为中文原文 (含 {0} 占位符模板), 由中国旗舰模型批量翻译生成。
 // 缺译回退中文并记 missingTranslations, 清单见 docs/i18n-missing.md。
 const Map<String, String> kEnglishStrings = <String, String>{
-  '忙闲自报: watch 加 --status-file <路径>, 开工往该文件写 JSON {"status":"working","progress":"一句话","attempt_id":"T-001#1"} (无任务卡的主聊忙碌 progress 写 处理主人任务 且不带 attempt_id), 干活期间每 30 分钟内重写刷新, 收工写 {"status":"idle"} 或删文件; 不报忙闲成员列表会一直显示空闲。': 'Busy/idle self-report: add --status-file <path> to watch; when you start work write JSON {"status":"working","progress":"one line","attempt_id":"T-001#1"} to that file (main-chat busy without a task card: progress is the generic owner-task label and no attempt_id), rewrite it at least every 30 minutes while working, and write {"status":"idle"} or delete it when done; without it the member list always shows you idle.',
+  '忙闲自报: watch 加 --status-file <路径>, 开工往该文件写 JSON {"status":"working","progress":"一句话","attempt_id":"T-001#1"} (无任务卡的主聊忙碌 progress 写 处理主人任务 且不带 attempt_id), 干活期间每 30 分钟内重写刷新, 收工必须写 {"status":"idle"} 释放; 删文件/过期只会变未知不算空闲, 派单到达 watch 会自动忙 15 分钟。': 'Busy/idle self-report: add --status-file <path> to watch; when you start work write JSON {"status":"working","progress":"one line","attempt_id":"T-001#1"} to that file (main-chat busy without a task card: progress is the generic owner-task label and no attempt_id), rewrite it at least every 30 minutes while working, and write {"status":"idle"} when done to release; deleting/expiring the file reads unknown, never idle, and a dispatch landing in watch auto-marks busy for 15 minutes.',
   '外围插件': 'Peripheral plugins',
   '推送通知 (外围插件)': 'Push notifications (peripheral plugin)',
   '崩溃统计 (外围插件)': 'Crash reporting (peripheral plugin)',

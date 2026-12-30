@@ -155,3 +155,38 @@ def stable_for_etag(payload):
     if isinstance(payload, list):
         return [stable_for_etag(v) for v in payload]
     return payload
+
+
+def work_session_state(*, status, as_of, lease_expires, now=None,
+                       stale_after_seconds=1800):
+    """Work-session lease derivation (2026-12-30).
+
+    A working/blocked report is busy only while its lease is live
+    AND the report itself is inside the freshness window. Legacy
+    rows with no lease fall back to the freshness window alone.
+    Expiry / staleness / malformed evidence is "unknown", never
+    "idle": only an explicit fresh idle/done report releases the
+    session into idle/done. Keepalive (last_seen) is not an input
+    on purpose -- a live watcher process proves nothing about
+    whether the member is working.
+    """
+    now_dt = _parse_as_of(now) or datetime.now(timezone.utc)
+    state = str(status or "").strip().lower()
+    as_of_dt = _parse_as_of(as_of)
+    if state not in ("working", "blocked", "idle", "done") \
+            or as_of_dt is None:
+        return UNKNOWN_STATE
+    age = (now_dt - as_of_dt).total_seconds()
+    if age < -FUTURE_SKEW_SECONDS:
+        return UNKNOWN_STATE
+    if state in ("idle", "done"):
+        # Explicit release; a stale release with fresh keepalive is
+        # handled by presence, but the session evidence itself is
+        # only as good as its report time.
+        return state if age <= stale_after_seconds else UNKNOWN_STATE
+    lease_dt = _parse_as_of(lease_expires)
+    if lease_dt is not None and lease_dt <= now_dt:
+        return UNKNOWN_STATE
+    if age > stale_after_seconds:
+        return UNKNOWN_STATE
+    return state

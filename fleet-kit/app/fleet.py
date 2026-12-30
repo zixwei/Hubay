@@ -800,10 +800,18 @@ def task_view(t, links=None):
 
 
 def heartbeat_view(hb, now, tenant_id=None):
-    from app.status_truth import truth_envelope
+    from app.status_truth import truth_envelope, work_session_state
     holds = hb.status in (AgentStatus.WORKING, AgentStatus.BLOCKED)
-    lease_expired = bool(holds and hb.lease_expires is not None
+    # Card-attempt lease expiry keeps its own token (card is
+    # reclaimable); a work-session lease (no attempt) expiring is
+    # unknown, never idle and never lease_expired.
+    lease_expired = bool(holds and hb.attempt_id
+                         and hb.lease_expires is not None
                          and hb.lease_expires <= now)
+    session = work_session_state(
+        status=hb.status.value if getattr(hb, "reported", True) else None,
+        as_of=hb.at, lease_expires=hb.lease_expires, now=now,
+        stale_after_seconds=int(HEARTBEAT_MAX_GAP.total_seconds()))
     # Status-truth contract: a malformed stored row (reported=False)
     # is unknown, never fresh idle; a real but old heartbeat is
     # stale with its as-of time, never "offline" asserted from
@@ -818,6 +826,10 @@ def heartbeat_view(hb, now, tenant_id=None):
         reported=getattr(hb, "reported", True))
     if lease_expired and truth["freshness"] != "unknown":
         presence_state = "lease_expired"
+    elif holds and session == "unknown":
+        # Expired/stale work session: unknown, not idle, not stale-
+        # as-current. Last-good evidence stays in status_truth.
+        presence_state = "unknown"
     elif truth["freshness"] == "reported":
         presence_state = "online"
     elif truth["freshness"] == "stale":
@@ -837,6 +849,8 @@ def heartbeat_view(hb, now, tenant_id=None):
         # Only a held attempt can expire: a DONE/IDLE heartbeat keeps
         # its old lease_expires value and must not read as expired.
         "lease_expired": lease_expired,
+        "work_session_state": session,
+        "work_session_lease_expires_at": _iso(hb.lease_expires),
         "presence_state": presence_state,
         "status_truth": truth,
         "line": hb.line() if truth["freshness"] != "unknown"

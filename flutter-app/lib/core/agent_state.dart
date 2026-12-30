@@ -128,7 +128,7 @@ AgentState deriveAgentState(
     (TaskItem t) => t.agentId == agent.agentId && t.status == 'working',
   );
   // 在线真实性 (主人 2026-12-27): 运行中必须带当前任务 + 最后心跳,
-  // 超时自动降空闲/离线, 不许假运行。自报 working 心跳已过期
+  // 超时自动降未知/离线, 不许假运行。自报 working 心跳已过期
   // (>35min), 或刚报 idle/done, 都说明旧 working 任务状态过期,
   // 即使 keepalive 让 presence 还在线也不判运行。
   final String hb = agent.heartbeatStatus.toLowerCase();
@@ -136,6 +136,21 @@ AgentState deriveAgentState(
       !hasFreshHeartbeatAt(agent, now: now);
   final bool hbFreshIdle =
       (hb == 'idle' || hb == 'done') && hasFreshHeartbeatAt(agent, now: now);
+  // B1 (wuse #574): consume the server work-session lease. Lease
+  // expiry (beat+15m) is unknown even while the heartbeat is still
+  // inside the 35m freshness window -- session unknown / lease
+  // expiry outranks hbFresh running. Only a fresh idle/done or a
+  // live card lease exempts.
+  final DateTime? sessionLeaseExpiry = agent.workSessionLeaseExpiresAt;
+  final bool sessionUnknown = (hb == 'working' || hb == 'blocked') &&
+      (agent.workSessionState.toLowerCase() == 'unknown' ||
+          (sessionLeaseExpiry != null &&
+              !sessionLeaseExpiry.isAfter(now ?? DateTime.now())));
+  if (sessionUnknown &&
+      !hbFreshIdle &&
+      !hasActiveLease(agent, now: now)) {
+    return AgentState.unknown;
+  }
   if (working && !hbStaleWorking && !hbFreshIdle) {
     // Hub working 任务 = 当前任务; presence online 本身以
     // last_seen 新鲜为据。旧 Hub 无 presence 时要新鲜心跳/租约作证。
@@ -149,13 +164,27 @@ AgentState deriveAgentState(
   // 无 Hub working 任务时靠 fleet 心跳: 必须新鲜且带当前任务
   // (progress/attempt), 光自报 working 不带任务不判运行。
   // 主聊派任务同步忙碌走 progress=「处理主人任务」通用标签,
-  // 不露内容, 结束报 idle 自动空闲, 超时同样降空闲。
+  // 不露内容, 结束报 idle 自动空闲。
   if (hasFreshHeartbeat(agent, now: now) &&
       currentTaskLabel(agent).isNotEmpty) {
     return AgentState.running;
   }
   if (hasActiveLease(agent, now: now) && !hbFreshIdle) {
     return AgentState.running;
+  }
+  // Work-session lease expired/stale (2026-12-30): unknown, never
+  // idle. A fresh keepalive (presence online) only proves the
+  // watcher lives; it must not flip an expired busy report to
+  // idle. Only an explicit fresh idle/done releases to idle.
+  if (hbStaleWorking && !hbFreshIdle) {
+    return AgentState.unknown;
+  }
+  final DateTime? leaseExpiry = agent.leaseExpiresAt;
+  if (agent.leaseTaskId.isNotEmpty &&
+      leaseExpiry != null &&
+      !leaseExpiry.isAfter(now ?? DateTime.now()) &&
+      !hbFreshIdle) {
+    return AgentState.unknown;
   }
   // 空闲必须有证据: 在线 (last_seen 新鲜) 或新鲜 idle/done
   // 心跳。无证据/旧 Hub 缺字段一律未知, 不默认空闲。

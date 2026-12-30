@@ -1353,7 +1353,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
         }
         return asOf == null ? tr('状态未知, 等最新报告') : tr('状态未知');
       case AgentState.idle:
-        // 旧 working 任务/自报 working 已过期降空闲时明说, 带最后心跳。
+        // 旧 working 任务 + 新鲜 idle 释放降空闲时明说, 带最后心跳。
         final bool staleWorking = _tasks.any((TaskItem t) =>
                 t.agentId == agent.agentId && t.status == 'working') ||
             ((agent.heartbeatStatus.toLowerCase() == 'working' ||

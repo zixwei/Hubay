@@ -140,6 +140,8 @@ def _enrich_presence(row, board="unset"):
     row["heartbeat_at"] = None
     row["heartbeat_progress"] = None
     row["heartbeat_attempt_id"] = None
+    row["work_session_state"] = "unknown"
+    row["work_session_lease_expires_at"] = None
     if board == "unset":
         try:
             from app import fleet as fleet_service
@@ -176,9 +178,15 @@ def _enrich_presence(row, board="unset"):
     # generation); without one, last_seen is the only evidence;
     # with neither, the member is unknown -- never idle, never
     # offline asserted from absence, never 0.
-    from app.status_truth import truth_envelope
+    from app.status_truth import truth_envelope, work_session_state
     if hb is not None:
         from octopus.fleet.constants import HEARTBEAT_MAX_GAP
+        row["work_session_state"] = work_session_state(
+            status=hb.status.value if getattr(hb, "reported", True) else None,
+            as_of=hb.at, lease_expires=hb.lease_expires, now=now,
+            stale_after_seconds=int(HEARTBEAT_MAX_GAP.total_seconds()))
+        row["work_session_lease_expires_at"] = (
+            hb.lease_expires.isoformat() if hb.lease_expires else None)
         truth = truth_envelope(
             state=hb.status.value, as_of=hb.at,
             tenant_id=row["tenant_id"], subject_type="member",
@@ -200,7 +208,15 @@ def _enrich_presence(row, board="unset"):
             stale_after_seconds=ONLINE_THRESHOLD_SECONDS)
     row["status_truth"] = truth
     if row["presence_state"] != "lease_expired":
-        if row["presence"] == "online" or truth["freshness"] == "reported":
+        if hb is not None and hb.status.value in ("working", "blocked") \
+                and row["work_session_state"] == "unknown" \
+                and not any(t.lease_expires and t.lease_expires > now
+                            for t in held):
+            # Work-session lease expired/stale: unknown. A fresh
+            # keepalive only proves the watcher lives; it must not
+            # flip an expired busy report back to online/idle.
+            row["presence_state"] = "unknown"
+        elif row["presence"] == "online" or truth["freshness"] == "reported":
             row["presence_state"] = "online"
         elif truth["freshness"] == "stale":
             row["presence_state"] = "stale"

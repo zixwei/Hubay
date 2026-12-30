@@ -542,7 +542,8 @@ def test_owner_task_busy_heartbeat_generic_label_only(client, clock):
     assert ok.status_code == 200, ok.text
     row = next(h for h in _board(client)["heartbeats"] if h["role"] == "researcher")
     assert row["status"] == "working" and row["progress"] == "处理主人任务"
-    assert row["attempt_id"] is None and row["lease_expires"] is None
+    assert row["attempt_id"] is None and row["lease_expires"] is not None
+    assert row["work_session_state"] == "working"
     # Agents row carries current task + heartbeat for truthful running.
     agents = client.get("/agents", headers=ADMIN).json()
     rows = agents["agents"] if isinstance(agents, dict) else agents

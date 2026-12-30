@@ -1160,21 +1160,30 @@ def cmd_watch(args) -> int:
     # is still unacked must not overwrite (lose) the first episode.
     pending_recoveries = []
     disconnected_since = None
-    # Last busy status actually sent from --status-file; when the file
-    # vanishes/expires after working|blocked, send idle once so the
-    # member flips back promptly instead of waiting out freshness.
-    last_status_sent = [None]
+    # Work-session lease (2026-12-30): a delivery landing in the
+    # resident watch auto-marks busy (generic owner-task label, no
+    # content) for one lease window; the server lease then expires
+    # to UNKNOWN, never idle. An explicit status file always wins,
+    # and an explicit idle/done file clears the auto lease. A status
+    # file vanishing/expiring after working|blocked sends NOTHING:
+    # a crashed session is unknown, not idle -- only an explicit
+    # idle/done report releases the session.
+    # B2 (wuse #574): dispatch sends exactly ONE working beat;
+    # the server 15m lease does the timing. Re-sending every cycle
+    # renewed the lease each beat and showed busy ~30m.
+    auto_busy_pending = [False]
 
     def status_payload():
         payload = _read_status_file(
             getattr(args, "status_file", None),
             getattr(args, "status_max_age", 1800))
         if payload is not None:
-            last_status_sent[0] = payload["status"]
+            # Explicit status file wins; drop any pending auto beat.
+            auto_busy_pending[0] = False
             return payload
-        if last_status_sent[0] in ("working", "blocked"):
-            last_status_sent[0] = "idle"
-            return {"status": "idle", "progress": ""}
+        if auto_busy_pending[0]:
+            auto_busy_pending[0] = False
+            return {"status": "working", "progress": "处理主人任务"}
         return {}
 
     def flush_heartbeats():
@@ -1313,6 +1322,10 @@ def cmd_watch(args) -> int:
                 backoff = min(backoff * 2.0, 30.0)
                 continue
             data = {**data, "acked_deliveries": acked}
+        if args.loop and data.get("events"):
+            # Dispatch received = one auto-busy beat (server lease
+            # 15m); each new batch sends one fresh beat.
+            auto_busy_pending[0] = True
         if getattr(args, "mark_working", False):
             marked_working = []
             seen_tasks = set()
