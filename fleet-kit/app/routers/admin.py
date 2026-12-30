@@ -6,10 +6,10 @@ No behavior change; observability is imported under the same alias
 main.py uses (audit), so the existing monkeypatch surface
 (main.audit.record) keeps affecting this route.
 """
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from app import observability as audit
-from app.identity import require_tenant_auth
+from app.identity import require_operator_auth, require_tenant_auth
 
 router = APIRouter()
 
@@ -24,3 +24,21 @@ def revoke_all_browser_sessions(auth=Depends(require_tenant_auth)):
     except Exception:
         pass
     return {"revoked": n}
+
+
+@router.post("/ops/backup/b2-restore-check")
+def ops_backup_b2_restore_check(body: dict,
+                                auth=Depends(require_operator_auth)):
+    """Operator-only offsite restore spot-check: download the named B2
+    backup + manifest, verify, restore into a temp DB, report counts.
+    The live database is never overwritten."""
+    from app import backup_b2
+
+    key = str((body or {}).get("key") or "")
+    try:
+        result = backup_b2.restore_check(key)
+    except backup_b2.B2Error as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    audit.record("sys:operator", "ops.backup.b2_restore_check", key,
+                 {"ok": result["ok"]})
+    return result
