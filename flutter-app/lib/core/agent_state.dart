@@ -136,6 +136,21 @@ AgentState deriveAgentState(
       !hasFreshHeartbeatAt(agent, now: now);
   final bool hbFreshIdle =
       (hb == 'idle' || hb == 'done') && hasFreshHeartbeatAt(agent, now: now);
+  // B1 (wuse #574): consume the server work-session lease. Lease
+  // expiry (beat+15m) is unknown even while the heartbeat is still
+  // inside the 35m freshness window -- session unknown / lease
+  // expiry outranks hbFresh running. Only a fresh idle/done or a
+  // live card lease exempts.
+  final DateTime? sessionLeaseExpiry = agent.workSessionLeaseExpiresAt;
+  final bool sessionUnknown = (hb == 'working' || hb == 'blocked') &&
+      (agent.workSessionState.toLowerCase() == 'unknown' ||
+          (sessionLeaseExpiry != null &&
+              !sessionLeaseExpiry.isAfter(now ?? DateTime.now())));
+  if (sessionUnknown &&
+      !hbFreshIdle &&
+      !hasActiveLease(agent, now: now)) {
+    return AgentState.unknown;
+  }
   if (working && !hbStaleWorking && !hbFreshIdle) {
     // Hub working 任务 = 当前任务; presence online 本身以
     // last_seen 新鲜为据。旧 Hub 无 presence 时要新鲜心跳/租约作证。

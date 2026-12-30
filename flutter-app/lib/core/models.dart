@@ -82,7 +82,8 @@ class Agent {
     this.truthFreshness = '',
     this.truthState = '',
     this.truthAsOf,
-    this.truthGeneration,
+    this.truthGeneration, this.workSessionState = '',
+    this.workSessionLeaseExpiresAt,
   });
 
   final String agentId;
@@ -140,6 +141,10 @@ class Agent {
   final String truthState;
   final DateTime? truthAsOf;
   final int? truthGeneration;
+
+  /// Work-session lease (Hub work_session_*): expiry -> unknown.
+  final String workSessionState;
+  final DateTime? workSessionLeaseExpiresAt;
 
   String get runtimeLabel => switch (runtimeLocation) {
         'cloud' => tr('云端常驻'),
@@ -210,22 +215,14 @@ class Agent {
       lastSeenAt: _parseDateTime(json['last_seen_at']),
       subscriptionStatus: readString(json, 'subscription_status') ?? '',
       subscriptionExpiresAt: _parseDateTime(json['subscription_expires_at']),
-      isDemo: rawDemo is bool
-          ? rawDemo
-          : rawDemo is num
-              ? rawDemo != 0
-              : false,
+      isDemo: rawDemo is bool ? rawDemo : rawDemo is num ? rawDemo != 0 : false,
       product: readString(json, 'product') ?? '',
       role: readString(json, 'role') ?? '',
       responseTier: readString(json, 'response_tier') ?? 'realtime',
       canDispatch: json['can_dispatch'] is bool
           ? json['can_dispatch'] as bool
-          : json['can_dispatch'] is num
-              ? (json['can_dispatch'] as num) != 0
-              : true,
-      sortOrder: json['sort_order'] is num
-          ? (json['sort_order'] as num).toInt()
-          : null,
+          : json['can_dispatch'] is num ? (json['can_dispatch'] as num) != 0 : true,
+      sortOrder: json['sort_order'] is num ? (json['sort_order'] as num).toInt() : null,
       createdAt: _parseDateTime(json['created_at']),
       disconnectedAt: _parseDateTime(json['disconnected_at']),
       nativeHandshakeState: json['native_handshake'] is Map
@@ -245,10 +242,10 @@ class Agent {
       truthAsOf: json['status_truth'] is Map
           ? _parseDateTime(json['status_truth']['as_of'])
           : null,
-      truthGeneration: json['status_truth'] is Map &&
-              json['status_truth']['generation'] is num
-          ? (json['status_truth']['generation'] as num).toInt()
-          : null,
+      truthGeneration: json['status_truth'] is Map && json['status_truth']['generation'] is num
+          ? (json['status_truth']['generation'] as num).toInt() : null,
+      workSessionState: readString(json, 'work_session_state') ?? '',
+      workSessionLeaseExpiresAt: _parseDateTime(json['work_session_lease_expires_at']),
     );
   }
 
@@ -278,6 +275,8 @@ class Agent {
         'sort_order': sortOrder,
         'created_at': createdAt?.toIso8601String(),
         'disconnected_at': disconnectedAt?.toIso8601String(),
+        'work_session_state': workSessionState,
+        'work_session_lease_expires_at': workSessionLeaseExpiresAt?.toIso8601String(),
       };
 }
 

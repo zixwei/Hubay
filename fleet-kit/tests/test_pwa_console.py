@@ -139,6 +139,14 @@ const cases = [
   // Work-session expiry: online keepalive + stale working = unknown
   [{ ...base, presence_state: "online", heartbeat_status: "working", heartbeat_at: iso(36) }, [], [], "unknown"],
   [{ ...base, presence_state: "online", lease_task_id: "t1", lease_expires_at: iso(10) }, [], [], "unknown"],
+  // B1 #574: session lease expiry 16-35m unknown despite hbFresh
+  [{ ...base, presence_state: "online", heartbeat_status: "working", heartbeat_at: iso(16), heartbeat_progress: "x", work_session_state: "unknown", work_session_lease_expires_at: iso(1) }, [], [], "unknown"],
+  [{ ...base, presence_state: "online", heartbeat_status: "working", heartbeat_at: iso(20), work_session_state: "unknown", work_session_lease_expires_at: iso(5) }, work, [], "unknown"],
+  [{ ...base, presence_state: "online", heartbeat_status: "blocked", heartbeat_at: iso(31), work_session_state: "unknown", work_session_lease_expires_at: iso(16) }, [], [], "unknown"],
+  [{ ...base, presence_state: "online", heartbeat_status: "working", heartbeat_at: iso(16), work_session_state: "working", work_session_lease_expires_at: iso(1) }, [], [], "unknown"],
+  [{ ...base, presence_state: "online", heartbeat_status: "working", heartbeat_at: iso(20), work_session_state: "unknown", lease_task_id: "t1", lease_expires_at: iso(-10) }, [], [], "running"],
+  [{ ...base, presence_state: "online", heartbeat_status: "idle", heartbeat_at: iso(1), work_session_state: "unknown" }, [], [], "idle"],
+  [{ ...base, presence_state: "online", heartbeat_status: "working", heartbeat_at: iso(5), work_session_state: "working", work_session_lease_expires_at: iso(-10) }, [], [], "running"],
 ];
 let bad = 0;
 cases.forEach(([a, t, ap, want], i) => {

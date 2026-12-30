@@ -1168,17 +1168,21 @@ def cmd_watch(args) -> int:
     # file vanishing/expiring after working|blocked sends NOTHING:
     # a crashed session is unknown, not idle -- only an explicit
     # idle/done report releases the session.
-    auto_busy_until = [0.0]
+    # B2 (wuse #574): dispatch sends exactly ONE working beat;
+    # the server 15m lease does the timing. Re-sending every cycle
+    # renewed the lease each beat and showed busy ~30m.
+    auto_busy_pending = [False]
 
     def status_payload():
         payload = _read_status_file(
             getattr(args, "status_file", None),
             getattr(args, "status_max_age", 1800))
         if payload is not None:
-            if payload["status"] in ("idle", "done"):
-                auto_busy_until[0] = 0.0
+            # Explicit status file wins; drop any pending auto beat.
+            auto_busy_pending[0] = False
             return payload
-        if time.time() < auto_busy_until[0]:
+        if auto_busy_pending[0]:
+            auto_busy_pending[0] = False
             return {"status": "working", "progress": "处理主人任务"}
         return {}
 
@@ -1319,9 +1323,9 @@ def cmd_watch(args) -> int:
                 continue
             data = {**data, "acked_deliveries": acked}
         if args.loop and data.get("events"):
-            # Dispatch received = work session starts automatically;
-            # renewed by each new batch, explicit status file wins.
-            auto_busy_until[0] = time.time() + 900
+            # Dispatch received = one auto-busy beat (server lease
+            # 15m); each new batch sends one fresh beat.
+            auto_busy_pending[0] = True
         if getattr(args, "mark_working", False):
             marked_working = []
             seen_tasks = set()

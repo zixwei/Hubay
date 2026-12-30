@@ -552,18 +552,28 @@
       a.presence_state === "unknown" ||
       (a.status_truth && (a.status_truth.freshness === "stale" ||
                           a.status_truth.freshness === "unknown"));
-    if (tasks.some((t) => t.agent_id === a.agent_id && t.status === "working") &&
-        a.presence_state === "online") return "running";
     const hb = String(a.heartbeat_status || "").toLowerCase();
     const hbAt = Date.parse(a.heartbeat_at || "");
     const hbFresh = !Number.isNaN(hbAt) &&
       (nowMs - hbAt) >= -5 * 60 * 1000 && (nowMs - hbAt) <= 35 * 60 * 1000;
-    if ((hb === "working" || hb === "blocked") && hbFresh) return "running";
     const leaseEnd = Date.parse(a.lease_expires_at || "");
-    if (a.lease_task_id && !Number.isNaN(leaseEnd) && leaseEnd > nowMs) return "running";
+    const hasActiveLease = a.lease_task_id && !Number.isNaN(leaseEnd) &&
+      leaseEnd > nowMs;
+    const hbFreshIdle = (hb === "idle" || hb === "done") && hbFresh;
+    // B1 (wuse #574): consume work_session_state; lease expiry
+    // (beat+15m) is unknown even inside the 35m heartbeat window,
+    // outranking hbFresh running. Fresh idle / live card lease exempt.
+    const sessionLeaseEnd = Date.parse(a.work_session_lease_expires_at || "");
+    const sessionUnknown = (hb === "working" || hb === "blocked") &&
+      (String(a.work_session_state || "").toLowerCase() === "unknown" ||
+       (!Number.isNaN(sessionLeaseEnd) && sessionLeaseEnd <= nowMs));
+    if (sessionUnknown && !hbFreshIdle && !hasActiveLease) return "unknown";
+    if (tasks.some((t) => t.agent_id === a.agent_id && t.status === "working") &&
+        a.presence_state === "online") return "running";
+    if ((hb === "working" || hb === "blocked") && hbFresh) return "running";
+    if (hasActiveLease) return "running";
     // Work-session lease expired/stale: unknown, never idle; a
     // fresh keepalive (presence online) must not flip it to idle.
-    const hbFreshIdle = (hb === "idle" || hb === "done") && hbFresh;
     if ((hb === "working" || hb === "blocked") && !hbFresh && !hbFreshIdle)
       return "unknown";
     if (a.lease_task_id && !Number.isNaN(leaseEnd) && leaseEnd <= nowMs &&

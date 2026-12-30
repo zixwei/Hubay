@@ -178,7 +178,11 @@ def test_watch_delivery_auto_marks_busy(tmp_path, monkeypatch):
         (200, {"ok": True}),   # heartbeat before ack: bare keepalive
         (200, {"ok": True}),   # ack
         (200, {"events": [], "next_cursor": 2}),
-        (200, {"ok": True}),   # heartbeat: auto busy
+        (200, {"ok": True}),   # heartbeat: auto busy (one beat)
+        (200, {"events": [], "next_cursor": 3}),
+        (200, {"ok": True}),   # heartbeat: bare, no lease renewal
+        (200, {"events": [], "next_cursor": 4}),
+        (200, {"ok": True}),   # heartbeat: bare again
         (401, {"detail": "revoked"}),
     ])
 
@@ -198,6 +202,11 @@ def test_watch_delivery_auto_marks_busy(tmp_path, monkeypatch):
     assert heartbeats[0] == {}
     assert heartbeats[1] == {"status": "working",
                              "progress": "处理主人任务"}
+    # B2 #574 timing pin: exactly one working beat per dispatch;
+    # later cycles are bare keepalive so the server 15m lease is
+    # not renewed into ~30m of displayed busy.
+    assert heartbeats[2:] == [{}, {}]
+    assert sum(1 for b in heartbeats if b.get("status") == "working") == 1
 
 
 def test_watch_explicit_idle_file_wins_over_auto_busy(tmp_path, monkeypatch):
