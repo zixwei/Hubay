@@ -14,7 +14,9 @@ const Map<String, String> VENDOR_LOGOS = <String, String>{
   // lobehub/lobe-icons codex-color.svg 渲染 512px (官方 artwork 复刻)。
   'codex': 'assets/vendor/logo-codex.png',
   'grok': 'assets/vendor/logo-grok.png',
-  // Grok Bot 官方 mark 是圆脸双眼, 与 Grok 黑洞标不同 (x.ai/bot)。
+  // Grok Bot 官方应用图标: 白圆脸双黑眼黑底, 与 Grok 黑洞标不同。
+  // 来源: 官方 App Store listing (apps.apple.com/us/app/grok-bot/id6794501026)
+  // 512px 图标原文件, 不是只剩双眼的透明裁切图。
   'grok-bot': 'assets/vendor/logo-grok-bot.png',
   'cue': 'assets/vendor/logo-cue.png',
   'antigravity': 'assets/vendor/logo-antigravity.png',
