@@ -49,11 +49,11 @@ MAIN_PY = os.path.join(FLEET_KIT, "app", "main.py")
 # billing move-only -> 8259/230;
 # workflows move-only -> 8184/225;
 # workflow-runs move-only -> 8126/217;
-# files move-only -> 7876/210;
-# memories move-only (rebased on files) -> 7687/195.
+# memories move-only -> 7935/202;
+# skills move-only (rebased) -> 7513/186.
 # Lower in split PRs; never raise.
-MAIN_PY_LINE_CEILING = 7687
-MAIN_PY_ROUTE_CEILING = 195
+MAIN_PY_LINE_CEILING = 7513
+MAIN_PY_ROUTE_CEILING = 186
 
 _COLLECT = (
     "import json;"
