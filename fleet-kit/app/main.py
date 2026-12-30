@@ -753,6 +753,7 @@ from app.routers import plugins as _plugins_router
 from app.routers import push_tokens as _push_tokens_router
 from app.routers import identity_bindings as _identity_bindings_router
 from app.routers import internal as _internal_router
+from app.routers import import_package as _import_package_router
 from app.routers.identity_bindings import ACCOUNT_REF_HASH_PATTERN, _check_identity_ref  # noqa: F401  (shared helper, move-only)
 from app.routers import search as _search_router
 from app.routers import tenant_key as _tenant_key_router
@@ -769,6 +770,7 @@ app.include_router(_dispatch_score_router.router)
 app.include_router(_entitlement_router.router)
 app.include_router(_identity_bindings_router.router)
 app.include_router(_internal_router.router)
+app.include_router(_import_package_router.router)
 app.include_router(_search_router.router)
 app.include_router(_tenant_key_router.router)
 app.include_router(_adapters_router.router)
@@ -1784,42 +1786,6 @@ def login_approve(request: Request, body=Body(...)):
 
 
 
-@app.post("/import")
-def import_thin_client_package(body: dict = Body(...),
-                               auth=Depends(require_tenant_auth)):
-    """P7 (#x892lb): import one retired embedded-Hub export package.
-
-    Tenant-auth only; the version/sync-protocol gate middleware has
-    already refused too-old clients with 426. Manifest validation
-    (seven categories, counts, sha256) runs before any write, so a
-    mismatch aborts with no half import. Re-importing the same
-    package is idempotent; imported agents land Pending (non-Active)
-    awaiting re-redeem. The import event joins the cloud audit chain
-    linked to the source package sha256; if recording it fails, an
-    idempotent retry records it then.
-    """
-    try:
-        package = thin_client_service.validate_package(
-            body, tenant_id=auth["tenant_id"],
-            reserved_agent_ids=RESERVED_AGENT_IDS)
-    except thin_client_service.ThinClientError as e:
-        raise HTTPException(status_code=422, detail=e.code)
-    with db.connect() as conn:
-        result = thin_client_service.import_package(
-            conn, tenant_id=auth["tenant_id"], package=package,
-            now_iso=db.now_iso())
-    if result.pop("needs_audit"):
-        audit.record(
-            auth["tenant_id"], "thin_client.import",
-            result["package_sha256"],
-            {"package_sha256": result["package_sha256"],
-             "counts": result["counts"], "status": result["status"],
-             "principal": audit.principal(auth)})
-        with db.connect() as conn:
-            thin_client_service.mark_audit_recorded(
-                conn, tenant_id=auth["tenant_id"],
-                package_sha256=result["package_sha256"])
-    return result
 
 
 class AgentIn(BaseModel):
