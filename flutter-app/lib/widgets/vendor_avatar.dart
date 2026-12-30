@@ -109,8 +109,23 @@ class _VendorAvatarState extends State<VendorAvatar> {
 
   @override
   Widget build(BuildContext context) {
+    // product 为空且名字本身就是产品名时按名字查表: DeepSeek Harness /
+    // Grok Bot / cue 档案 product 未填, 不能掉成通用机器人占位。
+    // 只认这几个产品名, 不认 guse/xuse/wuse 等成员名别名 (那是 product
+    // 自报名映射, 拿名字查会给无 product 的成员错挂 Muse logo)。
+    // product 已填但查不到 (如裸 DeepSeek) 不拿名字冒充, 保持占位。
+    final bool vendorEmpty = (widget.vendor ?? '').trim().isEmpty;
+    final String nameNorm = widget.name.trim().toLowerCase();
+    const Set<String> productNames = <String>{
+      'deepseek harness',
+      'dsh',
+      'grok bot',
+      'cue',
+    };
     final String? key = vendorKey(widget.vendor) ??
-        (widget.name.trim().toLowerCase() == 'cue' ? 'cue' : null);
+        (vendorEmpty && productNames.contains(nameNorm)
+            ? vendorKey(widget.name)
+            : null);
     final String? asset = key == null ? null : VENDOR_LOGOS[key];
     if (asset == null || _failed) return _letters();
     return ClipOval(

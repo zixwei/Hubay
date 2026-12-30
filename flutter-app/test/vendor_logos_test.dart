@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:octopus/core/vendor_logos.dart';
 
@@ -43,5 +44,34 @@ void main() {
     expect(VENDOR_LOGOS['deepseek-harness'],
         'assets/vendor/logo-deepseek-harness.png');
     expect(vendorKey('DeepSeek'), isNull);
+  });
+
+  testWidgets('product 为空时按名字显示官方 logo (DSH/Grok Bot/cue)',
+      (WidgetTester tester) async {
+    for (final MapEntry<String, String> e in <String, String>{
+      'DeepSeek Harness': 'assets/vendor/logo-deepseek-harness.png',
+      'Grok Bot': 'assets/vendor/logo-grok-bot.png',
+      'cue': 'assets/vendor/logo-cue.png',
+    }.entries) {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: VendorAvatar(vendor: '', name: e.key)),
+      ));
+      await tester.pump();
+      final Image img = tester.widget<Image>(find.byType(Image));
+      expect((img.image as AssetImage).assetName, e.value, reason: e.key);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('product 已填但查不到时不拿名字冒充 logo',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: VendorAvatar(vendor: 'DeepSeek', name: 'DeepSeek Harness'),
+      ),
+    ));
+    await tester.pump();
+    expect(find.byType(Image), findsNothing);
+    expect(find.byIcon(Icons.smart_toy_outlined), findsOneWidget);
   });
 }
