@@ -23,10 +23,10 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 LINE_CEILINGS = {
     "fleet-kit/app/storage/__init__.py": 9826,
     "flutter-app/lib/core/third_party_connectors.dart": 6666,
-    "flutter-app/lib/pages/agents_page.dart": 5652,
+    "flutter-app/lib/pages/agents_page.dart": 5609,
     "flutter-app/lib/main.dart": 4608,
     "flutter-app/lib/core/quota_display.dart": 4548,
-    "flutter-app/lib/core/models.dart": 4211,
+    "flutter-app/lib/core/models.dart": 4206,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
