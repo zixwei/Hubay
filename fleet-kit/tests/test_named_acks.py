@@ -68,16 +68,21 @@ def rows(na, **kw):
     return na.list_named(TENANT, is_tenant=True, **kw)
 
 
-# 1. precise books; @all / broadcast / self do not
+# 1. precise books; @all expands per-person; broadcast/self do not
 def test_01_precise_books_all_broadcast_self_do_not(na):
     assert book(na, "m1", structured=["guse"]) == ["guse"]
-    assert book(na, "m2", structured=["all"]) == []
-    assert book(na, "m3", text="@all hi", structured=[]) == []
+    everyone = sorted(a for a in AGENTS if a != "muse")
+    assert sorted(book(na, "m2", structured=["all"])) == everyone
+    assert sorted(book(na, "m3", text="@all hi", structured=[])) == everyone
+    assert sorted(book(na, "m3b", text="@全体 看一下", structured=[])) == everyone
+    assert sorted(book(na, "m3c", text="@所有人 看一下", structured=[])) == everyone
     assert book(na, "m4", structured=[]) == []
     assert book(na, "m5", sender="guse", structured=["guse"]) == []
-    # @all mixed with a precise mention: only the precise one books
-    assert book(na, "m6", structured=["all", "wuse"]) == ["wuse"]
-    assert [r["message_ref"] for r in rows(na)] == ["m1", "m6"]
+    # @all mixed with a precise mention: checklist covers everyone once
+    assert sorted(book(na, "m6", structured=["all", "wuse"])) == everyone
+    m2 = [r for r in rows(na) if r["message_ref"] == "m2"]
+    assert sorted(r["named_for"] for r in m2) == everyone
+    assert all(r["state"] == "open" for r in m2)
 
 
 # 2. ack settles; reply settles; read does not
@@ -109,20 +114,20 @@ def test_04_08_ladder_and_reminded_at(na):
     book(na, "m1")
     na.report_presence(TENANT, auth_agent_id="muse",
                        payload={"state": "idle", "source": "watch"},
-                       now=T0 + timedelta(minutes=61))
+                       now=T0 + timedelta(minutes=21))
     rep = na.sweep(TENANT, lead="muse", roster=["wuse", "muse"],
-                   now=T0 + timedelta(minutes=31))
+                   now=T0 + timedelta(minutes=10))
     assert [x["named_for"] for x in rep["reminded"]] == ["guse"]
     assert rows(na)[0]["reminded_at"] is not None
     rep = na.sweep(TENANT, lead="muse", roster=["wuse", "muse"],
-                   now=T0 + timedelta(minutes=32))
+                   now=T0 + timedelta(minutes=11))
     assert rep["reminded"] == []
     rep = na.sweep(TENANT, lead="muse", roster=["wuse", "muse"],
-                   now=T0 + timedelta(minutes=61))
+                   now=T0 + timedelta(minutes=20))
     assert rep["escalated"] == [{"channel": "hub", "message_ref": "m1",
                                  "named_for": "guse", "to": "muse"}]
     rep = na.sweep(TENANT, lead="muse", roster=["wuse", "muse"],
-                   now=T0 + timedelta(minutes=62))
+                   now=T0 + timedelta(minutes=21))
     assert rep["escalated"] == []
     rep = na.sweep(TENANT, lead="muse", roster=["wuse", "muse"],
                    now=T0 + timedelta(days=7, minutes=1))
@@ -290,7 +295,7 @@ def test_14_escalation_fallback(na):
     # lead named -> roster first online non-named
     book(na, "m1", sender="guse", structured=["muse"])
     rep = na.sweep(TENANT, lead="muse", roster=["wuse", "xuse", "muse"],
-                   now=T0 + timedelta(minutes=61))
+                   now=T0 + timedelta(minutes=20))
     assert rep["escalated"][0]["to"] == "wuse"
     # lead lost -> same fallback
     book(na, "m2", structured=["guse"])
