@@ -36,9 +36,14 @@ workflows (GET /workflows + GET /workflows/{workflow_id} +
 POST /workflows/templates + DELETE /workflows/{workflow_id} +
 POST /workflows/{workflow_id}/runs 及 WorkflowRunIn 模型,
 main.py 仍重导出模型),
-workflow-runs (本 PR: 并入 routers/workflows.py, GET 列表/详情 +
+workflow-runs (并入 routers/workflows.py, GET 列表/详情 +
 POST reconcile/cancel/pause/resume/retry + DELETE 及 _run_control
-helper; _advance_workflow* 是任务/审批钩子非路由, 留 main.py)。
+helper; _advance_workflow* 是任务/审批钩子非路由, 留 main.py),
+files (本 PR: GET/POST /files + POST /files/url +
+GET /files/{file_id} + GET /files/{file_id}/download +
+PATCH/DELETE /files/{file_id} 及 WebMaterialIn 模型与
+_file_call/_require_file_project/_visible_file_row helper,
+main.py 仍重导出模型与 helper)。
 更早已拆: adapters, plugins, push_tokens, inbox, dispatch_score,
 audit_s3_* 四件。app 内模块: runners, oauth_mcp, projects,
 blackboard, pwa, home_workbench, remote_mcp。
