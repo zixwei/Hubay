@@ -323,18 +323,3 @@ def _advance_workflow_approval(approval):
         logger.exception(
             "workflow advance failed for approval %s", approval.get("approval_id")
         )
-
-
-# --- Group chat v0.1 (docs/group-chat-spec-v0.1.md) ---
-#
-# Create / list / get / messages / timeline take either key
-# (require_api_key): an agent key acts as that member -- it creates chats
-# it joins, sees only chats it belongs to, and posts as itself (never
-# dispatched to itself). Rename / pin / members / delete / files /
-# handoffs stay tenant-key only (require_tenant_auth: agent keys 403).
-# The operator key is refused on all of them, like on every non-task
-# route. Another tenant's chat id, and a chat an agent is not a member
-# of, are 404, never 403. Validation and state errors map as:
-# ValueError -> 400, GroupChatNotFound -> 404, GroupChatConflict -> 409,
-
-GROUP_KEY_PATTERN = r"^[A-Za-z0-9._:-]{1,128}$"

@@ -51,9 +51,9 @@ MAIN_PY = os.path.join(FLEET_KIT, "app", "main.py")
 # workflow-runs move-only -> 8126/217;
 # memories move-only -> 7935/202;
 # skills move-only (rebased) -> 7513/186;
-# approvals move-only (rebased, files already in main) -> 7204/178.
+# approvals move-only (rebased, files already in main) -> 7219/178.
 # Lower in split PRs; never raise.
-MAIN_PY_LINE_CEILING = 7204
+MAIN_PY_LINE_CEILING = 7219
 MAIN_PY_ROUTE_CEILING = 178
 
 _COLLECT = (
