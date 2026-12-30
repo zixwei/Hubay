@@ -110,6 +110,7 @@ docs/ 全部 79 篇 Markdown 的分类索引。按读者任务分类, 状态以�
 | [design/firebase-peripheral-plugin-20261228.md](design/firebase-peripheral-plugin-20261228.md) | Hubay Firebase 外围插件设计稿 (推送 / 崩溃统计) | 状态行待更新: A-E 已合入 v0.1.104, 真机 UNKNOWN |
 | [module-ownership.md](module-ownership.md) | Hubay 模块所有权边界表 | 定版候选, muse 验收后生效 |
 | [testing.md](testing.md) | Hubay 测试地图: 套件、pins 与缺口清单 | 缺口 G1-G12 待立卡, 真机 UNKNOWN |
+| [main-py-split-inventory.md](main-py-split-inventory.md) | main.py 拆分盘点与护栏 (PR1 路由冻结) | 拆分批次待派单, 真机 UNKNOWN |
 
 ## 7. 协议与设计条款对照
 
