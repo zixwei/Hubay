@@ -54,10 +54,11 @@ MAIN_PY = os.path.join(FLEET_KIT, "app", "main.py")
 # approvals move-only (rebased) -> 7219/178;
 # deliveries move-only (rebased) -> 6950/169;
 # secrets move-only -> 6697/160;
-# auth move-only -> 6427/148.
+# auth move-only -> 6427/148;
+# oauth move-only -> 6237/138.
 # Lower in split PRs; never raise.
-MAIN_PY_LINE_CEILING = 6427
-MAIN_PY_ROUTE_CEILING = 148
+MAIN_PY_LINE_CEILING = 6237
+MAIN_PY_ROUTE_CEILING = 138
 
 _COLLECT = (
     "import json;"
