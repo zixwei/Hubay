@@ -136,6 +136,9 @@ const cases = [
   [{ ...base, presence_state: "stale" }, [], [], "unknown"],
   [{ ...base, presence_state: "unknown" }, [], [], "unknown"],
   [{ ...base, presence_state: "online" }, [], [], "idle"],
+  // Work-session expiry: online keepalive + stale working = unknown
+  [{ ...base, presence_state: "online", heartbeat_status: "working", heartbeat_at: iso(36) }, [], [], "unknown"],
+  [{ ...base, presence_state: "online", lease_task_id: "t1", lease_expires_at: iso(10) }, [], [], "unknown"],
 ];
 let bad = 0;
 cases.forEach(([a, t, ap, want], i) => {

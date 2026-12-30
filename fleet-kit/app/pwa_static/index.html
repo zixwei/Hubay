@@ -561,6 +561,13 @@
     if ((hb === "working" || hb === "blocked") && hbFresh) return "running";
     const leaseEnd = Date.parse(a.lease_expires_at || "");
     if (a.lease_task_id && !Number.isNaN(leaseEnd) && leaseEnd > nowMs) return "running";
+    // Work-session lease expired/stale: unknown, never idle; a
+    // fresh keepalive (presence online) must not flip it to idle.
+    const hbFreshIdle = (hb === "idle" || hb === "done") && hbFresh;
+    if ((hb === "working" || hb === "blocked") && !hbFresh && !hbFreshIdle)
+      return "unknown";
+    if (a.lease_task_id && !Number.isNaN(leaseEnd) && leaseEnd <= nowMs &&
+        !hbFreshIdle) return "unknown";
     // 状态真实性: 空闲须在线或新鲜 idle/done 心跳作证; 无证据/
     // 过期/未知显未知, 不默认空闲。
     if (a.presence_state === "online" ||
