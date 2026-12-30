@@ -49,7 +49,10 @@ blackboard, pwa, home_workbench, remote_mcp。
   跨页要用的东西先抽到 `widgets/` 或 `core/` 再用。
 - `core/` / `widgets/` / `theme/` 不 import `pages/` (实测 0 处)。
 - 同一概念只许一个定义处: 状态词, quota 显示,
-  vendor logo 表都是单一源, 页面只引用不复制。时间格式单一源
+  vendor logo 表都是单一源, 页面只引用不复制。本地厂商/角色
+  映射与三栏宽度持久化单一源 `core/vendor_store.dart`
+  (VendorStore/parsePaneWidths, vendor_logos re-export 保调用方
+  import 不变), logo 表文件只管 logo。时间格式单一源
   `core/time_format.dart` (twoDigit/formatHourMinute/
   formatLocalDateTime[Seconds]/formatLocalDate/
   formatLocalMonthDayTime, null 文案由调用方传), 页面禁再写
@@ -61,8 +64,9 @@ blackboard, pwa, home_workbench, remote_mcp。
 ## 3. Logo 回归清单
 
 单一源: `flutter-app/lib/core/vendor_logos.dart`
-(VENDOR_LOGOS 表 + kVendorAliases 别名 + vendorKey() +
-VendorAvatar 组件)。资产在 `flutter-app/assets/vendor/logo-*.png`,
+(VENDOR_LOGOS 表 + kVendorAliases 别名 + vendorKey();
+VendorAvatar 组件在 widgets/vendor_avatar.dart, 本地存储在
+core/vendor_store.dart, 两者由 vendor_logos re-export)。资产在 `flutter-app/assets/vendor/logo-*.png`,
 逐个登记在 `flutter-app/pubspec.yaml`。应用自身 logo 在顶栏
 (widgets/app_top_bar.dart), 与 vendor logo 是两回事, 不混。
 
