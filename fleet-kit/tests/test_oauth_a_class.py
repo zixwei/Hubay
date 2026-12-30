@@ -308,11 +308,15 @@ def test_b_c7_secret_switch_window(hub):
 
 def test_b_wire_routes_and_scheduler_registered():
     import pathlib
-    main = pathlib.Path("fleet-kit/app/main.py").read_text() \
-        if pathlib.Path("fleet-kit/app/main.py").exists() else \
-        pathlib.Path("app/main.py").read_text()
-    assert "/oauth/{provider}/advanced-credential" in main
-    assert "/oauth/{provider}/secret-switch" in main
+    app_dir = pathlib.Path("fleet-kit/app")
+    if not (app_dir / "main.py").exists():
+        app_dir = pathlib.Path("app")
+    main = (app_dir / "main.py").read_text()
+    # OAuth routes live in routers/oauth.py after the main-split;
+    # the refresh scheduler stays in main.py.
+    routes = (app_dir / "routers/oauth.py").read_text()
+    assert "/oauth/{provider}/advanced-credential" in routes
+    assert "/oauth/{provider}/secret-switch" in routes
     assert "_oauth_refresh_loop" in main
     assert "refresh_due" in main
 
@@ -512,11 +516,11 @@ def test_b_wire_client_hub_flow_no_local_secret():
         .read_text(encoding="utf-8")
     assert "hubOAuthProviderByConnectorId" in section
     assert "HubOAuthFlow.fromApi" in section
-    main = pathlib.Path("fleet-kit/app/main.py")
-    if not main.exists():
-        main = pathlib.Path("app/main.py")
+    app_dir = pathlib.Path("fleet-kit/app")
+    if not (app_dir / "main.py").exists():
+        app_dir = pathlib.Path("app")
     assert "/oauth/{provider}/secret-rollback" in \
-        main.read_text(encoding="utf-8")
+        (app_dir / "routers/oauth.py").read_text(encoding="utf-8")
 
 
 # --- PR465 r3 blocker regression tests ---
