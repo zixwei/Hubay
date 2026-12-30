@@ -53,6 +53,7 @@ def fresh_db(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ENTITLEMENT_GATE_ENABLED", True)
     monkeypatch.setattr(config, "ENTITLEMENT_ENFORCE_UNRECORDED", True)
     monkeypatch.setattr(config, "ENTITLEMENT_EXEMPT", frozenset())
+    monkeypatch.setattr(config, "FOUNDER_PRO_ALLOWLIST", frozenset())
     monkeypatch.setattr(config, "ENTITLEMENT_WEBHOOK_SECRET", WEBHOOK_SECRET)
     entitlement.invalidate()
     # Active agent so its key authenticates.
@@ -238,3 +239,112 @@ def test_bad_record_rejected():
         entitlement.apply_records([_record(status="bogus")])
     with pytest.raises(entitlement.EntitlementSyncError):
         entitlement.apply_records([{"tenant_id": TENANT}])
+
+
+# ---------------------------------------------------------- founder Pro
+
+def test_founder_pro_passes_before_subscription_state(client, monkeypatch):
+    # Missing/expired state: founder allowlist wins in formal tenant.
+    monkeypatch.setattr(config, "FOUNDER_PRO_ALLOWLIST",
+                        frozenset({f"{TENANT}/worker-a"}))
+    assert client.get("/agents", headers=_h(WORKER_KEY)).status_code == 200
+    assert client.post("/tasks", json={"title": "x"},
+                       headers=_h(WORKER_KEY)).status_code != 403
+
+
+def test_founder_pro_revocation_wins(client, monkeypatch):
+    monkeypatch.setattr(config, "FOUNDER_PRO_ALLOWLIST",
+                        frozenset({f"{TENANT}/worker-a"}))
+    entitlement.ensure_founder_pro_records()
+    assert client.get("/agents", headers=_h(WORKER_KEY)).status_code == 200
+    # Explicit revocation beats the allowlist and is not resurrected.
+    with db.connect() as conn:
+        conn.execute("UPDATE subscriptions SET status='revoked'"
+                     " WHERE tenant_id=? AND agent_id='worker-a'", (TENANT,))
+        conn.commit()
+    entitlement.invalidate()
+    entitlement.ensure_founder_pro_records()
+    r = client.get("/agents", headers=_h(WORKER_KEY))
+    assert r.status_code == 403
+    assert r.json()["reason"] == "SUBSCRIPTION_REVOKED"
+
+
+def test_founder_pro_allowlist_removal_revokes(monkeypatch):
+    monkeypatch.setattr(config, "FOUNDER_PRO_ALLOWLIST",
+                        frozenset({f"{TENANT}/worker-a"}))
+    entitlement.ensure_founder_pro_records()
+    monkeypatch.setattr(config, "FOUNDER_PRO_ALLOWLIST", frozenset())
+    entitlement.ensure_founder_pro_records()
+    rows = [r for r in db.list_subscriptions(TENANT)
+            if r["vendor"] == "founder"]
+    assert rows and all(r["status"] == "revoked" for r in rows)
+
+
+def test_founder_pro_permanent_record_idempotent(monkeypatch):
+    monkeypatch.setattr(config, "FOUNDER_PRO_ALLOWLIST",
+                        frozenset({f"{TENANT}/worker-a", "demo-tenant/x"}))
+    assert entitlement.ensure_founder_pro_records() == [f"{TENANT}/worker-a"]
+    assert entitlement.ensure_founder_pro_records() == [f"{TENANT}/worker-a"]
+    rows = [r for r in db.list_subscriptions(TENANT)
+            if r["agent_id"] == "worker-a" and r["status"] == "valid"]
+    assert len(rows) == 1
+    assert rows[0]["plan_label"] == "Pro"
+    assert rows[0]["expires_at"] == entitlement.FOUNDER_PRO_EXPIRES_AT
+    assert entitlement.entitlement_state(TENANT, "worker-a") == "valid"
+
+
+def test_founder_pro_does_not_exempt_demo(client, monkeypatch):
+    monkeypatch.setattr(config, "FOUNDER_PRO_ALLOWLIST",
+                        frozenset({"demo-tenant", "demo-tenant/worker-a"}))
+    r = client.post("/tasks", json={"title": "x"}, headers=_h(DEMO_KEY))
+    assert r.status_code == 403
+    assert r.json()["reason"] == "DEMO_PAID_API_DENIED"
+
+
+def test_founder_pro_never_rewrites_paid_row(monkeypatch):
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO subscriptions (subscription_id, tenant_id,"
+            " agent_id, vendor, plan_label, account_ref_hash, status,"
+            " expires_at, created_at) VALUES ('paid-1', ?, 'worker-a',"
+            " 'stripe', 'Pro', 'hash-paid', 'valid',"
+            " '2027-01-01T00:00:00Z', '2026-12-30T00:00:00Z')", (TENANT,))
+        conn.commit()
+    monkeypatch.setattr(config, "FOUNDER_PRO_ALLOWLIST",
+                        frozenset({f"{TENANT}/worker-a"}))
+    entitlement.ensure_founder_pro_records()
+    monkeypatch.setattr(config, "FOUNDER_PRO_ALLOWLIST", frozenset())
+    entitlement.ensure_founder_pro_records()
+    rows = db.list_subscriptions(TENANT)
+    assert len(rows) == 1
+    assert rows[0]["vendor"] == "stripe"
+    assert rows[0]["status"] == "valid"
+    assert rows[0]["expires_at"] == "2027-01-01T00:00:00Z"
+
+
+def test_founder_pro_remove_readd_restores(monkeypatch):
+    monkeypatch.setattr(config, "FOUNDER_PRO_ALLOWLIST",
+                        frozenset({f"{TENANT}/worker-a"}))
+    entitlement.ensure_founder_pro_records()
+    monkeypatch.setattr(config, "FOUNDER_PRO_ALLOWLIST", frozenset())
+    entitlement.ensure_founder_pro_records()
+    assert db.list_subscriptions(TENANT)[0]["status"] == "revoked"
+    monkeypatch.setattr(config, "FOUNDER_PRO_ALLOWLIST",
+                        frozenset({f"{TENANT}/worker-a"}))
+    entitlement.ensure_founder_pro_records()
+    rows = [r for r in db.list_subscriptions(TENANT)
+            if r["status"] == "valid"]
+    assert len(rows) == 1 and rows[0]["vendor"] == "founder"
+
+
+def test_founder_ensure_failure_retries(monkeypatch):
+    calls = []
+    def flaky():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+    monkeypatch.setattr(entitlement, "ensure_founder_pro_records", flaky)
+    monkeypatch.setattr(entitlement, "_founder_ensured", False)
+    entitlement.gate_decision("GET", "/tasks", TENANT, "worker-a")
+    entitlement.gate_decision("GET", "/tasks", TENANT, "worker-a")
+    assert len(calls) == 2

@@ -16,6 +16,13 @@ client verbatim; the client never judges entitlement itself:
 6. expired past grace / revoked -> 403 SUBSCRIPTION_EXPIRED /
                                    SUBSCRIPTION_REVOKED (allowlist only)
 
+Founder permanent Pro sits between 2 and 3: an explicit env allowlist
+(AI_FLEET_FOUNDER_PRO_ALLOWLIST, tenant/agent) passes before any
+subscription state is judged, and ensure_founder_pro_records() writes
+the matching permanent subscriptions row (plan Pro, expires
+9999-12-31). The demo tenant is NOT exempted by it: demo writes stay
+denied, so a founder must use a formal tenant.
+
 Decisions are cached in memory with TTL <= 5 minutes, so a revocation
 is refused within 5 minutes even without a push; sync/webhook applies
 invalidate the cache immediately (active invalidation on change).
@@ -264,14 +271,122 @@ def _exempt(tenant_id, agent_id):
         agent_id is not None and f"{tenant_id}/{agent_id}" in exempt)
 
 
+FOUNDER_PRO_EXPIRES_AT = "9999-12-31T23:59:59Z"
+
+
+def is_founder_pro(tenant_id, agent_id):
+    allow = config.FOUNDER_PRO_ALLOWLIST
+    if agent_id is not None and f"{tenant_id}/{agent_id}" in allow:
+        return True
+    return agent_id is None and tenant_id in allow
+
+
+def ensure_founder_pro_records():
+    """Idempotently write the permanent Pro subscriptions row for every
+    tenant/agent allowlist entry. Bare-tenant entries have no agent row
+    to write (gate-only). An existing valid row for the agent is
+    extended in place to the permanent founder record; other rows are
+    untouched. Returns the tenant/agent entries written."""
+    written = []
+    # Revocation by allowlist removal: founder rows no longer listed
+    # are revoked, so removing the env entry actually ends Pro.
+    keep = {(e.split("/", 1)[0], e.split("/", 1)[1])
+            for e in config.FOUNDER_PRO_ALLOWLIST if "/" in e}
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for row in conn.execute(
+                "SELECT subscription_id, tenant_id, agent_id FROM"
+                " subscriptions WHERE vendor='founder'"
+                " AND status='valid'").fetchall():
+            if (row[1], row[2]) not in keep:
+                conn.execute(
+                    "UPDATE subscriptions SET status='revoked',"
+                    " notes='founder_allowlist_removed'"
+                    " WHERE subscription_id=?", (row[0],))
+        conn.commit()
+    for entry in sorted(config.FOUNDER_PRO_ALLOWLIST):
+        if "/" not in entry:
+            continue
+        tenant_id, agent_id = entry.split("/", 1)
+        if not tenant_id or not agent_id or tenant_id == DEMO_TENANT_ID:
+            continue
+        sub_id = f"founder-pro:{tenant_id}:{agent_id}"
+        ref_hash = hashlib.sha256(sub_id.encode()).hexdigest()
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            latest = conn.execute(
+                "SELECT status, vendor, notes FROM subscriptions"
+                " WHERE tenant_id=? AND agent_id=?"
+                " ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (tenant_id, agent_id)).fetchone()
+            if latest is not None and latest[0] == "revoked" and not (
+                    latest[1] == "founder"
+                    and latest[2] == "founder_allowlist_removed"):
+                # Explicit revocation wins: never resurrect. Only an
+                # allowlist-removal revocation is restored by re-adding
+                # the entry.
+                conn.commit()
+                continue
+            row = conn.execute(
+                "SELECT subscription_id, vendor FROM subscriptions"
+                " WHERE tenant_id=? AND agent_id=? AND status='valid'"
+                " ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (tenant_id, agent_id)).fetchone()
+            if row is not None and row[1] != "founder":
+                # Paid/other valid row: never rewrite it into a founder
+                # row (allowlist removal would then destroy a paid
+                # subscription). Gate passes via allowlist alone.
+                conn.commit()
+                continue
+            if row is not None:
+                conn.execute(
+                    "UPDATE subscriptions SET plan_label='Pro',"
+                    " expires_at=?, verified_by='founder_allowlist',"
+                    " verified_at=?, notes='founder permanent Pro'"
+                    " WHERE subscription_id=?",
+                    (FOUNDER_PRO_EXPIRES_AT, now, row[0]))
+            else:
+                conn.execute(
+                    "INSERT OR REPLACE INTO subscriptions (subscription_id,"
+                    " tenant_id, agent_id, vendor, plan_label,"
+                    " account_ref_hash, reference, status, verified_by,"
+                    " verified_at, expires_at, created_at, notes) VALUES"
+                    " (?,?,?,'founder','Pro',?,'','valid',"
+                    " 'founder_allowlist',?,?,?,'founder permanent Pro')",
+                    (sub_id, tenant_id, agent_id, ref_hash, now,
+                     FOUNDER_PRO_EXPIRES_AT, now))
+            conn.commit()
+        invalidate(tenant_id, agent_id)
+        written.append(entry)
+    return written
+
+
+_founder_ensured = False
+
+
 def gate_decision(method, path, tenant_id, agent_id, now=None):
     """None = pass, else (403, reason_code). Pure decision, design order."""
+    global _founder_ensured
+    if not _founder_ensured:
+        try:
+            ensure_founder_pro_records()
+            _founder_ensured = True
+        except Exception:
+            # Retry on the next gate call; do not latch the failure.
+            logger.exception("founder Pro ensure failed")
     method = (method or "").upper()
     if is_allowlisted(method, path):
         return None
     if tenant_id == DEMO_TENANT_ID:
         # Demo isolated channel: reads pass, paid/write API refused.
+        # Founder Pro does not exempt the demo tenant.
         return (403, REASON_DEMO) if method in WRITE_METHODS else None
+    if is_founder_pro(tenant_id, agent_id):
+        # Revocation wins over the founder allowlist.
+        if entitlement_state(tenant_id, agent_id, now=now) == "revoked":
+            return 403, REASON_REVOKED
+        return None
     if _exempt(tenant_id, agent_id):
         return None
     state = entitlement_state(tenant_id, agent_id, now=now)

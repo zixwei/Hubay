@@ -84,6 +84,13 @@ ENTITLEMENT_EXEMPT = frozenset(
     item.strip() for item in
     os.environ.get("AI_FLEET_ENTITLEMENT_EXEMPT", "").split(",")
     if item.strip())
+# Founder permanent Pro: explicit env allowlist only, comma-separated
+# tenant/agent entries (a bare tenant entry covers that tenant's
+# tenant principal). Empty by default; never inferred from email/name.
+FOUNDER_PRO_ALLOWLIST = frozenset(
+    item.strip() for item in
+    os.environ.get("AI_FLEET_FOUNDER_PRO_ALLOWLIST", "").split(",")
+    if item.strip())
 # Neon source of truth (1b). Connection string and webhook secret are
 # environment/vault only, never committed or logged; unset = sync and
 # webhook disabled (fail closed), local subscription records only.
