@@ -14,7 +14,7 @@ import '../core/models.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/content_column.dart';
-import 'agents_page.dart' show uploadMimeFor;
+import '../core/upload_helpers.dart' show uploadMimeFor;
 import '../core/l10n.dart';
 import '../core/app_log.dart';
 import '../core/time_format.dart';
