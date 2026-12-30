@@ -751,6 +751,8 @@ from app.routers import inbox as _inbox_router
 from app.routers import needs_you as _needs_you_router
 from app.routers import plugins as _plugins_router
 from app.routers import push_tokens as _push_tokens_router
+from app.routers import identity_bindings as _identity_bindings_router
+from app.routers.identity_bindings import ACCOUNT_REF_HASH_PATTERN, _check_identity_ref  # noqa: F401  (shared helper, move-only)
 from app.routers import search as _search_router
 from app.routers import audit_s3_connectors as _s3c
 from app.routers import audit_s3_perms as _s3p
@@ -763,6 +765,7 @@ app.include_router(_inbox_router.router)
 app.include_router(_needs_you_router.router)
 app.include_router(_dispatch_score_router.router)
 app.include_router(_entitlement_router.router)
+app.include_router(_identity_bindings_router.router)
 app.include_router(_search_router.router)
 app.include_router(_adapters_router.router)
 app.include_router(_plugins_router.router)
@@ -2709,9 +2712,6 @@ class ApproveAgentBody(BaseModel):
     approval_id: str | None = None
 
 
-ACCOUNT_REF_HASH_PATTERN = r"[0-9a-f]{64}"
-
-
 def _admit_denied(auth, agent_id: str, reason: str):
     """Audit agent.admit_denied, then refuse with 403 `reason` (brief
     §2.5: every refused approval is audited). The denial handler also
@@ -3097,16 +3097,6 @@ class IdentityBindIn(BaseModel):
     account_ref_hash: str = Field(min_length=1)
 
 
-def _check_identity_ref(vendor: str, account_ref_hash: str) -> None:
-    if vendor not in db.IDENTITY_VENDORS:
-        raise HTTPException(
-            status_code=400,
-            detail="vendor must be one of: " + ", ".join(db.IDENTITY_VENDORS),
-        )
-    if re.fullmatch(ACCOUNT_REF_HASH_PATTERN, account_ref_hash) is None:
-        raise HTTPException(status_code=400, detail="account_ref_hash must be 64 lowercase hex")
-
-
 @app.post("/agents/{agent_id}/identity")
 def bind_agent_identity(agent_id: str, body: IdentityBindIn,
                         auth=Depends(require_tenant_auth)):
@@ -3171,20 +3161,6 @@ def release_agent_identity(agent_id: str, auth=Depends(require_tenant_auth)):
         "principal": audit.principal(auth),
     })
     return {"agent_id": agent_id, "released": released}
-
-
-@app.get("/identity/bindings")
-def list_identity_bindings(vendor: str = Query(...), account_ref_hash: str = Query(...),
-                           auth=Depends(require_tenant_auth)):
-    """The members this login identity owns in this tenant (bindings in
-    force only). Other tenants' bindings are never listed."""
-    _check_identity_ref(vendor, account_ref_hash)
-    tenant_id = auth["tenant_id"]
-    return {
-        "vendor": vendor,
-        "account_ref_hash": account_ref_hash,
-        "bindings": db.list_login_identity_bindings(tenant_id, vendor, account_ref_hash),
-    }
 
 
 def _console_envelope(*, tenant_id, task_id, event_type, payload):
