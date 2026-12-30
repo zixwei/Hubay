@@ -36,5 +36,12 @@ void main() {
     expect(vendorKey('Google   Gemini'), 'gemini');
     expect(vendorKey('Claude Code (Anthropic)'), 'claude');
     expect(vendorKey('openai_codex'), 'codex');
+    // DeepSeek Harness 黑鲸标钉子: 官方仓 icon-512 原文件, 蓝鲸不混。
+    expect(vendorKey('DeepSeek Harness'), 'deepseek-harness');
+    expect(vendorKey('dsh'), 'deepseek-harness');
+    expect(vendorKey('deepseek-harness'), 'deepseek-harness');
+    expect(VENDOR_LOGOS['deepseek-harness'],
+        'assets/vendor/logo-deepseek-harness.png');
+    expect(vendorKey('DeepSeek'), isNull);
   });
 }
