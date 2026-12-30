@@ -44,10 +44,18 @@ blackboard, pwa, home_workbench, remote_mcp。
 | 主题 | `theme/app_theme.dart` | 颜色/字阶/玻璃材质单一源 | 页内私设色值 |
 
 隔开规矩 (2026-12-30 实测现状, 新代码照此守):
-- `pages/` 不互引: 页面之间不 import 对方文件 (实测 0 处);
-  跨页要用的东西先抽到 `widgets/` 或 `core/` 再用。
+- `pages/` 不互引: 跨页要用的东西先抽到 `widgets/` 或 `core/`
+  再用。存量待拆 (2026-12-30 实测, 逐刀清): approvals /
+  task_detail / tasks 引 agents_page 的 kSeedAgentIds,
+  workflows 引 isDisplayMember, group_chat_pane 引
+  LocalSendState/newDispatchKey/taskStatusLabel; agents_page
+  引 global_board_pane/group_chat_pane/project_dialog/
+  task_detail_page。上传共用件 (MIME 表/uploadMimeFor/大小
+  显示/上限分块) 已抽 `core/upload_helpers.dart`, files_page
+  不再引 agents_page。
 - `core/` / `widgets/` / `theme/` 不 import `pages/` (实测 0 处)。
-- 同一概念只许一个定义处: 状态词, quota 显示,
+- 同一概念只许一个定义处: 状态词, quota 显示, 文件大小
+  显示 (core/upload_helpers.formatFileSize, models 只重导出),
   vendor logo 表都是单一源, 页面只引用不复制。时间格式单一源
   `core/time_format.dart` (twoDigit/formatHourMinute/
   formatLocalDateTime[Seconds]/formatLocalDate/

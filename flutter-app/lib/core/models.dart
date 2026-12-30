@@ -4,6 +4,8 @@ import 'api_client.dart';
 import 'errors.dart';
 import 'l10n.dart';
 
+export 'upload_helpers.dart' show formatFileSize;
+
 DateTime? _parseDateTime(dynamic value) {
   if (value is String && value.isNotEmpty) {
     return DateTime.tryParse(value);
@@ -1823,13 +1825,6 @@ class SharedFilesSnapshot {
       allowedExtensions: _parseStringList(limits['allowed_extensions']),
     );
   }
-}
-
-/// 文件大小显示 (B / KB / MB), 文件页与上限提示共用。
-String formatFileSize(int bytes) {
-  if (bytes < 1024) return '$bytes B';
-  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
 }
 
 List<Map<String, dynamic>> _parseMapList(dynamic value) {

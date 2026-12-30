@@ -23,6 +23,7 @@ import '../core/models.dart';
 import '../core/quota_display.dart';
 import '../core/subscription_status.dart';
 import '../core/tunnel.dart';
+import '../core/upload_helpers.dart';
 import '../core/vendor_logos.dart';
 import '../theme/app_theme.dart';
 import '../widgets/chat_bubble_row.dart';
@@ -3366,50 +3367,6 @@ class _MemberRow extends StatelessWidget {
   }
 }
 
-/// 发文件 (#ejjauf): 单文件上限 / 分块大小 (两端一致)。
-const int kUploadMaxBytes = 10 * 1024 * 1024;
-const int kUploadChunkBytes = 256 * 1024;
-
-/// 按扩展名取常见 MIME, 未知回退 application/octet-stream (两端同一张表)。
-const Map<String, String> kUploadMimeByExt = <String, String>{
-  'txt': 'text/plain',
-  'md': 'text/markdown',
-  'csv': 'text/csv',
-  'json': 'application/json',
-  'xml': 'application/xml',
-  'html': 'text/html',
-  'htm': 'text/html',
-  'pdf': 'application/pdf',
-  'zip': 'application/zip',
-  'png': 'image/png',
-  'jpg': 'image/jpeg',
-  'jpeg': 'image/jpeg',
-  'gif': 'image/gif',
-  'webp': 'image/webp',
-  'svg': 'image/svg+xml',
-  'doc': 'application/msword',
-  'docx':
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'xls': 'application/vnd.ms-excel',
-  'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'ppt': 'application/vnd.ms-powerpoint',
-  'pptx':
-      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-};
-
-String uploadMimeFor(String fileName) {
-  final int dot = fileName.lastIndexOf('.');
-  if (dot < 0 || dot == fileName.length - 1) return 'application/octet-stream';
-  return kUploadMimeByExt[fileName.substring(dot + 1).toLowerCase()] ??
-      'application/octet-stream';
-}
-
-String formatUploadSize(int bytes) {
-  if (bytes < 1024) return '$bytes B';
-  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-}
-
 /// 会话 (§4.4): 会话 = 该 agent 最新一条 working/submitted 任务 + 其消息。
 class _ConversationPane extends ConsumerStatefulWidget {
   const _ConversationPane({
@@ -3889,8 +3846,8 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
     final String fileName = file.name;
     if (file.size > kUploadMaxBytes) {
       _snack(trf('发文件失败: 文件超过 {0} 上限 ',
-              <Object?>[formatUploadSize(kUploadMaxBytes)]) +
-          '(${formatUploadSize(file.size)})');
+              <Object?>[formatFileSize(kUploadMaxBytes)]) +
+          '(${formatFileSize(file.size)})');
       return;
     }
     final Uint8List? bytes = file.bytes;
@@ -3900,8 +3857,8 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
     }
     if (bytes.length > kUploadMaxBytes) {
       _snack(trf('发文件失败: 文件超过 {0} 上限 ',
-              <Object?>[formatUploadSize(kUploadMaxBytes)]) +
-          '(${formatUploadSize(bytes.length)})');
+              <Object?>[formatFileSize(kUploadMaxBytes)]) +
+          '(${formatFileSize(bytes.length)})');
       return;
     }
     setState(() {
@@ -4001,7 +3958,7 @@ class _ConversationPaneState extends ConsumerState<_ConversationPane> {
         'event_type': 'task.body',
         'payload': <String, dynamic>{
           'text': trf('已发送文件 {0} ({1}, ',
-                  <Object?>[fileName, formatUploadSize(bytes.length)]) +
+                  <Object?>[fileName, formatFileSize(bytes.length)]) +
               'artifact_id $artifactId)',
         },
       });
