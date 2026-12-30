@@ -43,10 +43,11 @@ MAIN_PY = os.path.join(FLEET_KIT, "app", "main.py")
 # approval-grants move-only -> 8882/248;
 # agent-secrets move-only -> 8831/246;
 # nexus move-only -> 8787/244; tenants move-only -> 8734/242;
-# events move-only -> 8582/240.
+# events move-only -> 8582/240;
+# webhooks move-only -> 8382/238.
 # Lower in split PRs; never raise.
-MAIN_PY_LINE_CEILING = 8582
-MAIN_PY_ROUTE_CEILING = 240
+MAIN_PY_LINE_CEILING = 8382
+MAIN_PY_ROUTE_CEILING = 238
 
 _COLLECT = (
     "import json;"
