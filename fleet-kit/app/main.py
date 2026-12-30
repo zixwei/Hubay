@@ -746,6 +746,7 @@ from app.routers import csp_report as _csp_report_router
 from app.routers.csp_report import _csp_report_store  # noqa: F401  (test import surface, move-only)
 from app.routers import dispatch_score as _dispatch_score_router
 from app.routers import inbox as _inbox_router
+from app.routers import needs_you as _needs_you_router
 from app.routers import plugins as _plugins_router
 from app.routers import push_tokens as _push_tokens_router
 from app.routers import audit_s3_connectors as _s3c
@@ -755,6 +756,7 @@ from app.routers import audit_s3_thirdparty as _s3t
 
 app.include_router(_csp_report_router.router)
 app.include_router(_inbox_router.router)
+app.include_router(_needs_you_router.router)
 app.include_router(_dispatch_score_router.router)
 app.include_router(_adapters_router.router)
 app.include_router(_plugins_router.router)
@@ -7298,12 +7300,6 @@ class RoomRelayPolicyIn(BaseModel):
     # value (partial update) instead of silently clearing it.
     max_rounds: bool | StrictInt | None = None
     stopped: StrictBool | None = None
-
-
-@app.get("/needs-you")
-def needs_you(limit: int = Query(default=50, ge=1, le=200),
-              auth=Depends(require_tenant_auth)):
-    return room_ops_service.needs_you(auth["tenant_id"], limit=limit)
 
 
 @app.post("/group-chats/{chat_id}/goal")
