@@ -1,6 +1,6 @@
 # Hubay 文档地图
 
-docs/ 全部 82 篇 Markdown 的分类索引。按读者任务分类, 状态以各篇原文状态行为准; 本图只标已知过期/待核项, 不替原文改状态。
+docs/ 全部 83 篇 Markdown 的分类索引。按读者任务分类, 状态以各篇原文状态行为准; 本图只标已知过期/待核项, 不替原文改状态。
 
 入口外链: [WHITEPAPER.md](../WHITEPAPER.md) 总览 · [fleet-kit-docs/](../fleet-kit-docs/README.md) Fleet Kit 1.0 详解 (01-09) · [fleet-kit/README.md](../fleet-kit/README.md) 快速上手 · [fleet-kit/DEPLOY.md](../fleet-kit/DEPLOY.md) 部署 · [plugins/octopus/README.md](../plugins/octopus/README.md) 插件包。
 
@@ -112,6 +112,7 @@ docs/ 全部 82 篇 Markdown 的分类索引。按读者任务分类, 状态以�
 | [contract-freeze-status-source.md](contract-freeze-status-source.md) | 契约冻结与状态单一来源 (预防②) | 定版 2026-12-30 |
 | [testing.md](testing.md) | Hubay 测试地图: 套件、pins 与缺口清单 | 缺口 G1-G12 待立卡, 真机 UNKNOWN |
 | [main-py-split-inventory.md](main-py-split-inventory.md) | main.py 拆分盘点与护栏 (PR1 路由冻结) | 拆分批次待派单, 真机 UNKNOWN |
+| [code-map.md](code-map.md) | Hubay 代码地图: 后端拆分 / 前端共用隔开 / logo 回归清单 | 真机 UNKNOWN |
 
 ## 7. 协议与设计条款对照
 
