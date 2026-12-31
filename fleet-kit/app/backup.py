@@ -189,6 +189,13 @@ def verify_backup(backup_path, *, manifest=None, now=None,
     integrity/FK/audit pass on the file itself, tables/counts/
     schema_version match the manifest. Any failure (including a
     half-consistent/truncated file) is reported, never waved."""
+    # Encrypted backups verify through backup_crypto (B3): decrypt
+    # to temp + full legs vs paired manifest; no key = explicit
+    # failure, never sha256_mismatch/unreadable noise.
+    if str(backup_path).endswith(".enc"):
+        from app import backup_crypto
+        return backup_crypto.verify_encrypted_backup(
+            backup_path, now=now)
     failures = []
     manifest = _load_manifest(backup_path, manifest)
     if manifest is None:
@@ -299,7 +306,13 @@ def prune_expired_backups(directory, *, now=None, audit_cb=None) -> dict:
     now = _now(now)
     deleted, kept, skipped = [], [], []
     audit_failed, prune_failed = [], []
-    for entry in sorted(Path(directory).glob("*.db")):
+    # Encrypted backups (.db.enc + paired manifest) prune on the
+    # same retention clock (B3); manifest suffix keeps them out of
+    # the *.db glob, so list both shapes explicitly.
+    entries = sorted(
+        list(Path(directory).glob("*.db"))
+        + list(Path(directory).glob("*.db.enc")))
+    for entry in entries:
         manifest = _load_manifest(entry)
         if manifest is None:
             skipped.append(entry.name)

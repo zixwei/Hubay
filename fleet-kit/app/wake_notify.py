@@ -67,7 +67,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from app.outbound import OutboundRejected, check_outbound_url
+from app.outbound import (OutboundRejected, check_outbound_url,
+                          check_smtp_host)
 from datetime import datetime, timezone
 from email.message import EmailMessage
 
@@ -377,6 +378,8 @@ def send_email_wake(email, payload):
         # Verified TLS peer before login: without an explicit context
         # smtplib falls back to CERT_NONE / no hostname check, so the
         # SMTP credential would go to an unauthenticated peer (MITM).
+        # #fxtzvh: metadata/link-local SMTP hosts refused pre-connect.
+        check_smtp_host(smtp["host"], smtp["port"])
         context = ssl.create_default_context()
         if smtp["use_ssl"]:
             server = smtplib.SMTP_SSL(smtp["host"], smtp["port"],
