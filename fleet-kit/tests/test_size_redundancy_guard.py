@@ -25,7 +25,15 @@ LINE_CEILINGS = {
     "flutter-app/lib/core/third_party_connectors.dart": 85,
     "flutter-app/lib/pages/agents_page.dart": 2614,
     "flutter-app/lib/main.dart": 1182,
-    "flutter-app/lib/core/quota_display.dart": 4548,
+    # quota_display split (2026-12-31): was one 4,548-line file;
+    # each piece only shrinks from here.
+    "flutter-app/lib/core/quota_display.dart": 334,
+    "flutter-app/lib/core/quota_display_fold.dart": 307,
+    "flutter-app/lib/core/quota_display_segment.dart": 691,
+    "flutter-app/lib/core/quota_display_stem.dart": 932,
+    "flutter-app/lib/core/quota_display_descriptive.dart": 605,
+    "flutter-app/lib/core/quota_display_binding.dart": 475,
+    "flutter-app/lib/core/quota_display_tables.dart": 1223,
     "flutter-app/lib/core/models.dart": 690,
     "flutter-app/lib/core/l10n_en.dart": 14,
     # test_connectors_batch1_comms split (2026-12-31): was one
