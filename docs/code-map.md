@@ -1,6 +1,6 @@
 # Hubay 代码地图 (后端拆分 / 前端共用隔开 / logo 回归清单)
 
-状态: 2026-12-31 ET 随 storage 剩余多刀合并 PR 更新。证据等级:
+状态: 2026-12-31 ET 随 agents/task/messages/search storage 多域合并拆分 PR 更新。证据等级:
 Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)。
 与代码不一致时以代码和测试为准, 本图同 PR 更新。
 
@@ -105,7 +105,7 @@ blackboard, pwa, home_workbench, remote_mcp。
   _with_participants_batch, 先抽公共模块再搬, 不硬搬。
 
 storage 拆分: `fleet-kit/app/storage/__init__.py`
-只许变小, 现 3,909 行 (基线 9,321), move-only 多刀合并一 PR
+只许变小, 现 2,370 行 (基线 9,321), move-only 多刀合并一 PR
 move-only, 名字在 __init__ 原地重导出保 storage.<name>
 调用方/测试不变, ceiling 同 PR 下调。已拆:
 blackboard_projects (黑板+项目), workflows (
@@ -142,13 +142,21 @@ shared_files_rows (shared file library 行层, 与 app/shared_files.py
 hub_events (hub event outbox 行层及 _iso_days_ago),
 wake_channels (agent wake channel 行层),
 connect_codes (tunnel connect codes + issued agent keys/dispatch log/
-nexus proof/disconnect/cancel/revoke/redeem 行层) 本 PR 合并
+nexus proof/disconnect/cancel/revoke/redeem 行层) 合并
 #615/#616/#617/#619/#620/#621/#622/#623/#624/#628/#629/#630/#631
 十三刀逐字搬入各自 storage/<domain>.py, __init__ 重导出全部名字,
 外部依赖懒解析经包取保 monkeypatch 面;
 storage/__init__.py 6,760 -> 3,909 行。shared_memory/
 api_adapter_rows/runners_handoff (#625/#626/#627) 已由
 memories_tail (#612) 覆盖, 不重复搬。
+agents_capabilities + task_core + messages + global_search (本 PR:
+agent/capabilities 行层 296 行 + task core/heartbeat 行层 902 行 +
+task message/receipt 行层 269 行 + global search 行层 140 行逐字搬入
+storage/agents_capabilities.py / task_core.py / messages.py /
+global_search.py, __init__ 原地重导出全部名字, 外部名
+connect/insert_hub_event/now_iso 等懒解析经包取保 monkeypatch 面,
+insert_task 内部 body 写经包懒解析保 _insert_message_row patch 面;
+storage/__init__.py 3,909 -> 2,370 行)。
 更早已拆: job_queue, pool, openai_adapter, vendor_adapter。
 
 测试巨文件拆分: `fleet-kit/tests/test_connectors_batch1_comms.py`
