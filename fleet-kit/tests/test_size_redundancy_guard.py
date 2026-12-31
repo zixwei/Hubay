@@ -23,7 +23,7 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 LINE_CEILINGS = {
     "fleet-kit/app/storage/__init__.py": 2370,
     "flutter-app/lib/core/third_party_connectors.dart": 85,
-    "flutter-app/lib/pages/agents_page.dart": 5596,
+    "flutter-app/lib/pages/agents_page.dart": 2614,
     "flutter-app/lib/main.dart": 1182,
     "flutter-app/lib/core/quota_display.dart": 4548,
     "flutter-app/lib/core/models.dart": 690,
