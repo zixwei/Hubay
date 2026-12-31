@@ -3,7 +3,9 @@
 Moved verbatim from app/storage/__init__.py; names re-exported there so
 callers/tests using storage.<name> are unchanged. connect/now_iso stay
 in the package __init__ and are resolved lazily so monkeypatching
-storage.<name> still takes effect.
+storage.<name> still takes effect. HEARTBEAT_HISTORY_KEEP_PER_ROLE is
+likewise read through the package at call time (tests monkeypatch
+storage.HEARTBEAT_HISTORY_KEEP_PER_ROLE).
 """
 import sqlite3
 
@@ -16,6 +18,11 @@ def connect():
 def now_iso():
     from app.storage import now_iso as _now_iso
     return _now_iso()
+
+
+def _heartbeat_history_keep():
+    from app.storage import HEARTBEAT_HISTORY_KEEP_PER_ROLE
+    return HEARTBEAT_HISTORY_KEEP_PER_ROLE
 
 
 # --- P0 fleet board (octopus.fleet wiring) ---
@@ -94,7 +101,7 @@ def insert_heartbeat_history_in_txn(conn, *, tenant_id, role, status,
         "fleet_heartbeat_history WHERE tenant_id = ? AND role = ? "
         "ORDER BY seq DESC LIMIT ?)",
         (tenant_id, role, tenant_id, role,
-         HEARTBEAT_HISTORY_KEEP_PER_ROLE),
+         _heartbeat_history_keep()),
     )
 
 
