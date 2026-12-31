@@ -201,13 +201,13 @@ void main() {
     }
   });
 
-  test('本体五家 nativeOnly, 无握手不算已连接', () {
+  test('本体六家 nativeOnly, 无握手不算已连接', () {
     expect(
       connectableAgentCatalog
           .where((ConnectableAgentDef d) => d.nativeOnly)
           .map((ConnectableAgentDef d) => d.id)
           .toSet(),
-      <String>{'grok', 'grok-bot', 'cursor', 'chatgpt', 'codex'},
+      <String>{'grok', 'grok-bot', 'cursor', 'chatgpt', 'codex', 'aws-quick'},
     );
     for (final ConnectableAgentDef def in connectableAgentCatalog) {
       if (!def.nativeOnly) continue;
