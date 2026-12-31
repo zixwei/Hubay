@@ -1,6 +1,6 @@
 # Hubay 代码地图 (后端拆分 / 前端共用隔开 / logo 回归清单)
 
-状态: 2026-12-30 ET 随 agents 拆分 PR 更新。证据等级:
+状态: 2026-12-30 ET 随 auth 拆分 PR 更新。证据等级:
 Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)。
 与代码不一致时以代码和测试为准, 本图同 PR 更新。
 
@@ -8,7 +8,7 @@ Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)�
 
 `fleet-kit/app/main.py` 只许变小 (ceiling 护栏见
 [main-py-split-inventory.md](main-py-split-inventory.md)):
-本 PR 后 4,982 行 / 97 条 @app 路由 (基线 9,192 / 261)。
+本 PR 后 4,710 行 / 85 条 @app 路由 (基线 9,192 / 261)。
 一前缀一 PR, move-only, 路由快照零漂移, ceiling 同 PR 下调。
 
 已拆到 `fleet-kit/app/routers/` 的小前缀 (照此形继续搬):
@@ -73,11 +73,14 @@ presence 测试 fake clock 改 patch routers.deliveries.time)。
 secrets (/secrets 9 路由及 SecretIn/SecretGrantsIn/
 SecretExpiryIn/SecretRenameIn 模型与 _agent_id_list/
 _is_lead_agent helper, main.py 仍重导出模型与 helper),
-agents (本 PR: /agents 24 路由及 Agent*In/Subscription*In 等
+agents ( /agents 24 路由及 Agent*In/Subscription*In 等
 模型与 _with_response_tier/_console_envelope 等 helper,
 main.py 仍重导出模型与 helper; /bootstrap 留 main.py 用重导出
 的 _with_response_tier; 共享 _get_task_for_tenant 抽到
 app/task_lookup.py, main.py 重导出)。
+auth (本 PR: /auth 12 路由, 浏览器 session 5 + 登录身份 7, 及
+_session_response/_mint_session/_LOGIN_HEADERS/_login_* helper,
+main.py 仍重导出 helper)。
 更早已拆: adapters, plugins, push_tokens, inbox, dispatch_score,
 audit_s3_* 四件。app 内模块: runners, oauth_mcp, projects,
 blackboard, pwa, home_workbench, remote_mcp。
