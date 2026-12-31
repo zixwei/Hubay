@@ -164,7 +164,7 @@ storage/__init__.py 7,401 -> 6,760 行)。
   formatLocalDateTime[Seconds]/formatLocalDate/
   formatLocalMonthDayTime, null 文案由调用方传), 页面禁再写
   _formatTime/_fmtTime 私有副本。
-- 巨文件只许变小: third_party_connectors.dart, agents_page.dart,
+- 巨文件只许变小: third_party_connectors.dart (已拆 part: defs/store/verify/custom), agents_page.dart,
   quota_display.dart 拆分时按上表归层, 不把共用逻辑继续堆进页面。
   main.dart / models.dart 已拆 part 文件 (lib/main_*.dart /
   core/models_*.dart), 新代码进对应 part, 不回堆主文件。

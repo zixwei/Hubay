@@ -22,7 +22,7 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 # 2026-12-30 actuals; lower in split PRs, never raise.
 LINE_CEILINGS = {
     "fleet-kit/app/storage/__init__.py": 6760,
-    "flutter-app/lib/core/third_party_connectors.dart": 6666,
+    "flutter-app/lib/core/third_party_connectors.dart": 85,
     "flutter-app/lib/pages/agents_page.dart": 5596,
     "flutter-app/lib/main.dart": 1182,
     "flutter-app/lib/core/quota_display.dart": 4548,
