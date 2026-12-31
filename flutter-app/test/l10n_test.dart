@@ -273,7 +273,7 @@ Map<String, String> _usedTrKeys() {
       .listSync(recursive: true)
       .whereType<File>()
       .where((File f) =>
-          f.path.endsWith('.dart') && !f.path.endsWith('l10n_en.dart'))
+          f.path.endsWith('.dart') && !RegExp(r'l10n_en(_\d+)?\.dart$').hasMatch(f.path))
       .toList()
     ..sort((File a, File b) => a.path.compareTo(b.path));
   final Map<String, String> used = <String, String>{};
@@ -515,7 +515,7 @@ List<String> _bareCjkLiterals() {
       .listSync(recursive: true)
       .whereType<File>()
       .where((File f) =>
-          f.path.endsWith('.dart') && !f.path.endsWith('l10n_en.dart'))
+          f.path.endsWith('.dart') && !RegExp(r'l10n_en(_\d+)?\.dart$').hasMatch(f.path))
       .toList()
     ..sort((File a, File b) => a.path.compareTo(b.path));
   final RegExp cjk = RegExp(
