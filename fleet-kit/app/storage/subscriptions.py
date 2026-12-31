@@ -2,7 +2,7 @@
 
 Moved verbatim from app/storage/__init__.py; names re-exported there so
 callers/tests using storage.<name> are unchanged. connect/
-insert_hub_event/_revoke_unused_connect_codes stay in the package
+insert_hub_event/_revoke_unused_connect_codes/_now_iso stay in the package
 __init__ and are resolved lazily so monkeypatching storage.<name>
 still takes effect.
 """
@@ -24,6 +24,11 @@ def insert_hub_event(*args, **kwargs):
 def _revoke_unused_connect_codes(*args, **kwargs):
     from app.storage import _revoke_unused_connect_codes as _revoke
     return _revoke(*args, **kwargs)
+
+
+def _now_iso():
+    from app.storage import _now_iso as _pkg_now_iso
+    return _pkg_now_iso()
 
 
 # --- #c98gun subscription admission (whitepaper v1.2 §3 principle 8, §5.3) ---
