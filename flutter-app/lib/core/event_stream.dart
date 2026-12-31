@@ -231,6 +231,8 @@ class EventStream {
   }
   List<String>? _tasks;
   bool _disposed = false;
+  Timer? _missingKeyRetryTimer;
+  Completer<void>? _missingKeyRetryDone;
   int _generation = 0;
   // 当前流的订阅: 字节流经 utf8 解码后是 String 流。
   StreamSubscription<String>? _subscription;
@@ -294,6 +296,13 @@ class EventStream {
     await _flushCursor();
     _disposed = true;
     _generation++;
+    _missingKeyRetryTimer?.cancel();
+    _missingKeyRetryTimer = null;
+    if (_missingKeyRetryDone != null &&
+        !_missingKeyRetryDone!.isCompleted) {
+      _missingKeyRetryDone!.complete();
+    }
+    _missingKeyRetryDone = null;
     await _subscription?.cancel();
     _subscription = null;
     if (_streamDone != null && !_streamDone!.isCompleted) {
@@ -344,9 +353,25 @@ class EventStream {
           return;
         }
         if (tenantKey == null || tenantKey.isEmpty) {
+          // Audit: returning killed the loop for good, so adding the
+          // key later never reconnected. Back off and retry instead.
           _lastError = tr('缺少租户密钥');
           _setStatus(EventStreamStatus.disconnected);
-          return;
+          // Cancellable wait: dispose() ends it at once, no pending
+          // timer left behind for the page/test that owned the stream.
+          final Completer<void> done = Completer<void>();
+          _missingKeyRetryDone = done;
+          _missingKeyRetryTimer = Timer(backoff, () {
+            if (!done.isCompleted) done.complete();
+          });
+          await done.future;
+          _missingKeyRetryTimer = null;
+          _missingKeyRetryDone = null;
+          if (backoff < reconnectMax) {
+            backoff = backoff * 2;
+            if (backoff > reconnectMax) backoff = reconnectMax;
+          }
+          continue;
         }
         // F4: 全租户流首连 (含升级重启后) 从持久化游标续传, 不再
         // 裸连丢掉停机期间的事件。键含 hub+租户哈希: 身份变了就换
