@@ -215,8 +215,9 @@ def test_m13_deletion_enumeration():
               "_fixed_point" + "_candidates",
               "gen_subject" + "_snapshot",
               "count_variant" + "_families"]
-    for path in (root / "fleet-kit/app/plugins.py",
-                 root / "fleet-kit/app/routers/plugins.py"):
+    for path in sorted(
+            (root / "fleet-kit/app/plugins").glob("*.py")) + [
+            root / "fleet-kit/app/routers/plugins.py"]:
         text = path.read_text()
         for symbol in banned:
             assert symbol not in text, (path, symbol)
@@ -230,7 +231,9 @@ def test_m13_deletion_enumeration():
 
 def test_m14_inventory_scope_expanded():
     root = pathlib.Path(__file__).resolve().parents[1]
-    tree = ast.parse((root / "app/plugins.py").read_text())
+    tree = ast.parse("\n".join(
+        p.read_text() for p in sorted(
+            (root / "app/plugins").glob("*.py"))))
     names = set()
     for node in tree.body:
         if not isinstance(node, ast.Assign):

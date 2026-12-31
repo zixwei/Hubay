@@ -682,7 +682,9 @@ _ALLOWED_TABLES = {
 
 def _module_tables():
     root = pathlib.Path(__file__).resolve().parents[1]
-    tree = ast.parse((root / "app/plugins.py").read_text())
+    tree = ast.parse("\n".join(
+        p.read_text() for p in sorted(
+            (root / "app/plugins").glob("*.py"))))
     names = set()
     for node in tree.body:
         if not isinstance(node, ast.Assign):
@@ -728,9 +730,10 @@ def test_missing40_49_deletion_grep_full_coverage():
               "_fixed_point" + "_candidates",
               "gen_subject" + "_snapshot",
               "count_variant" + "_families"]
-    targets = [root / "fleet-kit/app/plugins.py",
-               root / "fleet-kit/app/routers/plugins.py",
-               root / "docs/plugins.md"]
+    targets = sorted(
+        (root / "fleet-kit/app/plugins").glob("*.py"))
+    targets += [root / "fleet-kit/app/routers/plugins.py",
+                root / "docs/plugins.md"]
     targets += sorted((root / "fleet-kit/tests").glob("*.py"))
     for path in targets:
         text = path.read_text()
@@ -1255,7 +1258,8 @@ def test_wuse_a04_deletion_closure_rewrite_scope():
     # sites are rewired to exact-label/strong-form judging,
     # and no semantic-name entry point remains anywhere.
     root = pathlib.Path(__file__).resolve().parents[2]
-    src = (root / "fleet-kit/app/plugins.py").read_text()
+    src = "\n".join(p.read_text() for p in sorted(
+        (root / "fleet-kit/app/plugins").glob("*.py")))
     tree = ast.parse(src)
     funcs = {n.name: n for n in tree.body
              if isinstance(n, ast.FunctionDef)}
@@ -1281,9 +1285,10 @@ def test_wuse_a04_deletion_closure_rewrite_scope():
               "_key_is_" + "credential_name",
               "_NAME" + "_VOCAB",
               "_DESCRIPTIVE" + "_COMPOUND_HEADS"]
-    for path in [root / "fleet-kit/app/plugins.py",
-                 root / "fleet-kit/app/routers/plugins.py",
-                 root / "docs/plugins.md"]:
+    for path in sorted(
+            (root / "fleet-kit/app/plugins").glob("*.py")) + [
+            root / "fleet-kit/app/routers/plugins.py",
+            root / "docs/plugins.md"]:
         text = path.read_text()
         for symbol in banned:
             assert symbol not in text, (path, symbol)
@@ -2010,7 +2015,8 @@ def test_wuse_l12_deletion_retention_itemized():
         text = path.read_text()
         for symbol in banned:
             assert symbol not in text, (path, symbol)
-    src = (root / "fleet-kit/app/plugins.py").read_text()
+    src = "\n".join(p.read_text() for p in sorted(
+        (root / "fleet-kit/app/plugins").glob("*.py")))
     assert "_judge_pair" in src and "_bound_reject" in src
     # Exemption constants: skeleton fold, entropy structure,
     # placeholder sets, exact-label closed set (2098).

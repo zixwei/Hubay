@@ -362,7 +362,7 @@ def test_deletion_grep_proof():
     banned = ["subject" + "_snapshot", "_key_is_" + "credential_name",
               "_NAME" + "_VOCAB", "_DESCRIPTIVE" + "_COMPOUND_HEADS",
               "_fixed_point" + "_candidates"]
-    targets = [root / "fleet-kit/app/plugins.py"]
+    targets = sorted((root / "fleet-kit/app/plugins").glob("*.py"))
     targets += sorted((root / "fleet-kit/tests").glob("*.py"))
     targets += [root / "fleet-kit/app/routers/plugins.py"]
     for path in targets:

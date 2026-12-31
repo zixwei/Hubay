@@ -43,6 +43,16 @@ LINE_CEILINGS = {
     "fleet-kit/tests/connectors_batch1_comms_polarity.py": 2730,
     "fleet-kit/tests/connectors_batch1_comms_validate.py": 625,
     "fleet-kit/tests/connectors_batch1_comms_corpus.py": 1728,
+    # plugins split (2026-12-31): was one 3,029-line module;
+    # package facade re-exports all 123 names, each piece
+    # only shrinks from here.
+    "fleet-kit/app/plugins/__init__.py": 165,
+    "fleet-kit/app/plugins/core.py": 157,
+    "fleet-kit/app/plugins/labels.py": 595,
+    "fleet-kit/app/plugins/strong.py": 665,
+    "fleet-kit/app/plugins/scan.py": 812,
+    "fleet-kit/app/plugins/manifest.py": 631,
+    "fleet-kit/app/plugins/lifecycle.py": 247,
     # third_party_connectors_test split: was one 5,218-line file;
     # each piece only shrinks from here.
     "flutter-app/test/third_party_connectors_test.dart": 182,
