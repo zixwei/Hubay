@@ -107,47 +107,96 @@ try {
   $bin = Join-Path $site 'bin'
   if (Test-Path -LiteralPath $bin) { Remove-Item -LiteralPath $bin -Recurse -Force }
 
-  # Size slimming, first cut: deterministic redundancy only, nothing the
-  # runtime imports. Evidence (2026-12-31, wheels from requirements.lock):
+  # Size slimming. Evidence (2026-12-31, wheels from requirements.lock):
   # the repo imports no win32 module at all; mcp's stdio client imports
-  # only win32api/win32con/win32job. PyWin32.chm is the help file,
-  # pythonwin\ is the pywin32 IDE (pywin32.pth listing it is harmless once
-  # gone: site silently skips missing .pth paths), *.lib are link-time
+  # only pywintypes/win32api/win32con/win32job (mcp/os/win32/utilities.py).
+  # First cut (#643, deterministic redundancy): PyWin32.chm is the help
+  # file, pythonwin\ is the pywin32 IDE (pywin32.pth listing it is harmless
+  # once gone: site silently skips missing .pth paths), *.lib are link-time
   # import libraries, *.pyi are type stubs, and the test/demo/sample/
-  # benchmark dirs below are not imported by any shipped code (the only
+  # benchmark dirs are not imported by any shipped code (the only
   # jsonschema.tests importers are jsonschema\benchmarks, pruned too).
-  # Measured on the locked wheels: 8,044,425 bytes unpacked. The import
-  # check in step 6 and hub_smoke.ps1 in CI prove the payload still runs.
-  # Bigger cuts (win32comext, unused win32 *.pyd, .py/.pyc duplication,
-  # cloudflared) change what could be imported, so they stay a reviewed
-  # list, not a silent deletion here.
-  $prune = @(
-    'PyWin32.chm', 'pythonwin', 'pywin32-312.data',
-    'win32\test', 'win32\Demos', 'win32com\test',
-    'adodbapi\test', 'adodbapi\examples', 'isapi\test', 'isapi\samples',
-    'jsonschema\tests', 'jsonschema\benchmarks', 'referencing\tests',
-    'certifi\tests', 'jsonschema_specifications\tests'
-  )
+  # Second cut (muse approved 2026-12-31 10:00 ET): win32comext\ whole,
+  # win32com\ + adodbapi\ + isapi\ whole, and the unused win32\*.pyd
+  # explicit list below (only win32api.pyd + win32job.pyd stay; win32con
+  # is win32\lib\win32con.py and pywintypes is win32\lib\pywintypes.py,
+  # both kept, as are pywin32_system32\pythoncom312.dll +
+  # pywintypes312.dll and the pywin32.pth bootstrap). After this cut
+  # win32com.shell and friends are unavailable in the payload by design.
+  # Measured on the locked pywin32 312 wheel, incremental over #643:
+  # win32comext 2,732,299 B, win32com+adodbapi+isapi 880,804 B, unused
+  # win32 *.pyd 1,714,688 B (31 files); total 5,327,791 B unpacked, plus
+  # the .pyc compileall no longer emits for the deleted .py files. The
+  # import check in step 6 (now incl. win32api/win32con/win32job/
+  # pywintypes) and hub_smoke.ps1 in CI prove the payload still runs.
+  # Still NOT pruned here: .py/.pyc duplication and python312.zip stdlib
+  # trimming (verification method proposed in the PR, awaiting approval),
+  # and cloudflared (owner decision pending).
+  $pruneGroups = [ordered]@{
+    'deterministic redundancy (#643)' = @(
+      'PyWin32.chm', 'pythonwin', 'pywin32-312.data',
+      'win32\test', 'win32\Demos',
+      'jsonschema\tests', 'jsonschema\benchmarks', 'referencing\tests',
+      'certifi\tests', 'jsonschema_specifications\tests'
+    )
+    'win32comext whole' = @('win32comext')
+    'win32com+adodbapi+isapi whole' = @('win32com', 'adodbapi', 'isapi')
+  }
   $prunedBytes = 0
-  foreach ($rel in $prune) {
-    $p = Join-Path $site $rel
+  foreach ($group in $pruneGroups.GetEnumerator()) {
+    $groupBytes = 0
+    foreach ($rel in $group.Value) {
+      $p = Join-Path $site $rel
+      if (Test-Path -LiteralPath $p) {
+        $sum = (Get-ChildItem -LiteralPath $p -Recurse -File -Force |
+          Measure-Object -Sum Length).Sum
+        if ($null -ne $sum) { $groupBytes += $sum }
+        Remove-Item -LiteralPath $p -Recurse -Force
+      }
+    }
+    $prunedBytes += $groupBytes
+    Write-Host ("Pruned {0}: {1:N0} bytes unpacked" -f $group.Key, $groupBytes)
+  }
+  # Unused win32 *.pyd, explicit list (keep win32api.pyd + win32job.pyd).
+  # A future pywin32 wheel adding a new .pyd keeps it until reviewed here.
+  $prunePyd = @(
+    '_win32sysloader.pyd', '_winxptheme.pyd', 'mmapfile.pyd', 'odbc.pyd',
+    'perfmon.pyd', 'servicemanager.pyd', 'timer.pyd', 'win32clipboard.pyd',
+    'win32console.pyd', 'win32cred.pyd', 'win32crypt.pyd', 'win32event.pyd',
+    'win32evtlog.pyd', 'win32file.pyd', 'win32gui.pyd', 'win32help.pyd',
+    'win32inet.pyd', 'win32lz.pyd', 'win32net.pyd', 'win32pdh.pyd',
+    'win32pipe.pyd', 'win32print.pyd', 'win32process.pyd',
+    'win32profile.pyd', 'win32ras.pyd', 'win32security.pyd',
+    'win32service.pyd', 'win32trace.pyd', 'win32transaction.pyd',
+    'win32ts.pyd', 'win32wnet.pyd'
+  )
+  $pydBytes = 0
+  foreach ($name in $prunePyd) {
+    $p = Join-Path $site "win32\$name"
     if (Test-Path -LiteralPath $p) {
-      $prunedBytes += (Get-ChildItem -LiteralPath $p -Recurse -File -Force |
-        Measure-Object -Sum Length).Sum
-      Remove-Item -LiteralPath $p -Recurse -Force
+      $pydBytes += (Get-Item -LiteralPath $p).Length
+      Remove-Item -LiteralPath $p -Force
     }
   }
-  Get-ChildItem -LiteralPath $site -Recurse -Directory -Force |
-    Where-Object { $_.FullName -like '*\win32comext\*\test' } |
-    ForEach-Object {
-      $prunedBytes += (Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force |
-        Measure-Object -Sum Length).Sum
-      Remove-Item -LiteralPath $_.FullName -Recurse -Force
-    }
+  $prunedBytes += $pydBytes
+  Write-Host ("Pruned unused win32 *.pyd ({0} listed): {1:N0} bytes unpacked" -f $prunePyd.Count, $pydBytes)
+  $stubBytes = 0
   Get-ChildItem -LiteralPath $site -Recurse -File -Force |
     Where-Object { $_.Extension -in '.lib', '.pyi' } |
-    ForEach-Object { $prunedBytes += $_.Length; Remove-Item -LiteralPath $_.FullName -Force }
-  Write-Host ("Pruned deterministic redundancy: {0:N1} MB unpacked" -f ($prunedBytes / 1MB))
+    ForEach-Object { $stubBytes += $_.Length; Remove-Item -LiteralPath $_.FullName -Force }
+  $prunedBytes += $stubBytes
+  Write-Host ("Pruned *.lib/*.pyi: {0:N0} bytes unpacked" -f $stubBytes)
+  Write-Host ("Pruned total: {0:N0} bytes ({1:N1} MB) unpacked" -f $prunedBytes, ($prunedBytes / 1MB))
+  # Guard: the approved deletions really happened, the keepers really stayed.
+  foreach ($gone in @('win32comext', 'win32com', 'adodbapi', 'isapi')) {
+    if (Test-Path -LiteralPath (Join-Path $site $gone)) { throw "prune failed: $gone still in payload" }
+  }
+  foreach ($keep in @('win32\win32api.pyd', 'win32\win32job.pyd',
+                      'win32\lib\win32con.py', 'win32\lib\pywintypes.py',
+                      'pywin32_system32\pywintypes312.dll',
+                      'pywin32_system32\pythoncom312.dll')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $site $keep))) { throw "prune overreach: $keep missing from payload" }
+  }
 
   # 4. Hub code (no tests, demo files, databases or caches from a dev checkout).
   $fk = Join-Path $OutDir 'fleet-kit'
@@ -174,7 +223,7 @@ try {
     $env:PYTHONPATH = 'C:\does-not-exist'
     Push-Location $tmp
     Invoke-Checked 'import check' {
-      & $pyexe -B -c "import os, sys, ssl, sqlite3, ctypes, fastapi, uvicorn, pydantic, starlette, httpx, cryptography, app.main, octopus.fleet, mcp_server; hub = os.path.dirname(os.path.dirname(sys.executable)).lower(); outside = [p for p in sys.path if not os.path.abspath(p).lower().startswith(hub)]; assert not outside, outside; print('embedded Hub + MCP facade imports OK on', sys.version.split()[0])"
+      & $pyexe -B -c "import os, sys, ssl, sqlite3, ctypes, fastapi, uvicorn, pydantic, starlette, httpx, cryptography, win32api, win32con, win32job, pywintypes, app.main, octopus.fleet, mcp_server; hub = os.path.dirname(os.path.dirname(sys.executable)).lower(); outside = [p for p in sys.path if not os.path.abspath(p).lower().startswith(hub)]; assert not outside, outside; print('embedded Hub + MCP facade imports OK on', sys.version.split()[0])"
     }
   } finally {
     Pop-Location
