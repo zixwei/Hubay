@@ -50,6 +50,13 @@ LINE_CEILINGS = {
     "flutter-app/test/third_party_connectors_test_official.dart": 1405,
     "flutter-app/test/third_party_connectors_test_batches.dart": 1033,
     "flutter-app/test/third_party_connectors_test_matrix.dart": 1323,
+    # quota_display_test split: was one 4,516-line file;
+    # each piece only shrinks from here.
+    "flutter-app/test/quota_display_test.dart": 52,
+    "flutter-app/test/quota_display_test_core.dart": 903,
+    "flutter-app/test/quota_display_test_matrix1.dart": 1423,
+    "flutter-app/test/quota_display_test_matrix2.dart": 1250,
+    "flutter-app/test/quota_display_test_matrix3.dart": 933,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000

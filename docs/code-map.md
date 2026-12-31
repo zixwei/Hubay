@@ -190,6 +190,14 @@ third_party_connectors_test_official (官方校验, 1,405 行)、
 third_party_connectors_test_batches (第 5 批/logo, 1,033 行)、
 third_party_connectors_test_matrix (第 3/6 批矩阵, 1,323 行);
 五文件 ceiling 进 test_size_redundancy_guard 只许降。
+`flutter-app/test/quota_display_test.dart` 4,516 行按域
+move-only 拆 part 文件 (group 块逐字搬移, 测试名/顺序不变,
+now/snap/one 闭包作参数传入 register 函数): 主文件 52 行
+(imports/共享 fixture/main 注册), quota_display_test_core
+(正常/不可信/多账号/B1-B4, 903 行)、quota_display_test_matrix1
+(B5-B8, 1,423 行)、quota_display_test_matrix2 (B9-B12,
+1,250 行)、quota_display_test_matrix3 (B13-B17/widget,
+933 行); 五文件 ceiling 进 test_size_redundancy_guard 只许降。
 
 ## 2. 前端: 共用与页面隔开
 
