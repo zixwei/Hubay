@@ -30,6 +30,7 @@ import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "lib" / "core" / "quota_attested_tables.dart"
+BLOB_OUT = ROOT / "lib" / "core" / "quota_attested_blob.dart"
 COMMIT = "31eff7383c1e4e23e795047ee6ffa5299cc21155"
 
 
@@ -75,11 +76,10 @@ def build(words):
         "// Regenerate/audit: flutter-app/tool/generate_quota_attested_tables.py\n"
         "import 'dart:convert';\n"
         "import 'dart:io';\n\n"
-        "const String _attestedBlob =\n"
+        "part 'quota_attested_blob.dart';\n\n"
     )
     body = "\n".join(f"    '{line}'" for line in lines)
-    tail = """;
-
+    tail = """
 Set<String>? _attestedCache;
 
 /// Attested lemma set (analysis-record evidence only; judgment
@@ -108,11 +108,12 @@ Set<String> quotaAttestedLemmas() {
   return out;
 }
 """
-    return hdr + body + tail
+    blob = "part of 'quota_attested_tables.dart';\n\nconst String _attestedBlob =\n" + body + ";\n"
+    return hdr + tail, blob
 
 
 def blob_words():
-    text = OUT.read_text()
+    text = BLOB_OUT.read_text()
     head = text.split("quotaAttestedLemmas")[0]
     blob = "".join(re.findall(r"'([A-Za-z0-9+/=]+)'", head))
     raw = zlib.decompress(base64.b64decode(blob))
@@ -134,11 +135,11 @@ if __name__ == "__main__":
         words = blob_words()
         if not words:
             raise SystemExit("empty lemma list: refusing")
-        text = build(words)
+        text, blob = build(words)
         if "--rewrite-header" in sys.argv:
-            OUT.write_text(text)
+            OUT.write_text(text); BLOB_OUT.write_text(blob)
             print(f"rewrote header from blob lemmas={len(words)}")
-        elif OUT.read_text() != text:
+        elif OUT.read_text() != text or BLOB_OUT.read_text() != blob:
             raise SystemExit("attested table diff != 0")
         else:
             print("attested table audit diff=0")
@@ -149,11 +150,11 @@ if __name__ == "__main__":
     words = lemmas(args[0])
     if not words:
         raise SystemExit("empty lemma list: refusing to wipe table")
-    text = build(words)
+    text, blob = build(words)
     if "--check" in sys.argv:
-        if OUT.read_text() != text:
+        if OUT.read_text() != text or BLOB_OUT.read_text() != blob:
             raise SystemExit("attested table diff != 0")
         print("attested table audit diff=0")
     else:
-        OUT.write_text(text)
+        OUT.write_text(text); BLOB_OUT.write_text(blob)
         print(f"wrote {OUT} ({len(text)} chars)")
