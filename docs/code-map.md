@@ -249,6 +249,13 @@ exec 进门面命名空间, 共享全局与 monkeypatch 语义不变,
 入口路径不变; 指令包已改下载 agent_connect.py 连同
 agent_connect_*.py 分段到同一目录); 九文件 ceiling 进
 test_size_redundancy_guard 只许降。
+`fleet-kit/tests/test_quota_sync.py` 2,475 行按域 move-only
+拆 part 文件 (门面 98 行留 imports/常量/fixture/共享 helper
+与分段加载器, 五段 quota_sync_core 402/v261 640/r30_r33
+442/r34_r36 425/r37_split 508 逐字 exec 进门面命名空间,
+同 agent_connect 模式; part 无 test_ 前缀不被 pytest 独立
+收集, 56 个测试 nodeid/顺序/parametrize/xfail 不变);
+六文件 ceiling 进 test_size_redundancy_guard 只许降。
 
 ## 2. 前端: 共用与页面隔开
 
