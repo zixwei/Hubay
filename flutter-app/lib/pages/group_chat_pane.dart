@@ -25,6 +25,9 @@ import 'agents_page.dart'
         taskStatusLabel;
 
 part 'group_chat_pane_dialogs.dart';
+part 'group_chat_pane_view.dart';
+part 'group_chat_pane_entry.dart';
+part 'group_chat_pane_actions.dart';
 
 /// 群聊 v0.1 (docs/group-chat-spec-v0.1.md §5) 的客户端部件。单独成文件,
 /// agents_page.dart 只接入口、左侧分区与右侧面板, 少改以免冲突。

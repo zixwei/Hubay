@@ -88,6 +88,14 @@ LINE_CEILINGS = {
     "flutter-app/lib/core/third_party_connectors_store_execute.dart": 506,
     "flutter-app/lib/core/third_party_connectors_store_connect.dart": 355,
     "flutter-app/lib/core/third_party_connectors_store_save.dart": 406,
+    # group_chat_pane split: was one 2,645-line file (#658 cut
+    # dialogs part), dialogs part then split by domain; each
+    # piece only shrinks from here.
+    "flutter-app/lib/pages/group_chat_pane.dart": 354,
+    "flutter-app/lib/pages/group_chat_pane_dialogs.dart": 822,
+    "flutter-app/lib/pages/group_chat_pane_view.dart": 921,
+    "flutter-app/lib/pages/group_chat_pane_entry.dart": 439,
+    "flutter-app/lib/pages/group_chat_pane_actions.dart": 119,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
