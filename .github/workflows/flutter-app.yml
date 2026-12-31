@@ -352,3 +352,34 @@ jobs:
           name: windows-setup-report
           path: flutter-app/build/installer/installer-report.json
           if-no-files-found: error
+      - name: Assert size guardrails
+        # 体积护栏上限拦截 (2026-12-31 体积四刀 #643/#645/#646/#647 收官后加):
+        # 基线为 #647 head 739b69a2 的 CI installer-report 实测:
+        # installer 45,839,208 B / Hub payload 118,570,685 B /
+        # installed 155,209,860 B。阈值留约 2% 余量给正常功能增长;
+        # 单刀回退由 build_hub_payload.ps1 各刀 guard 断言先拦, 本护栏
+        # 拦大块回归与累积增长 (回退两刀以上即超限)。确需增长时在本步
+        # 同 PR 抬阈值并在 PR 正文说明增量来源,
+        # 不许静默放宽。放在报告上传之后: 超限 fail 时报告产物仍在。
+        shell: pwsh
+        run: |
+          $report = Get-Content -Raw flutter-app/build/installer/installer-report.json | ConvertFrom-Json
+          $caps = [ordered]@{
+            installer_bytes   = [long]46800000
+            hub_payload_bytes = [long]121000000
+            installed_bytes   = [long]158500000
+          }
+          $violations = @()
+          foreach ($name in $caps.Keys) {
+            $actual = [long]$report.$name
+            $cap = $caps[$name]
+            $headroom = $cap - $actual
+            Write-Host ("{0}: actual {1:N0} bytes, cap {2:N0} bytes, headroom {3:N0} bytes ({4:N2}%)" -f $name, $actual, $cap, $headroom, ($headroom * 100.0 / $cap))
+            if ($actual -gt $cap) {
+              $violations += "$name actual $actual bytes exceeds cap $cap bytes by $($actual - $cap) bytes"
+            }
+          }
+          if ($violations) {
+            throw ("size guardrail exceeded:`n" + ($violations -join "`n") + "`nIf this growth is intentional, raise the cap in this step in the same PR and justify the delta in the PR body.")
+          }
+          Write-Host "size guardrails OK"
