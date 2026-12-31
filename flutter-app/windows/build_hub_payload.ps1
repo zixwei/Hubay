@@ -326,7 +326,12 @@ try {
     # mailbox/imaplib/poplib/nntplib/telnetlib: mail/news/telnet
     # clients, zero imports shipped. smtplib stays (wake_notify).
     'mailbox.pyc', 'imaplib.pyc', 'poplib.pyc', 'nntplib.pyc',
-    'telnetlib.pyc'
+    'telnetlib.pyc',
+    # aifc/sunau/wave/sndhdr/chunk (audio formats) + cgi/cgitb
+    # (deprecated CGI): zero imports shipped; aifc/wave are only
+    # referenced by sndhdr, pruned in the same group.
+    'aifc.pyc', 'sunau.pyc', 'wave.pyc', 'sndhdr.pyc', 'chunk.pyc',
+    'cgi.pyc', 'cgitb.pyc'
   )
   $repackPy = Join-Path $tmp 'repack_stdlib_zip.py'
   Set-Content -LiteralPath $repackPy -Encoding ascii -Value @'
