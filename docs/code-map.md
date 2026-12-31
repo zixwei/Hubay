@@ -1,6 +1,6 @@
 # Hubay 代码地图 (后端拆分 / 前端共用隔开 / logo 回归清单)
 
-状态: 2026-12-31 ET 随 secrets 拆分 PR 更新。证据等级:
+状态: 2026-12-31 ET 随 group_chats storage 拆分 PR 更新。证据等级:
 Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)。
 与代码不一致时以代码和测试为准, 本图同 PR 更新。
 
@@ -105,7 +105,7 @@ blackboard, pwa, home_workbench, remote_mcp。
   _with_participants_batch, 先抽公共模块再搬, 不硬搬。
 
 storage 拆分: `fleet-kit/app/storage/__init__.py`
-只许变小, 现 7,401 行 (基线 9,321), 一域一 PR
+只许变小, 现 6,760 行 (基线 9,321), 一域一 PR
 move-only, 名字在 __init__ 原地重导出保 storage.<name>
 调用方/测试不变, ceiling 同 PR 下调。已拆:
 blackboard_projects (黑板+项目), workflows (
@@ -118,11 +118,16 @@ secrets (secret vault 行层 24 函数 + 3 常量逐字搬入
 storage/secrets.py, __init__ 重导出全部名字含
 SECRET_EXPIRY_KEEP 哨兵同一对象, connect 懒解析经包取保
 monkeypatch 面; storage/__init__.py 8,556 -> 7,985 行),
-ledger_delivery (本 PR: task ledger + delivery ACK 行层
+ledger_delivery (task ledger + delivery ACK 行层
 37 名字含 WAKE_LEVELS/REPLY_* 常量逐字搬入
 storage/ledger_delivery.py, __init__ 重导出全部名字,
 connect/_iso_days_ago 懒解析经包取保 monkeypatch 面;
 storage/__init__.py 7,985 -> 7,401 行)。
+group_chats (本 PR: group chat 行层 30 函数 + GROUP_CHAT_COLUMNS/_list_view_hooks
+逐字搬入 storage/group_chats.py, __init__ 原地重导出全部名字,
+_list_view_hooks 同一对象; connect/insert_hub_event/now_iso/
+_sanitize_nonfinite 懒解析经包取保 monkeypatch 面;
+storage/__init__.py 7,401 -> 6,760 行)。
 更早已拆: job_queue, pool, openai_adapter, vendor_adapter。
 
 ## 2. 前端: 共用与页面隔开
