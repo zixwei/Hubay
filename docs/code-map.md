@@ -1,6 +1,6 @@
 # Hubay 代码地图 (后端拆分 / 前端共用隔开 / logo 回归清单)
 
-状态: 2026-12-31 ET 随 memories_tail 拆分 PR 更新。证据等级:
+状态: 2026-12-31 ET 随 secrets 拆分 PR 更新。证据等级:
 Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)。
 与代码不一致时以代码和测试为准, 本图同 PR 更新。
 
@@ -105,15 +105,19 @@ blackboard, pwa, home_workbench, remote_mcp。
   _with_participants_batch, 先抽公共模块再搬, 不硬搬。
 
 storage 拆分: `fleet-kit/app/storage/__init__.py`
-只许变小, 现 8,556 行 (基线 9,321), 一域一 PR
+只许变小, 现 7,985 行 (基线 9,321), 一域一 PR
 move-only, 名字在 __init__ 原地重导出保 storage.<name>
 调用方/测试不变, ceiling 同 PR 下调。已拆:
 blackboard_projects (黑板+项目), workflows (
 workflow run/template/step 行层及 WORKFLOW_*_COLUMNS,
 connect/now_iso 懒解析经包取保 monkeypatch 面),
-memories_tail (本 PR: memories/adapters/runners/handoffs/
+memories_tail (memories/adapters/runners/handoffs/
 inbox 尾段逐字搬入 storage/memories_tail.py,
-storage/__init__.py 9,154 -> 8,556 行)。
+storage/__init__.py 9,154 -> 8,556 行),
+secrets (本 PR: secret vault 行层 24 函数 + 3 常量逐字搬入
+storage/secrets.py, __init__ 重导出全部名字含
+SECRET_EXPIRY_KEEP 哨兵同一对象, connect 懒解析经包取保
+monkeypatch 面; storage/__init__.py 8,556 -> 7,985 行)。
 更早已拆: job_queue, pool, openai_adapter, vendor_adapter。
 
 ## 2. 前端: 共用与页面隔开
