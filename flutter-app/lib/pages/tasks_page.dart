@@ -375,6 +375,7 @@ class _TasksPageState extends ConsumerState<TasksPage> {
     }).toList();
   }
 
+  // ignore: unused_element
   Future<void> _openNewTaskDialog() async {
     List<Map<String, dynamic>> agents;
     showDialog<void>(
@@ -1030,7 +1031,7 @@ class _TasksPageState extends ConsumerState<TasksPage> {
             _filter == _TaskFilter.cancelled) {
           list.sort((a, b) => byTime(b.updatedAt, a.updatedAt));
         } else {
-          list.sort((a, b) => byTime(b.createdAt, a.createdAt));
+          list.sort((a, b) => byTime(b.updatedAt ?? b.createdAt, a.updatedAt ?? a.createdAt));
         }
     }
     return list;
@@ -1318,11 +1319,6 @@ class _TasksPageState extends ConsumerState<TasksPage> {
                   onPressed: _openNewFleetCardDialog,
                   icon: const Icon(Icons.assignment_add),
                   label: Text(tr('新建任务卡')),
-                ),
-                FilledButton.icon(
-                  onPressed: _openNewTaskDialog,
-                  icon: const Icon(Icons.add),
-                  label: Text(tr('新建任务')),
                 ),
               ],
             ),

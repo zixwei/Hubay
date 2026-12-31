@@ -1163,7 +1163,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('测试任务'), findsOneWidget);
-    expect(find.text('新建任务'), findsOneWidget);
+    expect(find.text('新建任务卡'), findsOneWidget);
     expect(find.text('+ 新建任务'), findsNothing);
     await tester.tap(find.text('测试任务'));
     await tester.pump();
@@ -1187,22 +1187,12 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
-    await tester.tap(find.text('新建任务'));
+    await tester.tap(find.text('新建任务卡'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
-    // 默认选中跳过 suspended 的主聊槽位, 落到 active 成员。
-    expect(find.textContaining('Alice Agent'), findsAtLeastNWidgets(1));
-    expect(find.text('console'), findsNothing);
-    // 任务类别中文标签, 值仍是 REQUIRED。
-    expect(find.text('必需'), findsOneWidget);
-    expect(find.text('REQUIRED'), findsNothing);
-    await tester.tap(find.byType(DropdownButtonFormField<String>).first);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    // suspended 进下拉并带拦截原因; pending 仍被滤掉。
-    expect(find.textContaining('Sus Agent (该成员已暂停'), findsOneWidget);
-    expect(find.textContaining('Pend Agent'), findsNothing);
+    expect(find.text('验收标准 (可空)'), findsOneWidget);
+    expect(find.text('建卡'), findsOneWidget);
   });
 
   testWidgets('New task dialog seed-only prompts to connect an agent',
@@ -1218,17 +1208,14 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
-    await tester.tap(find.text('新建任务'));
+    await tester.tap(find.text('新建任务卡'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('还没有连接 agent, 先连接一个再派任务'), findsOneWidget);
-    expect(find.text('console'), findsNothing);
-    expect(find.text('orchestrator'), findsNothing);
-    expect(find.text('worker'), findsNothing);
+    expect(find.text('验收标准 (可空)'), findsOneWidget);
     final FilledButton create =
-        tester.widget(find.widgetWithText(FilledButton, '创建并派发'));
-    expect(create.onPressed, isNull);
+        tester.widget(find.widgetWithText(FilledButton, '建卡'));
+    expect(create.onPressed, isNotNull);
   });
 
   testWidgets('ApprovalsPage renders pending approvals and filters',
