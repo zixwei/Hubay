@@ -336,7 +336,11 @@ try {
     # profiling and dev tools, zero imports shipped; pstats is only
     # referenced by profile/cProfile, pruned in the same group.
     'profile.pyc', 'cProfile.pyc', 'pstats.pyc', 'trace.pyc',
-    'tabnanny.pyc', 'modulefinder.pyc'
+    'tabnanny.pyc', 'modulefinder.pyc',
+    # dbm + shelve (dbm only referenced by shelve) and the toy
+    # modules antigravity/this/__hello__/__phello__: zero imports.
+    'dbm/', 'shelve.pyc', 'antigravity.pyc', 'this.pyc',
+    '__hello__.pyc', '__phello__/'
   )
   $repackPy = Join-Path $tmp 'repack_stdlib_zip.py'
   Set-Content -LiteralPath $repackPy -Encoding ascii -Value @'
