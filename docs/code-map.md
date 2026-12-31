@@ -315,6 +315,12 @@ test_size_redundancy_guard 只许降。
   (216/308/366/292/317/179/229/462), 新逻辑进对应 part, 不回堆主文件。
   group_chat_pane.dart 已拆 part (dialogs/view/entry/actions,
   主文件只留常量/纯函数/行与头像), 新逻辑进对应 part。
+  fleet_board_pane.dart 已拆 part (2026-12-31): 主文件 350 行只留
+  门面/core 抽象/字段与生命周期, 状态方法按域逐字进
+  fleet_board_pane_state_{toolbar,actions,status,columns}.dart
+  (259/369/270/260), 卡/模板问答/未回抽屉进
+  fleet_board_pane_{card,template_question,acks}.dart (295/218/322),
+  新逻辑进对应 part, 不回堆主文件。
   quota_display.dart 已拆 part 文件 (core/quota_display_fold/segment/stem/
   descriptive/binding/tables.dart, 主文件只留公开 API 与解析门面),
   新逻辑进对应 part, 不回堆主文件、不把共用逻辑继续堆进页面。
