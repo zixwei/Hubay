@@ -307,7 +307,11 @@ try {
   #     is repacked. Rollback: revert the single commit per item.
   $stdlibPrune = @(
     # lib2to3: 2to3 refactoring tool, zero imports anywhere shipped.
-    'lib2to3/'
+    'lib2to3/',
+    # pydoc + pydoc_data: interactive help only; the one stdlib
+    # reference is _sitebuiltins.help() lazy-importing pydoc, so
+    # help() in a REPL is the only casualty (Hub is not interactive).
+    'pydoc.pyc', 'pydoc_data/'
   )
   $repackPy = Join-Path $tmp 'repack_stdlib_zip.py'
   Set-Content -LiteralPath $repackPy -Encoding ascii -Value @'
