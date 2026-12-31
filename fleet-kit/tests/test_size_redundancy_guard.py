@@ -35,6 +35,13 @@ LINE_CEILINGS = {
     "fleet-kit/tests/connectors_batch1_comms_polarity.py": 2730,
     "fleet-kit/tests/connectors_batch1_comms_validate.py": 625,
     "fleet-kit/tests/connectors_batch1_comms_corpus.py": 1728,
+    # third_party_connectors_test split: was one 5,218-line file;
+    # each piece only shrinks from here.
+    "flutter-app/test/third_party_connectors_test.dart": 182,
+    "flutter-app/test/third_party_connectors_test_catalog.dart": 1304,
+    "flutter-app/test/third_party_connectors_test_official.dart": 1405,
+    "flutter-app/test/third_party_connectors_test_batches.dart": 1033,
+    "flutter-app/test/third_party_connectors_test_matrix.dart": 1323,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
