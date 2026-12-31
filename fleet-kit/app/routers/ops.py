@@ -171,3 +171,99 @@ def ops_list_audit(
     requests, which no tenant can read."""
     _flush_denials()
     return audit.list_audit(limit, actor=actor)
+
+
+
+def _allowlist_body(body, *, need_expires):
+    """Per-field validation for /ops/ssrf-allowlist (B5): wrong
+    types are 400 with the field name, never a 500 from int()/str()
+    coercion of lists/dicts/numbers."""
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="body_must_be_object")
+    out = {}
+    for field in ("tenant_id", "purpose", "scheme", "host"):
+        value = body.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise HTTPException(status_code=400,
+                                detail=f"{field}_required_string")
+        out[field] = value.strip()
+    port = body.get("port")
+    if isinstance(port, bool) or not isinstance(port, int) \
+            or not 1 <= port <= 65535:
+        raise HTTPException(status_code=400, detail="port_required_int")
+    out["port"] = port
+    if need_expires:
+        raw = body.get("expires_at")
+        if not isinstance(raw, str) or not raw.strip():
+            raise HTTPException(status_code=400,
+                                detail="expires_at_required_iso")
+        try:
+            expires = datetime.fromisoformat(raw.strip())
+        except ValueError:
+            raise HTTPException(status_code=400,
+                                detail="expires_at_required_iso")
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        out["expires_at"] = expires
+    return out
+
+
+@router.get("/ops/ssrf-allowlist")
+def ops_ssrf_allowlist_list(tenant_id: str | None = None,
+                            auth=Depends(require_operator_auth)):
+    """Operator view of persisted SSRF allowlist entries (#kmbhva)."""
+    from app import ssrf_allowlist_store as store
+    from app import storage as db
+    with db.connect() as conn:
+        entries = store.list_entries(conn, tenant_id)
+    return {"entries": [store.entry_view(e) for e in entries]}
+
+
+@router.post("/ops/ssrf-allowlist")
+def ops_ssrf_allowlist_add(body: dict,
+                           auth=Depends(require_operator_auth)):
+    """Add/replace one allowlist binding (#kmbhva). Operator auth is
+    the system-admin role; guard rules (expiry <=90d, metadata
+    refused, audit-before-effect) stay in app.ssrf_guard."""
+    from app import ssrf_allowlist_store as store
+    from app import ssrf_guard
+    from app import storage as db
+    fields = _allowlist_body(body, need_expires=True)
+    def _audit(event):
+        audit.record("sys:operator", event["action"],
+                     event.get("host") or "", event)
+    try:
+        with db.connect() as conn:
+            entry = store.add_entry(
+                conn, tenant_id=fields["tenant_id"],
+                purpose=fields["purpose"], scheme=fields["scheme"],
+                host=fields["host"], port=fields["port"],
+                expires_at=fields["expires_at"],
+                actor_role="system_admin", actor="sys:operator",
+                audit_cb=_audit)
+    except ssrf_guard.SSRFRejected as exc:
+        raise HTTPException(status_code=400, detail=exc.reason)
+    return {"ok": True, "entry": store.entry_view(entry)}
+
+
+@router.delete("/ops/ssrf-allowlist")
+def ops_ssrf_allowlist_delete(body: dict,
+                              auth=Depends(require_operator_auth)):
+    """Remove one allowlist binding (#kmbhva), audited first."""
+    from app import ssrf_allowlist_store as store
+    from app import ssrf_guard
+    from app import storage as db
+    fields = _allowlist_body(body, need_expires=False)
+    def _audit(event):
+        audit.record("sys:operator", event["action"],
+                     event.get("host") or "", event)
+    try:
+        with db.connect() as conn:
+            removed = store.delete_entry(
+                conn, tenant_id=fields["tenant_id"],
+                purpose=fields["purpose"], scheme=fields["scheme"],
+                host=fields["host"], port=fields["port"],
+                actor="sys:operator", audit_cb=_audit)
+    except ssrf_guard.SSRFRejected as exc:
+        raise HTTPException(status_code=400, detail=exc.reason)
+    return {"ok": True, "removed": removed}

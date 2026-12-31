@@ -56,3 +56,19 @@ Deferred wiring is listed at the end, not silently claimed.
   (add/modify/reentrant/refusal x2/BaseException/prune partial/
   prune all-fail/unlink failure); literal ordering mutations
   self-run red; existing delete-audit-write mutation pins kept.
+
+## Slices 2-4 status (board-9 verify, 2026-12-31 ET)
+- #fxtzvh outbound call-site migration: wired via app/outbound.py
+  (check_outbound_url + open_no_redirect) across provider/connector/
+  OAuth/Skillpedia/wake sites since the 2026-12-27 backend audit;
+  architecture inventory pin + SMTP metadata/link-local refusal
+  added in the board-9 fix PR.
+- #kmbhva allowlist persistence + admin endpoint: app/
+  ssrf_allowlist_store.py table + operator /ops/ssrf-allowlist
+  GET/POST/DELETE in the board-9 fix PR; check_outbound_url
+  consumes persisted entries (tenant+purpose+scheme+host+port,
+  expiry, metadata never allowlisted).
+- #c44bys backup encryption-at-rest + scheduling: app/
+  backup_crypto.py AES-256-GCM (env key, fail-closed) + due-check/
+  scheduled-run helper in the board-9 fix PR; daemon timer wiring
+  is deployment work, not claimed here.

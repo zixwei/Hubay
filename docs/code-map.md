@@ -63,7 +63,7 @@ _assert_member_can_accept/_resolve_wake_level 抽到
 app/dispatch_gates.py、_rest_burn 抽到 app/rest_burn.py,
 main.py 重导出; 3 条 /fleet/tasks/{id}/ledger|timeline|
 audit-page 读别名随 tasks 段留 main.py),
-ops (/audit + /audit/verify + /ops/* 共 8 路由及
+ops (/audit + /audit/verify + /ops/* 共 11 路由, 含 #kmbhva /ops/ssrf-allowlist 3 路由及
 AUDIT_PAGE_MAX, main.py 仍重导出常量; 共享 denial_limiter /
 _write_summaries / _flush_denials 抽到 app/denial_flush.py,
 main.py 重导出, 同一共享对象),
