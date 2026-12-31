@@ -29,7 +29,7 @@ String buildConnectInstructionPack({
       trf('请把你自己连到我的 Hubay, 你在 Hubay 里的名字是 {0}。',
           <Object?>[trimmedName]),
     tr('脚本来源: 仓库 zixwei/Hubay 的 fleet-kit/scripts/agent_connect.py') +
-        tr(' (纯标准库; 本机没有就从 GitHub 下载这一个文件, ') +
+        tr(' (纯标准库; 本机没有就从 GitHub 下载 agent_connect.py 及同目录 agent_connect_*.py 分段文件到同一目录, ') +
         tr('不要用别的来源的脚本)。'),
     '${tr('执行: ')}python3 agent_connect.py redeem '
         "'$connectString'$nameArg$productArg --state $state",

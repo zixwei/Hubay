@@ -227,6 +227,15 @@ store_cluster (身份聚类/复核, 464 行)、store_execute
 406 行); 七文件 ceiling 进 test_size_redundancy_guard
 只许降 (third_party_connectors.dart ceiling 85->91 仅
 新增 6 条 part 指令)。
+`fleet-kit/scripts/agent_connect.py` 2,596 行按域 move-only
+拆 part 文件 (打包核查: build_hub_payload 只带 gen_keys.py,
+本脚本是成员侧从仓库取的; 门面 238 行留 docstring/imports/
+常量与分段加载器, 八段 core 314/redeem 145/tasks 323/
+watch 464/files 315/memory 123/skills 365/cli 362 逐字
+exec 进门面命名空间, 共享全局与 monkeypatch 语义不变,
+入口路径不变; 指令包已改下载 agent_connect.py 连同
+agent_connect_*.py 分段到同一目录); 九文件 ceiling 进
+test_size_redundancy_guard 只许降。
 
 ## 2. 前端: 共用与页面隔开
 
