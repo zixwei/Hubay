@@ -21,6 +21,20 @@ String _mainSource() => <String>[
       'lib/main_settings_panel.dart',
     ].map((String p) => File(p).readAsStringSync()).join('\n');
 
+// agents_page.dart 已拆 part 文件: 同上读主文件 + 各 part 拼接。
+String _agentsSource() => <String>[
+      'lib/pages/agents_page.dart',
+      'lib/pages/agents_page_helpers.dart',
+      'lib/pages/agents_page_state_data.dart',
+      'lib/pages/agents_page_state_scope.dart',
+      'lib/pages/agents_page_state_status.dart',
+      'lib/pages/agents_page_state_ops.dart',
+      'lib/pages/agents_page_state_menu.dart',
+      'lib/pages/agents_page_state_build.dart',
+      'lib/pages/agents_page_state_bars.dart',
+      'lib/pages/agents_page_state_contacts.dart',
+    ].map((String p) => File(p).readAsStringSync()).join('\n');
+
 void main() {
   group('navBadgeLabel', () {
     test('returns null for zero and negative counts', () {
@@ -115,8 +129,7 @@ void main() {
 
     test('prefix list is the single source both shells consume', () {
       final String main = _mainSource();
-      final String agents =
-          File('lib/pages/agents_page.dart').readAsStringSync();
+      final String agents = _agentsSource();
       expect(main, contains('badgeRefreshOnEvent(event.type)'));
       expect(agents, contains('badgeRefreshOnEvent(event.type)'));
       // No hand-copied prefix list left in either shell to drift.

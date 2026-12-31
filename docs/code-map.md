@@ -262,7 +262,11 @@ store_cluster (身份聚类/复核, 464 行)、store_execute
   formatLocalDateTime[Seconds]/formatLocalDate/
   formatLocalMonthDayTime, null 文案由调用方传), 页面禁再写
   _formatTime/_fmtTime 私有副本。
-- 巨文件只许变小: third_party_connectors.dart (已拆 part: defs/store/verify/custom), agents_page.dart。
+- 巨文件只许变小: third_party_connectors.dart (已拆 part: defs/store/verify/custom)。
+  agents_page.dart 已拆 part (2026-12-31): 主文件 336 行只留门面/core 抽象/
+  字段与生命周期, 顶层 helper 进 agents_page_helpers.dart (116), 状态方法按域
+  逐字进 agents_page_state_{data,scope,status,ops,menu,build,bars,contacts}.dart
+  (216/308/366/292/317/179/229/462), 新逻辑进对应 part, 不回堆主文件。
   group_chat_pane.dart 已拆 part (dialogs/view/entry/actions,
   主文件只留常量/纯函数/行与头像), 新逻辑进对应 part。
   quota_display.dart 已拆 part 文件 (core/quota_display_fold/segment/stem/
