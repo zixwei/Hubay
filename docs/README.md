@@ -27,6 +27,7 @@ docs/ 全部 84 篇 Markdown 的分类索引。按读者任务分类, 状态以�
 | [muse-connect.md](muse-connect.md) | Muse 连接 Hubay | — |
 | [chatgpt-codex-connect.md](chatgpt-codex-connect.md) | ChatGPT 与 Codex 官方适配 | — |
 | [grok-cursor-connect.md](grok-cursor-connect.md) | Grok / Grok Bot / Cursor 官方适配 | — |
+| [aws-quick-connect.md](aws-quick-connect.md) | AWS Quick 官方适配 | — |
 | [gemini-antigravity-connect.md](gemini-antigravity-connect.md) | Gemini 与 Antigravity 接入 Hubay | — |
 | [deepseek-connect.md](deepseek-connect.md) | DeepSeek Harness 接入判定与 dsh 本体引导 | — |
 | [hark-connect.md](hark-connect.md) | hark 接入 Hubay (远程 MCP) | — |
