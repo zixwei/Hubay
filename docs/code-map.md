@@ -78,6 +78,10 @@ agents (本 PR: /agents 24 路由及 Agent*In/Subscription*In 等
 main.py 仍重导出模型与 helper; /bootstrap 留 main.py 用重导出
 的 _with_response_tier; 共享 _get_task_for_tenant 抽到
 app/task_lookup.py, main.py 重导出)。
+storage 拆分: blackboard_projects (既有); 本 PR connectors
+(connector 行层 9 函数 + CONNECTOR_EDITABLE_COLUMNS,
+storage/__init__.py 原地重导出全部 10 个名字;
+connect/insert_hub_event 懒解析经包取, 保 monkeypatch 面)。
 更早已拆: adapters, plugins, push_tokens, inbox, dispatch_score,
 audit_s3_* 四件。app 内模块: runners, oauth_mcp, projects,
 blackboard, pwa, home_workbench, remote_mcp。
