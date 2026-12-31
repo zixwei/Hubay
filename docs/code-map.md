@@ -1,6 +1,6 @@
 # Hubay 代码地图 (后端拆分 / 前端共用隔开 / logo 回归清单)
 
-状态: 2026-12-31 ET 随 group_chats storage 拆分 PR 更新。证据等级:
+状态: 2026-12-31 ET 随 test_connectors_batch1_comms 拆分 PR 更新。证据等级:
 Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)。
 与代码不一致时以代码和测试为准, 本图同 PR 更新。
 
@@ -123,12 +123,27 @@ ledger_delivery (task ledger + delivery ACK 行层
 storage/ledger_delivery.py, __init__ 重导出全部名字,
 connect/_iso_days_ago 懒解析经包取保 monkeypatch 面;
 storage/__init__.py 7,985 -> 7,401 行)。
-group_chats (本 PR: group chat 行层 30 函数 + GROUP_CHAT_COLUMNS/_list_view_hooks
+group_chats ( group chat 行层 30 函数 + GROUP_CHAT_COLUMNS/_list_view_hooks
 逐字搬入 storage/group_chats.py, __init__ 原地重导出全部名字,
 _list_view_hooks 同一对象; connect/insert_hub_event/now_iso/
 _sanitize_nonfinite 懒解析经包取保 monkeypatch 面;
 storage/__init__.py 7,401 -> 6,760 行)。
 更早已拆: job_queue, pool, openai_adapter, vendor_adapter。
+
+测试巨文件拆分: `fleet-kit/tests/test_connectors_batch1_comms.py`
+7,353 行 / 361KB (本 PR) 按域 move-only 拆小文件, 测试函数与
+nodeid 留原文件不变 (1,209 行): connectors_batch1_comms_core
+(常量/归一化/否定/编码通道/凭据与模板扫描, 1,222 行),
+connectors_batch1_comms_polarity (极性/命题框架/主体-效应类,
+2,730 行; _HARMFUL/_HARMFUL_PREDICATE 段尾原地加宽且段内
+函数运行时查全局, 故同模块保语义),
+connectors_batch1_comms_validate (concept/harmful 聚合与
+validate(), 625 行), connectors_batch1_comms_corpus
+(r10-r23 变异/合法语料, 1,728 行)。core 函数前向引用的
+_WEAKENING/_scrub_*/_polarity_scrub/_credential_shape 由
+polarity/validate 段尾注入 core 命名空间, 保原单文件
+运行时全局查找; 五文件 ceiling 进
+test_size_redundancy_guard 只许降。
 
 ## 2. 前端: 共用与页面隔开
 
