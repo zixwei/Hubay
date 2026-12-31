@@ -168,6 +168,15 @@ insert_task 内部 body 写经包懒解析保 _insert_message_row patch 面;
 storage/__init__.py 3,909 -> 2,370 行)。
 更早已拆: job_queue, pool, openai_adapter, vendor_adapter。
 
+plugins 拆分: `fleet-kit/app/plugins.py` 3,029 行按域
+move-only 拆为包 `fleet-kit/app/plugins/` (core 常量/
+PluginError/helper 157 行, labels 凭据标签表 595 行,
+strong 强形值判定 665 行, scan 扫描管线 812 行,
+manifest 校验规范化 631 行, lifecycle 落库 247 行),
+`__init__.py` 门面 165 行重导出全部 123 个原名 (含测试
+用的 _EXACT_LABELS 等私有名), app.plugins 导入面不变,
+ceiling 入 size guard 只许降。
+
 测试巨文件拆分: `fleet-kit/tests/test_connectors_batch1_comms.py`
 7,353 行 / 361KB (本 PR) 按域 move-only 拆小文件, 测试函数与
 nodeid 留原文件不变 (1,209 行): connectors_batch1_comms_core
