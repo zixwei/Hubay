@@ -40,7 +40,14 @@ LINE_CEILINGS = {
     # 7,353-line file; each piece only shrinks from here.
     "fleet-kit/tests/test_connectors_batch1_comms.py": 1209,
     "fleet-kit/tests/connectors_batch1_comms_core.py": 1222,
-    "fleet-kit/tests/connectors_batch1_comms_polarity.py": 2730,
+    # polarity split (2026-12-31): was one 2,730-line file;
+    # facade re-exports all names, each piece only shrinks.
+    "fleet-kit/tests/connectors_batch1_comms_polarity.py": 160,
+    "fleet-kit/tests/connectors_batch1_comms_polarity_scrub.py": 321,
+    "fleet-kit/tests/connectors_batch1_comms_polarity_compose.py": 730,
+    "fleet-kit/tests/connectors_batch1_comms_polarity_frame.py": 901,
+    "fleet-kit/tests/connectors_batch1_comms_polarity_clause.py": 290,
+    "fleet-kit/tests/connectors_batch1_comms_polarity_classes.py": 508,
     "fleet-kit/tests/connectors_batch1_comms_validate.py": 625,
     "fleet-kit/tests/connectors_batch1_comms_corpus.py": 1728,
     # plugins split (2026-12-31): was one 3,029-line module;

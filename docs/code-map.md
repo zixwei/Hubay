@@ -182,8 +182,10 @@ ceiling 入 size guard 只许降。
 nodeid 留原文件不变 (1,209 行): connectors_batch1_comms_core
 (常量/归一化/否定/编码通道/凭据与模板扫描, 1,222 行),
 connectors_batch1_comms_polarity (极性/命题框架/主体-效应类,
-2,730 行; _HARMFUL/_HARMFUL_PREDICATE 段尾原地加宽且段内
-函数运行时查全局, 故同模块保语义),
+门面 160 行重导出全部原名; 按域 move-only 拆 scrub 321 /
+compose 730 / frame 901 / clause 290 / classes 508 行,
+_HARMFUL/_HARMFUL_PREDICATE 在 classes 段尾原地加宽,
+门面把最终并集命名空间注入各段模块保运行时全局查找),
 connectors_batch1_comms_validate (concept/harmful 聚合与
 validate(), 625 行), connectors_batch1_comms_corpus
 (r10-r23 变异/合法语料, 1,728 行)。core 函数前向引用的
