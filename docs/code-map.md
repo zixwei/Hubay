@@ -213,6 +213,18 @@ runway_midjourney_doc (常量/归一化/doc pin/strict json,
 447 行), runway_midjourney_scan (strong-form/显式绑定扫描
 引擎, 1,958 行, 只依赖 doc 模块); 三文件 ceiling 进
 test_size_redundancy_guard 只许降。
+`flutter-app/lib/core/third_party_connectors_store.dart`
+2,835 行按域 move-only 拆 part 文件 (单类方法逐字搬移,
+静态改顶层同名函数, 公开 API 不变): 主文件 434 行
+(模型/身份清洗/core 抽象类跨域声明/门面), store_local
+(本机账号索引/残留, 239 行)、store_pending (待删队列/
+意图登记与 _IntentEntry/_Cluster/_ExecOutcome, 610 行)、
+store_cluster (身份聚类/复核, 453 行)、store_execute
+(执行器/显式保存断开轮次, 503 行)、store_connect
+(列表/连接入口, 355 行)、store_save (落盘/断开/读密钥,
+405 行); 七文件 ceiling 进 test_size_redundancy_guard
+只许降 (third_party_connectors.dart ceiling 85->91 仅
+新增 6 条 part 指令)。
 
 ## 2. 前端: 共用与页面隔开
 

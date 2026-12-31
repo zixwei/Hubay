@@ -81,5 +81,11 @@ import 'l10n.dart';
 
 part 'third_party_connectors_defs.dart';
 part 'third_party_connectors_store.dart';
+part 'third_party_connectors_store_local.dart';
+part 'third_party_connectors_store_pending.dart';
+part 'third_party_connectors_store_cluster.dart';
+part 'third_party_connectors_store_execute.dart';
+part 'third_party_connectors_store_connect.dart';
+part 'third_party_connectors_store_save.dart';
 part 'third_party_connectors_verify.dart';
 part 'third_party_connectors_custom.dart';
