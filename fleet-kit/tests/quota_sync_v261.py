@@ -516,8 +516,8 @@ def test_v261_deletion_regression():
     # gone -- no identifiers in the module, no lzma data, no
     # regen script; retained set references none of them.
     here = os.path.dirname(__file__)
-    src = open(os.path.join(
-        here, "..", "app", "quota_sync.py")).read()
+    app_dir = os.path.join(here, "..", "app")  # facade + quota_sync_* parts
+    src = "".join(open(os.path.join(app_dir, n)).read() for n in sorted(os.listdir(app_dir)) if n.startswith("quota_sync") and n.endswith(".py"))
     for ident in ("_alpha_value_shaped", "_descriptive_parse",
                   "_basic_parse", "_compound_parts",
                   "_transform_hard", "_descriptive_ref_release",
