@@ -306,6 +306,26 @@ List<ConnectableAgentDef> get connectableAgentCatalog =>
         tr('成员不是 Codex 产品 runner。'),
   ),
   ConnectableAgentDef(
+    id: 'aws-quick',
+    name: 'AWS Quick',
+    vendorLabel: 'Amazon',
+    form: tr('AWS Quick 产品会话: 官方 Remote MCP connector, 会话内调用'),
+    docPath: 'docs/aws-quick-connect.md',
+    nativeOnly: true,
+    guide: tr('AWS Quick 是 Amazon 的 agentic AI 工作台产品, 不是普通轮询') +
+        tr('成员, 不走连接码 redeem 后盯 inbox。Hubay 主动适配官方 ') +
+        tr('MCP integration: 在 Quick 的 Customize > Connectors 里 Create ') +
+        tr('cloud connector, 选 Model Context Protocol (MCP), endpoint 填 ') +
+        tr('Hub 的 /mcp 地址, OAuth 绑定一个已激活的 AWS Quick agent; ') +
+        tr('Quick 之后在自己会话里原生调用 Hubay 工具。\n\n') +
+        tr('先在 Agents 页添加一个产品为 AWS Quick 的成员并确认 Active ') +
+        tr('(激活由主人本人完成, 连接码不交给 Quick)。官方 MCP ') +
+        tr('integration 需要 Quick Enterprise/Author Pro 订阅; 公开的 ') +
+        tr('Quick 唤醒/派单 API 未查到 (UNKNOWN), Hub 不能主动唤醒 ') +
+        tr('Quick 会话; 真账号实测 UNKNOWN。详细步骤见 ') +
+        tr('docs/aws-quick-connect.md。'),
+  ),
+  ConnectableAgentDef(
     id: 'muse',
     name: 'Muse',
     vendorLabel: 'Meta',

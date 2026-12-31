@@ -8,7 +8,7 @@ void main() {
   test('可连接 agent 目录: 按厂商列出, 指引与形态齐全', () {
     expect(
       connectableAgentCatalog.map((ConnectableAgentDef d) => d.id),
-      <String>['gemini', 'antigravity', 'manus', 'cue', 'grok', 'grok-bot', 'cursor', 'perplexity', 'deepseek-harness', 'claude', 'chatgpt', 'codex', 'muse'],
+      <String>['gemini', 'antigravity', 'manus', 'cue', 'grok', 'grok-bot', 'cursor', 'perplexity', 'deepseek-harness', 'claude', 'chatgpt', 'codex', 'aws-quick', 'muse'],
     );
     for (final ConnectableAgentDef def in connectableAgentCatalog) {
       expect(def.name, isNotEmpty, reason: def.id);

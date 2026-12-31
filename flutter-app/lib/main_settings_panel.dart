@@ -784,12 +784,8 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                         MapEntry<String, String>('system', tr('跟随系统')),
                       ]),
                       _switch(tr('毛玻璃'), 'glass'),
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(tr('强调色')),
-                        subtitle: Text(tr('固定, 暂不可改')),
-                        trailing: Text(tr('紫罗兰 #8B5CFF'), style: TextStyle(color: AppColors.accent)),
-                      ),
+                      // 强调色行已下线 (审计摆设): 固定不可改的展示行
+                      // 只会误导, 与权限开关同标准移除。
                       _switch(tr('减少动态'), 'reduceMotion'),
                       _switch(tr('紧凑列表'), 'compactList'),
                     ]),

@@ -66,6 +66,12 @@ class AlertEngine:
         """Escalate cycles open >=2h, exactly once; recovered cycles never escalate."""
         out = []
         with self._lock:
+            # Audit: recovered cycles were kept forever, so distinct
+            # causes accumulated for the process lifetime. The recovered
+            # event already fired in recover(); prune here.
+            for cause in [k for k, v in self._cycles.items()
+                          if v["state"] == "recovered"]:
+                del self._cycles[cause]
             for cyc in self._cycles.values():
                 if cyc["state"] == "open" and not cyc["escalated"] and now - cyc["first_seen"] >= ESCALATE_AFTER:
                     cyc["escalated"] = True

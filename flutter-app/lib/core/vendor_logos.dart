@@ -27,6 +27,9 @@ const Map<String, String> VENDOR_LOGOS = <String, String>{
   // apps/web/public/icon-512.png 官方应用图标原文件。与 DeepSeek 蓝鲸标
   // (chat/API) 是两个产品标, 不混用; 裸 'deepseek' 不映射到本键。
   'deepseek-harness': 'assets/vendor/logo-deepseek-harness.png',
+  // AWS Quick 官方应用图标: 紫粉六边形标。来源: 官方 App Store
+  // listing (apps.apple.com/app/aws-quick/id1148226615) 512px 图标。
+  'aws-quick': 'assets/vendor/logo-aws-quick.png',
 };
 
 /// 产品自报名别名 -> vendor 键 (agent redeem 时 product 写法不一)。
@@ -56,6 +59,8 @@ const Map<String, String> kVendorAliases = <String, String>{
   'dsh': 'deepseek-harness',
   'openai codex': 'codex',
   'codex cli': 'codex',
+  'aws quick': 'aws-quick',
+  'amazon quick': 'aws-quick',
 };
 
 /// 连接面板厂商下拉 (§4.5 原文六项); 'other' = 其他, 回退字母圆。
@@ -73,6 +78,7 @@ List<MapEntry<String, String>> get kVendorChoices => <MapEntry<String, String>>[
   MapEntry<String, String>('cursor', 'Cursor'),
   MapEntry<String, String>('perplexity', 'Perplexity'),
   MapEntry<String, String>('deepseek-harness', 'DeepSeek Harness'),
+  MapEntry<String, String>('aws-quick', 'AWS Quick'),
   MapEntry<String, String>('other', tr('其他')),
 ];
 

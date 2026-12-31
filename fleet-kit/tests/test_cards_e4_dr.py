@@ -284,3 +284,17 @@ class TestWuseB1B4(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAuditPrune(unittest.TestCase):
+    def test_recovered_cycles_pruned_on_tick(self):
+        e = AlertEngine()
+        for i in range(50):
+            e.ingest(f"cause-{i}", "warning", "metric", 0)
+            e.recover(f"cause-{i}", 10)
+        e.tick(20)
+        self.assertEqual(e._cycles, {})
+        # open cycles survive pruning
+        e.ingest("live", "warning", "metric", 30)
+        e.tick(40)
+        self.assertIn("live", e._cycles)
