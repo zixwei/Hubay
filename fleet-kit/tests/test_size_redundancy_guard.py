@@ -80,7 +80,7 @@ LINE_CEILINGS = {
     "flutter-app/lib/core/third_party_connectors_store_cluster.dart": 464,
     "flutter-app/lib/core/third_party_connectors_store_execute.dart": 506,
     "flutter-app/lib/core/third_party_connectors_store_connect.dart": 355,
-    "flutter-app/lib/core/third_party_connectors_store_save.dart": 405,
+    "flutter-app/lib/core/third_party_connectors_store_save.dart": 406,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000

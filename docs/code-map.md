@@ -222,7 +222,7 @@ test_size_redundancy_guard 只许降。
 store_cluster (身份聚类/复核, 464 行)、store_execute
 (执行器/显式保存断开轮次, 506 行)、store_connect
 (列表/连接入口, 355 行)、store_save (落盘/断开/读密钥,
-405 行); 七文件 ceiling 进 test_size_redundancy_guard
+406 行); 七文件 ceiling 进 test_size_redundancy_guard
 只许降 (third_party_connectors.dart ceiling 85->91 仅
 新增 6 条 part 指令)。
 
