@@ -95,7 +95,11 @@ tasks (/tasks 32 路由 + 3 条 /fleet/tasks/{id}/ledger|timeline|
 audit-page 读别名及 Task*/MessageIn 等模型与
 _rest_confirm/_participant_*/_timeline_*/_advance_workflow
 等 helper, main.py 仍重导出模型与 helper; _CARDS_CONFIRM
-同抽 app/cards_runtime.py),
+同抽 app/cards_runtime.py; 2026-12-31 再拆: 门面 tasks.py
+83 行留 imports/router/加载器, 八段 tasks_create 435/list
+185/manage 319/timeline 289/dispatch 244/lifecycle 168/
+messages 322/artifacts 154 按原序 exec 进门面命名空间,
+路由注册顺序/路径与 monkeypatch 面不变),
 a2a (/a2a 4 路由, TaskIn/create_task/_is_task_participant
 取自 routers.tasks)。main.py @app 路由清零, 只剩 app 组装/
 中间件/startup/异常处理。

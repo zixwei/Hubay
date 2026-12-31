@@ -185,7 +185,14 @@ class TestWuseB1B4(unittest.TestCase):
         health = health[:health.index("\n\n\n#")]
         self.assertIn("_CARDS_HEALTH.health_tick", health)
         self.assertIn("logger.exception", health)  # never blocks /health
-        tasks_src = (app_dir / "routers" / "tasks.py").read_text()
+        # tasks router split (2026-12-31): facade + exec parts;
+        # read the concatenation, assertions unchanged.
+        tasks_src = "".join(
+            (app_dir / "routers" / _n).read_text() for _n in (
+                "tasks.py", "tasks_create.py", "tasks_list.py",
+                "tasks_manage.py", "tasks_timeline.py",
+                "tasks_dispatch.py", "tasks_lifecycle.py",
+                "tasks_messages.py", "tasks_artifacts.py"))
         rest = tasks_src[tasks_src.index("def _rest_confirm"):]
         rest = rest[:rest.index("\n\nclass TaskIn")]
         self.assertIn("_CARDS_CONFIRM.confirm_gate", rest)
