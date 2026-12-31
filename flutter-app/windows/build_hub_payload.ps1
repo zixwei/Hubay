@@ -133,9 +133,10 @@ try {
   # pywintypes) and hub_smoke.ps1 in CI prove the payload still runs.
   # Third cut (muse approved the verification method in #645, 2026-12-31):
   # .py/.pyc duplication in site-packages, implemented in step 5b below.
-  # Still NOT pruned here: python312.zip stdlib trimming (verification
-  # method in #645, to follow item by item) and cloudflared (owner
-  # decision pending).
+  # Fourth cut (muse dispatched 2026-12-31 11:45 ET): python312.zip
+  # stdlib trimming item by item per the #645 verification method B,
+  # implemented in step 5c below (one commit per item/group).
+  # Still NOT pruned: cloudflared (owner decision pending).
   $pruneGroups = [ordered]@{
     'deterministic redundancy (#643)' = @(
       'PyWin32.chm', 'pythonwin', 'pywin32-312.data',
@@ -281,7 +282,92 @@ try {
                       'typing_extensions.pyc', 'mcp\__init__.pyc')) {
     if (-not (Test-Path -LiteralPath (Join-Path $site $keep))) { throw "pyc-only overreach: $keep missing from payload" }
   }
-  $slimNote = 'pyc-only site-packages (whitelist: anyio, pydantic, fastapi, win32/lib keepers)'
+  $slimNote = 'pyc-only site-packages (whitelist: anyio, pydantic, fastapi, win32/lib keepers); stdlib zip pruned (explicit list in build_hub_payload.ps1 step 5c)'
+
+  # 5c. Fourth cut: python312.zip stdlib trimming, item by item per the
+  #     #645 verification method B. Candidates only from the unloaded
+  #     set: step 6 prints a sys.modules snapshot of stdlib modules the
+  #     import check + top-level sweep actually load, and the evidence
+  #     for every entry below is zero imports in the shipped repo code
+  #     (fleet-kit/app, fleet-kit/*.py, octopus) and in every locked
+  #     wheel (grepped 2026-12-31), plus stdlib-internal references
+  #     checked in the CPython 3.12 sources (only lazy dead paths, noted
+  #     per group). Each item/group is its own commit; step 6 reverse-
+  #     asserts every pruned top-level module is unimportable
+  #     (find_spec is None) while the sweep + hub_smoke stay green.
+  #     Forbidden zone, never pruned: encodings/, collections/,
+  #     importlib/, os/site/codecs/io/abc and the other startup modules
+  #     (guarded below). Kept on evidence: smtplib (app/wake_notify.py
+  #     imports it), email (cryptography/fastapi/httpx/starlette/
+  #     uvicorn import it), ftplib (urllib.request lazy-imports it for
+  #     ftp:// URLs), pdb/bdb (click/testing imports pdb).
+  #     Runs after step 5 compileall, so build-time tools stay usable
+  #     during the build itself. The embeddable zip download above is
+  #     still SHA-pinned untouched; only the extracted python312.zip
+  #     is repacked. Rollback: revert the single commit per item.
+  $stdlibPrune = @(
+    # lib2to3: 2to3 refactoring tool, zero imports anywhere shipped.
+    'lib2to3/'
+  )
+  $repackPy = Join-Path $tmp 'repack_stdlib_zip.py'
+  Set-Content -LiteralPath $repackPy -Encoding ascii -Value @'
+import os, sys, zipfile
+zip_path, prune_csv = sys.argv[1], sys.argv[2]
+prune = [p for p in prune_csv.split(',') if p]
+# Forbidden zone: startup modules are never pruned (method B step 3).
+forbidden = ('encodings/', 'collections/', 'importlib/', 'os.pyc',
+             'site.pyc', 'codecs.pyc', 'io.pyc', 'abc.pyc',
+             '_collections_abc.pyc', '_sitebuiltins.pyc')
+for entry in prune:
+    assert not entry.startswith(forbidden), entry
+def pruned_by(name):
+    for entry in prune:
+        if entry.endswith('/'):
+            if name.startswith(entry):
+                return entry
+        elif name == entry:
+            return entry
+    return None
+src = zipfile.ZipFile(zip_path)
+removed = {entry: [0, 0, 0] for entry in prune}  # files, unpacked, compressed
+kept = []
+for info in src.infolist():
+    entry = pruned_by(info.filename)
+    if entry is None:
+        kept.append(info)
+    else:
+        r = removed[entry]
+        r[0] += 1; r[1] += info.file_size; r[2] += info.compress_size
+for entry, r in removed.items():
+    assert r[0] > 0, 'stale prune entry matches nothing: ' + entry
+    print('stdlib zip pruned %s: %d files, %d bytes unpacked, %d compressed'
+          % (entry, r[0], r[1], r[2]))
+before = os.path.getsize(zip_path)
+tmp_path = zip_path + '.tmp'
+with zipfile.ZipFile(tmp_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as dst:
+    for info in kept:
+        data = src.read(info.filename)
+        out = zipfile.ZipInfo(info.filename, info.date_time)
+        out.compress_type = zipfile.ZIP_DEFLATED
+        out.external_attr = info.external_attr
+        dst.writestr(out, data)
+src.close()
+os.replace(tmp_path, zip_path)
+after = os.path.getsize(zip_path)
+# Guard: pruned really gone, forbidden-zone keepers really stayed.
+names = set(zipfile.ZipFile(zip_path).namelist())
+for name in names:
+    assert pruned_by(name) is None, 'prune failed, still in zip: ' + name
+for keep in ('encodings/__init__.pyc', 'collections/abc.pyc',
+             'importlib/__init__.pyc', 'os.pyc', 'site.pyc', 'codecs.pyc',
+             'smtplib.pyc', 'ftplib.pyc', 'email/__init__.pyc'):
+    assert keep in names, 'prune overreach, keeper missing: ' + keep
+print('stdlib zip repacked: %d -> %d bytes (saved %d), %d entries kept'
+      % (before, after, before - after, len(names)))
+'@
+  Invoke-Checked 'repack stdlib zip (prune list above)' {
+    & $pyexe -B $repackPy (Join-Path $py "python$tag.zip") ($stdlibPrune -join ',')
+  }
 
   # 6. The runtime must import the whole Hub on its own: no host Python on
   #    PATH, a bogus PYTHONPATH, and every sys.path entry inside the payload.
@@ -289,12 +375,14 @@ try {
   #    package/module in site-packages (pyc-only included) and checks a
   #    traceback from a sourceless module still carries file + line.
   $importCheckPy = Join-Path $tmp 'import_check.py'
-  Set-Content -LiteralPath $importCheckPy -Encoding ascii -Value @'
-import importlib, os, sys, traceback
+  $prunedTops = @($stdlibPrune | ForEach-Object { ($_ -replace '/$', '') -replace '\.pyc$', '' })
+  $importCheckSrc = @'
+import importlib, importlib.util, os, sys, traceback
 # The script's own dir (build temp) is not part of the payload.
 sys.path = [p for p in sys.path
             if os.path.abspath(p) != os.path.dirname(os.path.abspath(__file__))]
 import ssl, sqlite3, ctypes  # noqa: F401  (stdlib zip surface)
+import smtplib, ftplib, email  # noqa: F401  (kept on evidence, step 5c)
 import fastapi, uvicorn, pydantic, starlette, httpx, cryptography  # noqa: F401
 import win32api, win32con, win32job, pywintypes  # noqa: F401
 import app.main, octopus.fleet, mcp_server  # noqa: F401
@@ -333,8 +421,22 @@ except Exception:
     assert 'jsonschema' in tb and 'line' in tb, tb
 else:
     raise AssertionError('jsonschema.validate should have raised')
+# Reverse assertions (method B step 2): every pruned stdlib top-level
+# module must be unimportable from the repacked zip.
+for name in '__PRUNED_TOPS__'.split(','):
+    if name:
+        assert importlib.util.find_spec(name) is None, 'still importable: ' + name
+print('stdlib zip pruned tops unimportable:', '__PRUNED_TOPS__')
+# Loaded-stdlib snapshot (method B step 1): what the import check +
+# sweep actually loaded from python312.zip; future prune candidates
+# may only come from outside this set.
+loaded = sorted({m.__name__.split('.')[0] for m in list(sys.modules.values())
+                 if getattr(m, '__file__', None) and '.zip' in m.__file__})
+print('stdlib tops loaded from zip (%d): %s' % (len(loaded), ','.join(loaded)))
 print('embedded Hub + MCP facade imports OK on', sys.version.split()[0])
 '@
+  Set-Content -LiteralPath $importCheckPy -Encoding ascii `
+    -Value ($importCheckSrc.Replace('__PRUNED_TOPS__', ($prunedTops -join ',')))
   $savedPath = $env:PATH
   try {
     $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
