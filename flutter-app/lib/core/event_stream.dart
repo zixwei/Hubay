@@ -344,9 +344,16 @@ class EventStream {
           return;
         }
         if (tenantKey == null || tenantKey.isEmpty) {
+          // Audit: returning killed the loop for good, so adding the
+          // key later never reconnected. Back off and retry instead.
           _lastError = tr('缺少租户密钥');
           _setStatus(EventStreamStatus.disconnected);
-          return;
+          await Future<void>.delayed(backoff);
+          if (backoff < reconnectMax) {
+            backoff = backoff * 2;
+            if (backoff > reconnectMax) backoff = reconnectMax;
+          }
+          continue;
         }
         // F4: 全租户流首连 (含升级重启后) 从持久化游标续传, 不再
         // 裸连丢掉停机期间的事件。键含 hub+租户哈希: 身份变了就换

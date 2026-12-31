@@ -22,7 +22,11 @@ String tr(String zh) {
   if (!isEnglish) return zh;
   final String? en = kEnglishStrings[zh];
   if (en == null) {
-    missingTranslations.add(zh);
+    // Audit: cap the diagnostic set so dynamic strings cannot grow
+    // it without bound over a long session.
+    if (missingTranslations.length < 500) {
+      missingTranslations.add(zh);
+    }
     return zh;
   }
   return en;

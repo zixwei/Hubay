@@ -57,12 +57,8 @@ class TimelineDelivery {
       recipientAgentId: readString(json, 'recipient_agent_id') ?? '',
       level: readString(json, 'level') ?? '',
       status: readString(json, 'status') ?? '',
-      attempts: (json['attempts'] is num)
-          ? (json['attempts'] as num).toInt()
-          : 0,
-      maxAttempts: (json['max_attempts'] is num)
-          ? (json['max_attempts'] as num).toInt()
-          : 0,
+      attempts: readInt(json, 'attempts') ?? 0,
+      maxAttempts: readInt(json, 'max_attempts') ?? 0,
       nextRetryAt: _parseDateTime(json['next_retry_at']),
       ackedAt: _parseDateTime(json['acked_at']),
       terminal: readString(json, 'terminal') ?? '',
