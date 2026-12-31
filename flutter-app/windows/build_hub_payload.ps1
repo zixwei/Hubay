@@ -318,7 +318,11 @@ try {
     'unittest/', 'doctest.pyc',
     # msilib (MSI authoring) + curses (needs _curses, absent on
     # Windows): zero imports anywhere shipped.
-    'msilib/', 'curses/'
+    'msilib/', 'curses/',
+    # xmlrpc + wsgiref: zero imports shipped; the one stdlib
+    # reference is multiprocessing.connection XmlListener/XmlClient
+    # lazy-importing xmlrpc.client (unused listener type).
+    'xmlrpc/', 'wsgiref/'
   )
   $repackPy = Join-Path $tmp 'repack_stdlib_zip.py'
   Set-Content -LiteralPath $repackPy -Encoding ascii -Value @'
