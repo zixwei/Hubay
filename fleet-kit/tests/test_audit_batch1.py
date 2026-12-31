@@ -18,10 +18,14 @@ class TestAuditBatch1(unittest.TestCase):
         seen = []
         barrier = threading.Barrier(2)
 
+        calls = []
+
         def fake(tenant_id, agent_id, body, *, idempotency_key=None):
             with api_adapter._invoke_locks_guard:
                 seen.append(api_adapter._invoke_locks[("t1", "a1")][0])
-            barrier.wait(timeout=5)
+            calls.append(1)
+            if len(calls) == 1:
+                barrier.wait(timeout=5)
             return {"ok": True}
 
         # serialize: second call waits on the same lock object; run
