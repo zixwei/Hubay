@@ -355,6 +355,7 @@ abstract class _ThirdPartyConnectorStoreCore {
     String? stableId,
     List<String> identities,
   });
+  // ignore: unused_element_parameter
   _Cluster _syntheticCluster({
     required ThirdPartyConnectorDef def,
     required String accountId,
@@ -386,6 +387,7 @@ abstract class _ThirdPartyConnectorStoreCore {
     AccountInput input,
     Set<int>? expectedQids,
   );
+  // ignore: unused_element_parameter
   Future<_ExecOutcome> _executeCluster(
     _Cluster cluster, {
     ExplicitAction? explicit,

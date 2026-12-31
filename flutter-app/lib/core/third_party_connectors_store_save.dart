@@ -1,6 +1,7 @@
 part of 'third_party_connectors.dart';
 
 mixin _ThirdPartyStoreSave on _ThirdPartyConnectorStoreCore {
+  @override
   Future<ThirdPartyConnection> _saveAccount(
     ThirdPartyConnectorDef def,
     String key, {
@@ -307,6 +308,7 @@ mixin _ThirdPartyStoreSave on _ThirdPartyConnectorStoreCore {
   }
 
   /// 某条目当前存的密钥 (per-account 槽)。
+  @override
   Future<String?> _storedSecret(
     ThirdPartyConnectorDef def,
     ThirdPartyAccount account,
@@ -401,5 +403,4 @@ mixin _ThirdPartyStoreSave on _ThirdPartyConnectorStoreCore {
     if (target == null) return null;
     return _secrets.read(_accountKeyKey(def.id, target));
   }
-}
 }

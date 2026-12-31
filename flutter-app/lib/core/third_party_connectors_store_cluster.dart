@@ -8,6 +8,7 @@ mixin _ThirdPartyStoreCluster on _ThirdPartyConnectorStoreCore {
   /// 按 R-LEGACY 展开规则展开: 只展开云端独有且本机无同身份
   /// 带密钥者, target=该云 fingerprint, 本机已重连者不展开
   /// (防遗留通配误杀重连, 见 integration_notes 歧义)。
+  @override
   List<_Cluster> _buildClusters({
     required ThirdPartyConnectorDef def,
     required List<({ThirdPartyAccount account, String? key})> locals,
@@ -145,6 +146,7 @@ mixin _ThirdPartyStoreCluster on _ThirdPartyConnectorStoreCore {
   }
 
   /// 三读采集单家: cloud snapshot -> 本机 -> 队列 (N2 顺序)。
+  @override
   Future<({List<_Cluster> clusters, bool cloudOk})> _collectClusters(
     ThirdPartyConnectorDef def, {
     bool forceSnapshot = false,
@@ -169,6 +171,7 @@ mixin _ThirdPartyStoreCluster on _ThirdPartyConnectorStoreCore {
     );
   }
 
+  @override
   _Cluster? _findClusterFor(
     List<_Cluster> clusters, {
     required String accountId,
@@ -195,6 +198,7 @@ mixin _ThirdPartyStoreCluster on _ThirdPartyConnectorStoreCore {
     return null;
   }
 
+  @override
   _Cluster _syntheticCluster({
     required ThirdPartyConnectorDef def,
     required String accountId,
@@ -226,6 +230,7 @@ mixin _ThirdPartyStoreCluster on _ThirdPartyConnectorStoreCore {
 
   /// 执行前本机重查: 重读本机条目 + 队列该身份 raw qid 集
   /// (含快照后新出现的通配 qid)。
+  @override
   Future<LocalRecheck> _localRecheck(_Cluster cluster) async {
     final List<ThirdPartyAccount> accounts =
         await _readAccounts(cluster.def);
@@ -281,6 +286,7 @@ mixin _ThirdPartyStoreCluster on _ThirdPartyConnectorStoreCore {
   }
 
   /// 执行前云端重查: detailTriple 一次读凭据+墓碑对。
+  @override
   Future<CloudRecheck> _cloudRecheck(_Cluster cluster) async {
     final ConnectorCloudSync? cloud = _cloud;
     if (cloud == null) return const CloudRecheck.failed();
@@ -310,6 +316,7 @@ mixin _ThirdPartyStoreCluster on _ThirdPartyConnectorStoreCore {
   /// 否决比对用快照: 墓碑对换成 detail 目标 accountId 自己的对
   /// (簇内多 accountId 时 eff 最大对可能属另一 id, 直比会恒否决;
   /// 见 integration_notes 歧义)。
+  @override
   AccountInput _vetoSnapshot(_Cluster cluster, AccountInput input) {
     final String detailId = cluster.cloud?.accountId ??
         cluster.pairAccountId ??
@@ -328,6 +335,7 @@ mixin _ThirdPartyStoreCluster on _ThirdPartyConnectorStoreCore {
     );
   }
 
+  @override
   Future<bool> _deleteLocalEntry(_Cluster cluster) async {
     final ThirdPartyAccount? local = cluster.localAccount;
     if (local == null) return true;
@@ -350,6 +358,7 @@ mixin _ThirdPartyStoreCluster on _ThirdPartyConnectorStoreCore {
     }
   }
 
+  @override
   Future<bool> _setBaselineEntry(
     _Cluster cluster,
     String fingerprint,
@@ -387,6 +396,7 @@ mixin _ThirdPartyStoreCluster on _ThirdPartyConnectorStoreCore {
   /// 带上下文 (受 canRegisterNewIntent 复核), retainIntentVerbatim
   /// 不动队列, retryNextRoundNoIntent 不登记,
   /// reportPersistenceError 计数日志不吞错 (outcome 标失败)。
+  @override
   Future<void> _applyFallback(
     _Cluster cluster,
     SyncAction action,
@@ -426,6 +436,7 @@ mixin _ThirdPartyStoreCluster on _ThirdPartyConnectorStoreCore {
 
   /// 去重孤儿清理执行: orphanCleanupAction 只删云凭据不写身份
   /// 墓碑, 执行前本机重查, 失败保留计数下一轮重试。
+  @override
   Future<void> _executeOrphanCleanup(
     _Cluster cluster,
     String orphanAccountId,

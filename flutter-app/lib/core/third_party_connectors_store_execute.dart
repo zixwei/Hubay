@@ -6,6 +6,7 @@ mixin _ThirdPartyStoreExecute on _ThirdPartyConnectorStoreCore {
   /// pushVetoDisposition 分格, ClearTombstone 执行前 C2 整对
   /// 比对 + 成功后 clearTombstoneAftermath; 否决标记重跑一轮
   /// (重采快照+队列再裁决该身份, 至多一轮防循环)。
+  @override
   Future<_ExecOutcome> _executeCluster(
     _Cluster cluster, {
     ExplicitAction? explicit,
@@ -415,6 +416,7 @@ mixin _ThirdPartyStoreExecute on _ThirdPartyConnectorStoreCore {
   /// delete 意图, 再三读采集单身份管线轮; cloud 不可达或
   /// _cloud==null 时 cloudOk=false 走 A0 登记 repush
   /// explicitSave observed=null。
+  @override
   Future<_ExecOutcome> _explicitSaveRound(
     ThirdPartyConnectorDef def,
     ThirdPartyAccount account,
@@ -452,6 +454,7 @@ mixin _ThirdPartyStoreExecute on _ThirdPartyConnectorStoreCore {
   /// 断开手势入口: explicit 置位点之一 (断开)。逐身份管线轮
   /// (含云端独有), DeleteLocal 无条件 (A1/A0), 失败 fallback
   /// 登记 delete target=快照 cloud fp。
+  @override
   Future<_ExecOutcome> _explicitDisconnectRound(
     ThirdPartyConnectorDef def, {
     required String accountId,

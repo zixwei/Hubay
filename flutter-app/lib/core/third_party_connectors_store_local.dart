@@ -36,6 +36,7 @@ mixin _ThirdPartyStoreLocal on _ThirdPartyConnectorStoreCore {
 
   // 多账号存储: 索引 JSON + 每账号一把密钥。
 
+  @override
   Future<List<ThirdPartyAccount>> _readAccounts(
     ThirdPartyConnectorDef def,
   ) async {
@@ -86,6 +87,7 @@ mixin _ThirdPartyStoreLocal on _ThirdPartyConnectorStoreCore {
   }
 
 
+  @override
   Future<void> _writeAccounts(
     ThirdPartyConnectorDef def,
     List<ThirdPartyAccount> accounts,
@@ -112,6 +114,7 @@ mixin _ThirdPartyStoreLocal on _ThirdPartyConnectorStoreCore {
     );
   }
 
+  @override
   Future<void> _clearLegacy(ThirdPartyConnectorDef def) async {
     await _secrets.delete(_keyKey(def.id));
     await _secrets.delete(_labelKey(def.id));
@@ -125,6 +128,7 @@ mixin _ThirdPartyStoreLocal on _ThirdPartyConnectorStoreCore {
   /// 或账号列表为空时索引键有内容 (含损坏/非 List/全非 Map),
   /// 或任一 per-account 密钥键还在。枚举失败不挡其余判定。
   /// 清理入口 (clearStoredResidue) 必须凭它可见, 不留不可见孤儿。
+  @override
   Future<bool> _hasStoredResidue(
     ThirdPartyConnectorDef def,
     List<ThirdPartyAccount> accounts,
@@ -156,6 +160,7 @@ mixin _ThirdPartyStoreLocal on _ThirdPartyConnectorStoreCore {
 
   /// 按键名前缀删这家全部 per-account 密钥键: 索引损坏枚举不到
   /// 账号时靠它清孤儿。枚举失败不挡索引/旧键的删除 (best-effort)。
+  @override
   Future<void> _deleteAccountKeysByPrefix(String id) async {
     try {
       final String prefix = _accountKeyPrefix(id);
@@ -170,6 +175,7 @@ mixin _ThirdPartyStoreLocal on _ThirdPartyConnectorStoreCore {
     }
   }
 
+  @override
   Future<ThirdPartyConnection> _connection(
     ThirdPartyConnectorDef def,
   ) async {
@@ -200,6 +206,7 @@ mixin _ThirdPartyStoreLocal on _ThirdPartyConnectorStoreCore {
   /// crosswalk 与模型 API 五家 (openai-api/anthropic-api/grok-api/
   /// perplexity-api/gemini, #475 目录删除) 的存量键: 账号索引、
   /// 每账号密钥与旧单账号键一起删, 不留孤儿密钥。
+  @override
   Future<void> _purgeRemovedConnectors() async {
     for (final String id in <String>[
       'magpie',

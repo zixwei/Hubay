@@ -178,6 +178,7 @@ mixin _ThirdPartyStorePending on _ThirdPartyConnectorStoreCore {
     return run;
   }
 
+  @override
   Future<List<Map<String, Object?>>> _readPendingDeletes() async {
     final String? raw = await _secrets.read(_pendingDeletesKey);
     if (raw == null || raw.trim().isEmpty) return <Map<String, Object?>>[];
@@ -227,6 +228,7 @@ mixin _ThirdPartyStorePending on _ThirdPartyConnectorStoreCore {
   /// retainOrphanForRetry。文件现行无日志设施, 用 debugPrint。
   final Map<String, int> _syncCounters = <String, int>{};
 
+  @override
   void _countSync(String name) {
     final int next = (_syncCounters[name] ?? 0) + 1;
     _syncCounters[name] = next;
@@ -253,6 +255,7 @@ mixin _ThirdPartyStorePending on _ThirdPartyConnectorStoreCore {
   /// 断开胜, 记 supersededByNewIntent), 同上下文已存在不重复堆积,
   /// qid 锁内单调分配 max(队列现存解析值, nowMicros)+1。
   /// 返回新/已有 qid; 复核不过返回 null。
+  @override
   Future<int?> _registerIntentDraft({
     required _Cluster cluster,
     required IntentDraft draft,
@@ -318,6 +321,7 @@ mixin _ThirdPartyStorePending on _ThirdPartyConnectorStoreCore {
 
   /// 意图清除原语 (SetIntent(null) 落盘): 锁内合并写, 只结算快照
   /// qid 集, 期间入队的新条目原样保留 (B-DELETE-R4 语义保留)。
+  @override
   Future<void> _clearIntentQids(String connectorId, Set<int> qids) {
     if (qids.isEmpty) return Future<void>.value();
     return _withPendingQueueLock(() async {
@@ -338,6 +342,7 @@ mixin _ThirdPartyStorePending on _ThirdPartyConnectorStoreCore {
   /// _clearPendingRepushFor): 保存手势清同身份 delete 意图, 断开
   /// 手势清同身份 repush 意图; 通配与 corrupt 不动。kind 为 null
   /// 时清该家全部该 kind 意图 (批量断开)。
+  @override
   Future<void> _supersedeIntents({
     required String connectorId,
     required String kind,
@@ -373,6 +378,7 @@ mixin _ThirdPartyStorePending on _ThirdPartyConnectorStoreCore {
 
   /// 离线批量断开通配意图登记 (遗留形状 {accountId:'*'},
   /// target=null, 恢复后按 R-LEGACY 展开规则展开)。
+  @override
   Future<void> _registerWildcardDelete(String connectorId) {
     return _withPendingQueueLock(() async {
       final List<Map<String, Object?>> queue =
