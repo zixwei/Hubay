@@ -107,6 +107,48 @@ try {
   $bin = Join-Path $site 'bin'
   if (Test-Path -LiteralPath $bin) { Remove-Item -LiteralPath $bin -Recurse -Force }
 
+  # Size slimming, first cut: deterministic redundancy only, nothing the
+  # runtime imports. Evidence (2026-12-31, wheels from requirements.lock):
+  # the repo imports no win32 module at all; mcp's stdio client imports
+  # only win32api/win32con/win32job. PyWin32.chm is the help file,
+  # pythonwin\ is the pywin32 IDE (pywin32.pth listing it is harmless once
+  # gone: site silently skips missing .pth paths), *.lib are link-time
+  # import libraries, *.pyi are type stubs, and the test/demo/sample/
+  # benchmark dirs below are not imported by any shipped code (the only
+  # jsonschema.tests importers are jsonschema\benchmarks, pruned too).
+  # Measured on the locked wheels: 8,044,425 bytes unpacked. The import
+  # check in step 6 and hub_smoke.ps1 in CI prove the payload still runs.
+  # Bigger cuts (win32comext, unused win32 *.pyd, .py/.pyc duplication,
+  # cloudflared) change what could be imported, so they stay a reviewed
+  # list, not a silent deletion here.
+  $prune = @(
+    'PyWin32.chm', 'pythonwin', 'pywin32-312.data',
+    'win32\test', 'win32\Demos', 'win32com\test',
+    'adodbapi\test', 'adodbapi\examples', 'isapi\test', 'isapi\samples',
+    'jsonschema\tests', 'jsonschema\benchmarks', 'referencing\tests',
+    'certifi\tests', 'jsonschema_specifications\tests'
+  )
+  $prunedBytes = 0
+  foreach ($rel in $prune) {
+    $p = Join-Path $site $rel
+    if (Test-Path -LiteralPath $p) {
+      $prunedBytes += (Get-ChildItem -LiteralPath $p -Recurse -File -Force |
+        Measure-Object -Sum Length).Sum
+      Remove-Item -LiteralPath $p -Recurse -Force
+    }
+  }
+  Get-ChildItem -LiteralPath $site -Recurse -Directory -Force |
+    Where-Object { $_.FullName -like '*\win32comext\*\test' } |
+    ForEach-Object {
+      $prunedBytes += (Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force |
+        Measure-Object -Sum Length).Sum
+      Remove-Item -LiteralPath $_.FullName -Recurse -Force
+    }
+  Get-ChildItem -LiteralPath $site -Recurse -File -Force |
+    Where-Object { $_.Extension -in '.lib', '.pyi' } |
+    ForEach-Object { $prunedBytes += $_.Length; Remove-Item -LiteralPath $_.FullName -Force }
+  Write-Host ("Pruned deterministic redundancy: {0:N1} MB unpacked" -f ($prunedBytes / 1MB))
+
   # 4. Hub code (no tests, demo files, databases or caches from a dev checkout).
   $fk = Join-Path $OutDir 'fleet-kit'
   New-Item -ItemType Directory -Path (Join-Path $fk 'scripts') -Force | Out-Null
