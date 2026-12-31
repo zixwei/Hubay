@@ -125,7 +125,9 @@ try {
   # win32com.shell and friends are unavailable in the payload by design.
   # Measured on the locked pywin32 312 wheel, incremental over #643:
   # win32comext 2,732,299 B, win32com+adodbapi+isapi 880,804 B, unused
-  # win32 *.pyd 1,714,688 B (31 files); total 5,327,791 B unpacked, plus
+  # win32 *.pyd 1,698,816 B (30 files; _win32sysloader.pyd stays:
+  # win32\lib\pywintypes.py imports it to locate pywintypes312.dll,
+  # proven by CI import check); total 5,311,919 B unpacked, plus
   # the .pyc compileall no longer emits for the deleted .py files. The
   # import check in step 6 (now incl. win32api/win32con/win32job/
   # pywintypes) and hub_smoke.ps1 in CI prove the payload still runs.
@@ -157,10 +159,11 @@ try {
     $prunedBytes += $groupBytes
     Write-Host ("Pruned {0}: {1:N0} bytes unpacked" -f $group.Key, $groupBytes)
   }
-  # Unused win32 *.pyd, explicit list (keep win32api.pyd + win32job.pyd).
+  # Unused win32 *.pyd, explicit list (keep win32api.pyd + win32job.pyd
+  # + _win32sysloader.pyd, pywintypes.py's DLL locator).
   # A future pywin32 wheel adding a new .pyd keeps it until reviewed here.
   $prunePyd = @(
-    '_win32sysloader.pyd', '_winxptheme.pyd', 'mmapfile.pyd', 'odbc.pyd',
+    '_winxptheme.pyd', 'mmapfile.pyd', 'odbc.pyd',
     'perfmon.pyd', 'servicemanager.pyd', 'timer.pyd', 'win32clipboard.pyd',
     'win32console.pyd', 'win32cred.pyd', 'win32crypt.pyd', 'win32event.pyd',
     'win32evtlog.pyd', 'win32file.pyd', 'win32gui.pyd', 'win32help.pyd',
@@ -192,6 +195,7 @@ try {
     if (Test-Path -LiteralPath (Join-Path $site $gone)) { throw "prune failed: $gone still in payload" }
   }
   foreach ($keep in @('win32\win32api.pyd', 'win32\win32job.pyd',
+                      'win32\_win32sysloader.pyd',
                       'win32\lib\win32con.py', 'win32\lib\pywintypes.py',
                       'pywin32_system32\pywintypes312.dll',
                       'pywin32_system32\pythoncom312.dll')) {
