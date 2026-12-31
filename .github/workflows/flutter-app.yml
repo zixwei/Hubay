@@ -382,8 +382,15 @@ jobs:
                 $violations += "installer-report.json missing/invalid ${name}: field absent or null"
                 continue
               }
-              if (-not ($prop.Value -is [int] -or $prop.Value -is [long])) {
-                $violations += "installer-report.json missing/invalid ${name}: not an integer (got $($prop.Value.GetType().Name) '$($prop.Value)')"
+              # Measure-Object -Sum writes hub_payload/installed as JSON
+              # doubles, so an integral double is the real report shape;
+              # bool/string/fractional values are invalid.
+              if (-not ($prop.Value -is [int] -or $prop.Value -is [long] -or $prop.Value -is [double] -or $prop.Value -is [decimal])) {
+                $violations += "installer-report.json missing/invalid ${name}: not a number (got $($prop.Value.GetType().Name) '$($prop.Value)')"
+                continue
+              }
+              if ([double]$prop.Value -ne [math]::Truncate([double]$prop.Value)) {
+                $violations += "installer-report.json missing/invalid ${name}: not an integer (got $($prop.Value))"
                 continue
               }
               $actual = [long]$prop.Value
@@ -403,7 +410,7 @@ jobs:
             }
           }
           # Self-test: valid baseline passes; every bad variant must throw.
-          $baseline = [pscustomobject]@{ installer_bytes = [long]45839208; hub_payload_bytes = [long]118570685; installed_bytes = [long]155209860 }
+          $baseline = [pscustomobject]@{ installer_bytes = [long]45839208; hub_payload_bytes = [double]118570685; installed_bytes = [double]155209860 }
           Write-Host "size guardrail self-test: baseline (must pass)"
           Assert-SizeGuardrails $baseline
           $variants = [ordered]@{
@@ -412,6 +419,7 @@ jobs:
             'zero installed_bytes'     = [pscustomobject]@{ installer_bytes = [long]45839208; hub_payload_bytes = [long]118570685; installed_bytes = [long]0 }
             'negative installer_bytes' = [pscustomobject]@{ installer_bytes = [long]-1; hub_payload_bytes = [long]118570685; installed_bytes = [long]155209860 }
             'string hub_payload_bytes' = [pscustomobject]@{ installer_bytes = [long]45839208; hub_payload_bytes = '118570685'; installed_bytes = [long]155209860 }
+            'fractional installed_bytes' = [pscustomobject]@{ installer_bytes = [long]45839208; hub_payload_bytes = [long]118570685; installed_bytes = [double]155209860.5 }
             'over-cap installer_bytes' = [pscustomobject]@{ installer_bytes = [long]46800001; hub_payload_bytes = [long]118570685; installed_bytes = [long]155209860 }
           }
           foreach ($label in $variants.Keys) {
