@@ -458,7 +458,12 @@ else:
 # module must be unimportable from the repacked zip.
 for name in '__PRUNED_TOPS__'.split(','):
     if name:
-        assert importlib.util.find_spec(name) is None, 'still importable: ' + name
+        spec = importlib.util.find_spec(name)
+        # __hello__ is a frozen module in CPython 3.12: it stays
+        # importable from the interpreter itself even with the zip
+        # entry gone, which is fine (zero payload bytes).
+        assert spec is None or spec.origin in ('frozen', 'built-in'), \
+            'still importable from payload: ' + name
 print('stdlib zip pruned tops unimportable:', '__PRUNED_TOPS__')
 # Loaded-stdlib snapshot (method B step 1): what the import check +
 # sweep actually loaded from python312.zip; future prune candidates
