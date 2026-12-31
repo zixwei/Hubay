@@ -215,7 +215,7 @@ runway_midjourney_doc (常量/归一化/doc pin/strict json,
 test_size_redundancy_guard 只许降。
 `flutter-app/lib/core/third_party_connectors_store.dart`
 2,835 行按域 move-only 拆 part 文件 (单类方法逐字搬移,
-静态改顶层同名函数, 公开 API 不变): 主文件 436 行
+静态改顶层同名函数, 公开 API 不变): 主文件 434 行
 (模型/身份清洗/core 抽象类跨域声明/门面), store_local
 (本机账号索引/残留, 246 行)、store_pending (待删队列/
 意图登记与 _IntentEntry/_Cluster/_ExecOutcome, 616 行)、

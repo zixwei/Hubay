@@ -355,7 +355,6 @@ abstract class _ThirdPartyConnectorStoreCore {
     String? stableId,
     List<String> identities,
   });
-  // ignore: unused_element_parameter
   _Cluster _syntheticCluster({
     required ThirdPartyConnectorDef def,
     required String accountId,
@@ -365,8 +364,8 @@ abstract class _ThirdPartyConnectorStoreCore {
     ThirdPartyAccount? localAccount,
     String? localKey,
     required bool cloudOk,
-    bool corrupt,
-    Set<int> wildcardQids,
+    bool corrupt, // ignore: unused_element_parameter
+    Set<int> wildcardQids, // ignore: unused_element_parameter
   });
   Future<LocalRecheck> _localRecheck(_Cluster cluster);
   Future<CloudRecheck> _cloudRecheck(_Cluster cluster);
@@ -387,11 +386,10 @@ abstract class _ThirdPartyConnectorStoreCore {
     AccountInput input,
     Set<int>? expectedQids,
   );
-  // ignore: unused_element_parameter
   Future<_ExecOutcome> _executeCluster(
     _Cluster cluster, {
-    ExplicitAction? explicit,
-    bool allowRerun,
+    ExplicitAction? explicit, // ignore: unused_element_parameter
+    bool allowRerun, // ignore: unused_element_parameter
   });
   Future<_ExecOutcome> _explicitSaveRound(
     ThirdPartyConnectorDef def,

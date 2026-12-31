@@ -74,7 +74,7 @@ LINE_CEILINGS = {
     "fleet-kit/tests/runway_midjourney_scan.py": 1958,
     # third_party_connectors_store split: was one 2,835-line
     # file; each piece only shrinks from here.
-    "flutter-app/lib/core/third_party_connectors_store.dart": 436,
+    "flutter-app/lib/core/third_party_connectors_store.dart": 434,
     "flutter-app/lib/core/third_party_connectors_store_local.dart": 246,
     "flutter-app/lib/core/third_party_connectors_store_pending.dart": 616,
     "flutter-app/lib/core/third_party_connectors_store_cluster.dart": 464,
