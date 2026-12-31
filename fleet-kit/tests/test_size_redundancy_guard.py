@@ -27,6 +27,7 @@ LINE_CEILINGS = {
     "flutter-app/lib/main.dart": 1182,
     "flutter-app/lib/core/quota_display.dart": 4548,
     "flutter-app/lib/core/models.dart": 690,
+    "flutter-app/lib/core/l10n_en.dart": 14,
     # test_connectors_batch1_comms split (2026-12-31): was one
     # 7,353-line file; each piece only shrinks from here.
     "fleet-kit/tests/test_connectors_batch1_comms.py": 1209,

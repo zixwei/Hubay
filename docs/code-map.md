@@ -221,6 +221,8 @@ test_size_redundancy_guard 只许降。
   quota_display.dart 拆分时按上表归层, 不把共用逻辑继续堆进页面。
   main.dart / models.dart 已拆 part 文件 (lib/main_*.dart /
   core/models_*.dart), 新代码进对应 part, 不回堆主文件。
+  l10n_en.dart 已拆 part 文件 (core/l10n_en_1..4.dart, 主文件
+  只 spread 合并 _kEnglishStrings1..4), 新译文进对应 part。
 
 ## 3. Logo 回归清单
 
