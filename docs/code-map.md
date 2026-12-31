@@ -195,7 +195,7 @@ test_size_redundancy_guard 只许降。
 按域 move-only 拆 part 文件 (group 块逐字搬移, 测试名/顺序
 不变): 主文件 182 行 (imports/共享假适配器/main 注册),
 third_party_connectors_test_catalog (目录/连接/账号, 1,304 行)、
-third_party_connectors_test_official (官方校验, 1,405 行)、
+third_party_connectors_test_official (官方校验, 1,406 行)、
 third_party_connectors_test_batches (第 5 批/logo, 1,033 行)、
 third_party_connectors_test_matrix (第 3/6 批矩阵, 1,323 行);
 五文件 ceiling 进 test_size_redundancy_guard 只许降。
