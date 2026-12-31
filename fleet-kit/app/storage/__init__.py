@@ -7503,46 +7503,6 @@ def redeem_connect_code(code_hash, agent_key_hash, now_iso, now_dt,
                       "product": self_product}
 
 
-# --- Agent wake channels (app/wake_notify.py) ---
-
-def get_wake_channel(tenant_id, agent_id):
-    with connect() as conn:
-        row = conn.execute(
-            "SELECT * FROM agent_wake_channels "
-            "WHERE tenant_id = ? AND agent_id = ?",
-            (tenant_id, agent_id),
-        ).fetchone()
-    return dict(row) if row else None
-
-
-def upsert_wake_channel(tenant_id, agent_id, *, email, webhook_url,
-                        webhook_secret):
-    with connect() as conn:
-        conn.execute(
-            "INSERT INTO agent_wake_channels (tenant_id, agent_id, email, "
-            "webhook_url, webhook_secret, updated_at) VALUES (?,?,?,?,?,?) "
-            "ON CONFLICT(tenant_id, agent_id) DO UPDATE SET "
-            "email=excluded.email, webhook_url=excluded.webhook_url, "
-            "webhook_secret=excluded.webhook_secret, "
-            "updated_at=excluded.updated_at",
-            (tenant_id, agent_id, email, webhook_url, webhook_secret,
-             now_iso()),
-        )
-        conn.commit()
-    return get_wake_channel(tenant_id, agent_id)
-
-
-def record_wake_result(tenant_id, agent_id, status, error):
-    """Stamp the last delivery outcome; a missing row is a no-op (the
-    channel was cleared while a wake was in flight)."""
-    with connect() as conn:
-        conn.execute(
-            "UPDATE agent_wake_channels SET last_wake_at = ?, "
-            "last_status = ?, last_error = ? "
-            "WHERE tenant_id = ? AND agent_id = ?",
-            (now_iso(), status, error, tenant_id, agent_id),
-        )
-        conn.commit()
 # --- Shared file library (metadata; bytes on disk, see app/shared_files.py) ---
 
 
@@ -8553,4 +8513,12 @@ from app.storage.workflows import (  # noqa: F401,E402
     _conditional_update,
     update_workflow_run,
     update_workflow_step,
+)
+
+
+# --- Agent wake channels (split to storage/wake_channels.py) ---
+from app.storage.wake_channels import (  # noqa: F401,E402
+    get_wake_channel,
+    upsert_wake_channel,
+    record_wake_result,
 )

@@ -105,15 +105,18 @@ blackboard, pwa, home_workbench, remote_mcp。
   _with_participants_batch, 先抽公共模块再搬, 不硬搬。
 
 storage 拆分: `fleet-kit/app/storage/__init__.py`
-只许变小, 现 8,556 行 (基线 9,321), 一域一 PR
+只许变小, 现 8,524 行 (基线 9,321), 一域一 PR
 move-only, 名字在 __init__ 原地重导出保 storage.<name>
 调用方/测试不变, ceiling 同 PR 下调。已拆:
 blackboard_projects (黑板+项目), workflows (
 workflow run/template/step 行层及 WORKFLOW_*_COLUMNS,
 connect/now_iso 懒解析经包取保 monkeypatch 面),
-memories_tail (本 PR: memories/adapters/runners/handoffs/
+memories_tail (memories/adapters/runners/handoffs/
 inbox 尾段逐字搬入 storage/memories_tail.py,
-storage/__init__.py 9,154 -> 8,556 行)。
+storage/__init__.py 9,154 -> 8,556 行),
+wake_channels (本 PR: agent wake channel 行层逐字搬入
+storage/wake_channels.py, connect/now_iso 懒解析经包取
+保 monkeypatch 面, storage/__init__.py 8,556 -> 8,524 行)。
 更早已拆: job_queue, pool, openai_adapter, vendor_adapter。
 
 ## 2. 前端: 共用与页面隔开
