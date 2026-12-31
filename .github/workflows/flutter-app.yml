@@ -363,23 +363,72 @@ jobs:
         # 不许静默放宽。放在报告上传之后: 超限 fail 时报告产物仍在。
         shell: pwsh
         run: |
-          $report = Get-Content -Raw flutter-app/build/installer/installer-report.json | ConvertFrom-Json
-          $caps = [ordered]@{
-            installer_bytes   = [long]46800000
-            hub_payload_bytes = [long]121000000
-            installed_bytes   = [long]158500000
-          }
-          $violations = @()
-          foreach ($name in $caps.Keys) {
-            $actual = [long]$report.$name
-            $cap = $caps[$name]
-            $headroom = $cap - $actual
-            Write-Host ("{0}: actual {1:N0} bytes, cap {2:N0} bytes, headroom {3:N0} bytes ({4:N2}%)" -f $name, $actual, $cap, $headroom, ($headroom * 100.0 / $cap))
-            if ($actual -gt $cap) {
-              $violations += "$name actual $actual bytes exceeds cap $cap bytes by $($actual - $cap) bytes"
+          # Fail-closed (wuse B1 on #648): a missing/null/non-positive field
+          # must throw, never silently cast to 0 and pass. Assert-SizeGuardrails
+          # checks field presence and type before any cast, and the self-test
+          # variants below prove missing/null/zero/negative/over-cap all fail
+          # on every CI run before the real report is asserted.
+          function Assert-SizeGuardrails {
+            param([Parameter(Mandatory)]$Report)
+            $caps = [ordered]@{
+              installer_bytes   = [long]46800000
+              hub_payload_bytes = [long]121000000
+              installed_bytes   = [long]158500000
+            }
+            $violations = @()
+            foreach ($name in $caps.Keys) {
+              $prop = $Report.PSObject.Properties[$name]
+              if ($null -eq $prop -or $null -eq $prop.Value) {
+                $violations += "installer-report.json missing/invalid ${name}: field absent or null"
+                continue
+              }
+              if (-not ($prop.Value -is [int] -or $prop.Value -is [long])) {
+                $violations += "installer-report.json missing/invalid ${name}: not an integer (got $($prop.Value.GetType().Name) '$($prop.Value)')"
+                continue
+              }
+              $actual = [long]$prop.Value
+              if ($actual -le 0) {
+                $violations += "installer-report.json missing/invalid ${name}: value $actual <= 0"
+                continue
+              }
+              $cap = $caps[$name]
+              $headroom = $cap - $actual
+              Write-Host ("{0}: actual {1:N0} bytes, cap {2:N0} bytes, headroom {3:N0} bytes ({4:N2}%)" -f $name, $actual, $cap, $headroom, ($headroom * 100.0 / $cap))
+              if ($actual -gt $cap) {
+                $violations += "$name actual $actual bytes exceeds cap $cap bytes by $($actual - $cap) bytes"
+              }
+            }
+            if ($violations) {
+              throw ("size guardrail failed:`n" + ($violations -join "`n") + "`nIf this growth is intentional, raise the cap in this step in the same PR and justify the delta in the PR body.")
             }
           }
-          if ($violations) {
-            throw ("size guardrail exceeded:`n" + ($violations -join "`n") + "`nIf this growth is intentional, raise the cap in this step in the same PR and justify the delta in the PR body.")
+          # Self-test: valid baseline passes; every bad variant must throw.
+          $baseline = [pscustomobject]@{ installer_bytes = [long]45839208; hub_payload_bytes = [long]118570685; installed_bytes = [long]155209860 }
+          Write-Host "size guardrail self-test: baseline (must pass)"
+          Assert-SizeGuardrails $baseline
+          $variants = [ordered]@{
+            'missing installer_bytes'  = [pscustomobject]@{ hub_payload_bytes = [long]118570685; installed_bytes = [long]155209860 }
+            'null hub_payload_bytes'   = [pscustomobject]@{ installer_bytes = [long]45839208; hub_payload_bytes = $null; installed_bytes = [long]155209860 }
+            'zero installed_bytes'     = [pscustomobject]@{ installer_bytes = [long]45839208; hub_payload_bytes = [long]118570685; installed_bytes = [long]0 }
+            'negative installer_bytes' = [pscustomobject]@{ installer_bytes = [long]-1; hub_payload_bytes = [long]118570685; installed_bytes = [long]155209860 }
+            'string hub_payload_bytes' = [pscustomobject]@{ installer_bytes = [long]45839208; hub_payload_bytes = '118570685'; installed_bytes = [long]155209860 }
+            'over-cap installer_bytes' = [pscustomobject]@{ installer_bytes = [long]46800001; hub_payload_bytes = [long]118570685; installed_bytes = [long]155209860 }
           }
+          foreach ($label in $variants.Keys) {
+            $threw = $false
+            try { Assert-SizeGuardrails $variants[$label] } catch {
+              $threw = $true
+              Write-Host "size guardrail self-test '$label' correctly failed: $(($_.Exception.Message -split "`n")[1])"
+            }
+            if (-not $threw) { throw "size guardrail self-test failed: variant '$label' did not fail (fail-open)" }
+          }
+          $reportPath = 'flutter-app/build/installer/installer-report.json'
+          if (-not (Test-Path $reportPath)) { throw "installer-report.json missing at $reportPath" }
+          try {
+            $report = Get-Content -Raw $reportPath | ConvertFrom-Json -ErrorAction Stop
+          } catch {
+            throw "installer-report.json unparseable: $($_.Exception.Message)"
+          }
+          Write-Host "size guardrails: real installer-report.json"
+          Assert-SizeGuardrails $report
           Write-Host "size guardrails OK"
