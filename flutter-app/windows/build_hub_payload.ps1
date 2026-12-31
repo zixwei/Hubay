@@ -315,7 +315,10 @@ try {
     # unittest + doctest: test frameworks; the only wheel importers
     # of unittest are jsonschema/certifi tests (pruned in #643), and
     # stdlib doctest references are _test() blocks / doctest itself.
-    'unittest/', 'doctest.pyc'
+    'unittest/', 'doctest.pyc',
+    # msilib (MSI authoring) + curses (needs _curses, absent on
+    # Windows): zero imports anywhere shipped.
+    'msilib/', 'curses/'
   )
   $repackPy = Join-Path $tmp 'repack_stdlib_zip.py'
   Set-Content -LiteralPath $repackPy -Encoding ascii -Value @'
