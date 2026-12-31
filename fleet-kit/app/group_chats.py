@@ -516,7 +516,7 @@ _LIST_CACHE_TTL = 1.5
 _list_cache = {}
 _list_cache_gen = {}
 _list_cache_lock = threading.Lock()
-_list_key_locks = {}
+_list_key_locks = {}  # cache_key -> [lock, refcount]
 
 
 def _invalidate_list_cache(tenant_id):
@@ -547,6 +547,10 @@ def _list_cache_hit(cache_key):
         hit = _list_cache.get(cache_key)
         if hit is not None and time.monotonic() - hit[0] < _LIST_CACHE_TTL:
             return copy.deepcopy(hit[1])
+        if hit is not None:
+            # Audit: expired entries lingered until a write invalidated
+            # the tenant; drop on sight so idle viewers leave nothing.
+            del _list_cache[cache_key]
     return None
 
 
@@ -555,8 +559,25 @@ def list_chats(tenant_id, agent_id=None):
     hit = _list_cache_hit(cache_key)
     if hit is not None:
         return hit
+    # Audit: per-key locks accumulated forever. Refcount under the
+    # guard; last user removes the entry (same pattern as api_adapter).
     with _list_cache_lock:
-        key_lock = _list_key_locks.setdefault(cache_key, threading.Lock())
+        entry = _list_key_locks.get(cache_key)
+        if entry is None:
+            entry = [threading.Lock(), 0]
+            _list_key_locks[cache_key] = entry
+        entry[1] += 1
+        key_lock = entry[0]
+    try:
+        return _list_chats_locked(tenant_id, agent_id, cache_key, key_lock)
+    finally:
+        with _list_cache_lock:
+            entry[1] -= 1
+            if entry[1] == 0 and _list_key_locks.get(cache_key) is entry:
+                del _list_key_locks[cache_key]
+
+
+def _list_chats_locked(tenant_id, agent_id, cache_key, key_lock):
     with key_lock:
         while True:
             hit = _list_cache_hit(cache_key)
