@@ -27,6 +27,13 @@ LINE_CEILINGS = {
     "flutter-app/lib/main.dart": 1182,
     "flutter-app/lib/core/quota_display.dart": 4548,
     "flutter-app/lib/core/models.dart": 690,
+    # test_connectors_batch1_comms split (2026-12-31): was one
+    # 7,353-line file; each piece only shrinks from here.
+    "fleet-kit/tests/test_connectors_batch1_comms.py": 1209,
+    "fleet-kit/tests/connectors_batch1_comms_core.py": 1222,
+    "fleet-kit/tests/connectors_batch1_comms_polarity.py": 2730,
+    "fleet-kit/tests/connectors_batch1_comms_validate.py": 625,
+    "fleet-kit/tests/connectors_batch1_comms_corpus.py": 1728,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
