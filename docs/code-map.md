@@ -1,6 +1,6 @@
 # Hubay 代码地图 (后端拆分 / 前端共用隔开 / logo 回归清单)
 
-状态: 2026-12-30 ET 随 auth 拆分 PR 更新。证据等级:
+状态: 2026-12-30 ET 随 oauth 拆分 PR 更新。证据等级:
 Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)。
 与代码不一致时以代码和测试为准, 本图同 PR 更新。
 
@@ -8,7 +8,7 @@ Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)�
 
 `fleet-kit/app/main.py` 只许变小 (ceiling 护栏见
 [main-py-split-inventory.md](main-py-split-inventory.md)):
-本 PR 后 4,710 行 / 85 条 @app 路由 (基线 9,192 / 261)。
+本 PR 后 4,521 行 / 75 条 @app 路由 (基线 9,192 / 261)。
 一前缀一 PR, move-only, 路由快照零漂移, ceiling 同 PR 下调。
 
 已拆到 `fleet-kit/app/routers/` 的小前缀 (照此形继续搬):
@@ -78,9 +78,13 @@ agents ( /agents 24 路由及 Agent*In/Subscription*In 等
 main.py 仍重导出模型与 helper; /bootstrap 留 main.py 用重导出
 的 _with_response_tier; 共享 _get_task_for_tenant 抽到
 app/task_lookup.py, main.py 重导出)。
-auth (本 PR: /auth 12 路由, 浏览器 session 5 + 登录身份 7, 及
+auth (/auth 12 路由, 浏览器 session 5 + 登录身份 7, 及
 _session_response/_mint_session/_LOGIN_HEADERS/_login_* helper,
-main.py 仍重导出 helper)。
+main.py 仍重导出 helper),
+oauth (本 PR: /oauth 10 路由及 OAuthStartIn/OAuthPasteIn/
+OAuthSecretSwitchIn/OAuthSecretRollbackIn 模型、_OAUTH_NO_STORE
+与 _oauth_http/_oauth_audit_hook helper, main.py 仍重导出模型与
+helper; _oauth_refresh_loop 调度留 main.py)。
 更早已拆: adapters, plugins, push_tokens, inbox, dispatch_score,
 audit_s3_* 四件。app 内模块: runners, oauth_mcp, projects,
 blackboard, pwa, home_workbench, remote_mcp。
@@ -96,11 +100,11 @@ blackboard, pwa, home_workbench, remote_mcp。
   全局, bootstrap 依赖 main 内 _with_response_tier /
   _with_participants_batch, 先抽公共模块再搬, 不硬搬。
 
-storage 拆分 (本 PR): `fleet-kit/app/storage/__init__.py`
-只许变小, 本 PR 后 9,154 行 (基线 9,321), 一域一 PR
+storage 拆分: `fleet-kit/app/storage/__init__.py`
+只许变小, 现 9,154 行 (基线 9,321), 一域一 PR
 move-only, 名字在 __init__ 原地重导出保 storage.<name>
 调用方/测试不变, ceiling 同 PR 下调。已拆:
-blackboard_projects (黑板+项目), workflows (本 PR:
+blackboard_projects (黑板+项目), workflows (
 workflow run/template/step 行层及 WORKFLOW_*_COLUMNS,
 connect/now_iso 懒解析经包取保 monkeypatch 面)。
 更早已拆: job_queue, pool, openai_adapter, vendor_adapter。
