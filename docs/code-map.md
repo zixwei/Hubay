@@ -75,6 +75,9 @@ presence 测试 fake clock 改 patch routers.deliveries.time)。
 secrets (本 PR: /secrets 9 路由及 SecretIn/SecretGrantsIn/
 SecretExpiryIn/SecretRenameIn 模型与 _agent_id_list/
 _is_lead_agent helper, main.py 仍重导出模型与 helper)。
+storage 拆分: blackboard_projects (既有); 本 PR approvals
+(approval 行层 26 函数, storage/__init__.py 原地重导出全部名字;
+connect/insert_hub_event 懒解析经包取, 保 monkeypatch 面)。
 更早已拆: adapters, plugins, push_tokens, inbox, dispatch_score,
 audit_s3_* 四件。app 内模块: runners, oauth_mcp, projects,
 blackboard, pwa, home_workbench, remote_mcp。
