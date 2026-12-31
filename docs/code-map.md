@@ -227,6 +227,19 @@ store_cluster (身份聚类/复核, 464 行)、store_execute
 406 行); 七文件 ceiling 进 test_size_redundancy_guard
 只许降 (third_party_connectors.dart ceiling 85->91 仅
 新增 6 条 part 指令)。
+`flutter-app/lib/core/third_party_connectors_verify.dart`
+2,491 行按域 move-only 拆 part 文件 (顶层函数逐字搬移,
+同 library 私有名/公开 API 不变): verify 主段 161 行
+(provider/label 清洗/token 规范), verify_comms_pay
+(通讯/媒体/支付 label 与 data-pay 探针失败, 341 行)、
+verify_collab (Dropbox/稳定 id/协作批, 290 行)、
+verify_cloud (Salesforce/HubSpot/Vercel/Sentry/GCP/Azure/
+AWS, 480 行)、verify_bundle (凭据包/SigV4, 152 行)、
+verify_ai (Runway/ElevenLabs/Replicate/HF/Kling 与身份
+helper, 189 行)、verify_dispatch (verifyThirdPartyKey
+分发/Microsoft Graph, 884 行); 七文件 ceiling 进
+test_size_redundancy_guard 只许降 (third_party_connectors
+.dart ceiling 91->97 仅新增 6 条 part 指令)。
 `fleet-kit/scripts/agent_connect.py` 2,596 行按域 move-only
 拆 part 文件 (打包核查: build_hub_payload 只带 gen_keys.py,
 本脚本是成员侧从仓库取的; 门面 238 行留 docstring/imports/
