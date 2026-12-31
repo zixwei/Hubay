@@ -322,7 +322,11 @@ try {
     # xmlrpc + wsgiref: zero imports shipped; the one stdlib
     # reference is multiprocessing.connection XmlListener/XmlClient
     # lazy-importing xmlrpc.client (unused listener type).
-    'xmlrpc/', 'wsgiref/'
+    'xmlrpc/', 'wsgiref/',
+    # mailbox/imaplib/poplib/nntplib/telnetlib: mail/news/telnet
+    # clients, zero imports shipped. smtplib stays (wake_notify).
+    'mailbox.pyc', 'imaplib.pyc', 'poplib.pyc', 'nntplib.pyc',
+    'telnetlib.pyc'
   )
   $repackPy = Join-Path $tmp 'repack_stdlib_zip.py'
   Set-Content -LiteralPath $repackPy -Encoding ascii -Value @'
