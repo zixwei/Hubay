@@ -336,7 +336,6 @@ from app import artifacts as artifact_service
 from app import sandbox as sandbox_service
 from app import jws as jws_lib
 from app import observability as audit
-from app.observability.denials import DenialLimiter
 from app import registry
 from app import approvals as approvals_service
 from app import mcp_policy
@@ -796,6 +795,9 @@ from app.routers import secrets as _secrets_router
 from app.routers import auth as _auth_router
 from app.routers import oauth as _oauth_router
 from app.routers import group_chats as _group_chats_router
+from app.routers import ops as _ops_router
+from app.denial_flush import _flush_denials, _write_summaries, denial_limiter  # noqa: F401  (shared helper/instance, move-only)
+from app.routers.ops import AUDIT_PAGE_MAX, list_audit, ops_backup, ops_envelope, ops_list_audit, ops_metrics, ops_traffic, ops_verify_audit, verify_audit  # noqa: F401  (constant/handler import surface, move-only)
 from app.routers.oauth import OAuthPasteIn, OAuthSecretRollbackIn, OAuthSecretSwitchIn, OAuthStartIn, _OAUTH_NO_STORE, _oauth_audit_hook, _oauth_http  # noqa: F401  (model/helper import surface, move-only)
 from app.routers.auth import _LOGIN_HEADERS, _login_body, _login_error, _login_owner, _login_session, _mint_session, _session_response  # noqa: F401  (helper import surface, move-only)
 from app.routers.secrets import SecretExpiryIn, SecretGrantsIn, SecretIn, SecretRenameIn, _agent_id_list, _is_lead_agent  # noqa: F401  (model/helper import surface, move-only)
@@ -850,6 +852,7 @@ app.include_router(_secrets_router.router)
 app.include_router(_auth_router.router)
 app.include_router(_oauth_router.router)
 app.include_router(_group_chats_router.router)
+app.include_router(_ops_router.router)
 app.include_router(_search_router.router)
 app.include_router(_tenant_key_router.router)
 app.include_router(_adapters_router.router)
@@ -1313,17 +1316,6 @@ def shutdown():
 # through denial_limiter, so a guessing flood cannot grow the log either.
 AUDITED_DENIALS = {401, 403, 404, 409, 429}
 
-# Flood protection: only the first few denials per source/principal and
-# window get their own entry; the rest are counted into summaries. See
-# app/observability/denials.py for the bound.
-denial_limiter = DenialLimiter(
-    window_seconds=config.DENIAL_WINDOW_SECONDS,
-    per_source=config.DENIAL_PER_SOURCE,
-    per_principal=config.DENIAL_PER_PRINCIPAL,
-    max_sources=config.DENIAL_MAX_SOURCES,
-    max_individual=config.DENIAL_MAX_INDIVIDUAL,
-)
-
 # Path and reason are partly caller-controlled (path parameters); keep the
 # individual entries bounded in size.
 MAX_LOGGED_TEXT = 256
@@ -1351,18 +1343,6 @@ def _source(request: Request) -> str:
     # client; X-Forwarded-For is not trusted (spoofable). The bound holds
     # either way, only the per-source detail gets coarser.
     return request.client.host if request.client else "unknown"
-
-
-def _write_summaries(summaries: list) -> None:
-    for s in summaries:
-        audit.record(s["actor"], "request.denied.summary", s["target"], s["detail"])
-
-
-def _flush_denials(force: bool = False) -> None:
-    try:
-        _write_summaries(denial_limiter.flush(force=force))
-    except Exception:
-        logger.exception("failed to write denial summaries")
 
 
 def _record_denial(request: Request, exc: HTTPException) -> None:
@@ -4721,155 +4701,6 @@ def a2a_push_notification(
         ),
     )
     return {"accepted": True}
-
-
-AUDIT_PAGE_MAX = 1000
-
-
-@app.get("/audit")
-def list_audit(
-    limit: int = Query(100, ge=1, le=AUDIT_PAGE_MAX),
-    auth=Depends(require_api_key),
-):
-    # T08: audit entries are scoped to the caller's tenant (actor is the
-    # tenant id). The chain itself is still verified whole in /audit/verify.
-    _flush_denials()  # summaries of closed denial windows show up right away
-    # Project-material membership boundary applies to audit too: a
-    # non-member agent must not learn a hidden material's id/name/size
-    # -- or, via short limit windows and seq gaps, the count/timing of
-    # hidden file.* events. The storage query filters before LIMIT
-    # and strips chain fields for agent keys; the tenant key still
-    # sees the whole log with the chain.
-    return audit.list_audit(limit, actor=auth["tenant_id"],
-                            agent_id=auth.get("agent_id"))
-
-
-@app.get("/audit/verify")
-def verify_audit(auth=Depends(require_tenant_auth)):
-    """Tenant admin view: is the (platform-wide) audit chain intact?
-
-    Only {"ok": bool}. The chain spans every tenant, so counts, sequence
-    numbers and hashes would reveal other tenants' activity volume; they are
-    on the operator endpoint. Agent keys get 403: each call scans the whole
-    log, which an agent must not be able to trigger at will.
-    """
-    _flush_denials()
-    return {"ok": audit.verify_chain()["ok"]}
-
-
-@app.get("/ops/audit/verify")
-def ops_verify_audit(
-    after_seq: int = Query(0, ge=0),
-    anchor_hash: str | None = None,
-    auth=Depends(require_operator_auth),
-):
-    """Operator view: full result (checked, head_seq, head_hash or
-    broken_at_seq). Whole chain by default; for an incremental check pass
-    after_seq plus the head_hash kept from an earlier run (never read back
-    from the log). Keep checkpoints where the Hub cannot write."""
-    _flush_denials()
-    try:
-        return audit.verify_chain(after_seq=after_seq, anchor_hash=anchor_hash)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@app.get("/ops/envelope")
-def ops_envelope(auth=Depends(require_operator_auth)):
-    """#w7fptq B4: envelope counters (dead-letter, unknown
-    field/version/event_type, payload soft-cap size buckets for
-    stock p99 measurement), operator only."""
-    from app.messaging.envelope_schema import counters_snapshot
-    return counters_snapshot()
-
-
-@app.get("/ops/metrics")
-def ops_metrics(format: str = Query("prometheus"),
-                auth=Depends(require_operator_auth)):
-    """#yahj8m O1: operator metrics, dual format (wuse PASS).
-    Label whitelist enforced in registry; no tenant/agent/task
-    labels. Rendering reads process memory only, no DB query."""
-    metrics_service.sync_envelope_counters()
-    if format == "json":
-        snap = metrics_service.REGISTRY.snapshot()
-        snap["checks"] = metrics_service.PROBES.snapshot()
-        return snap
-    if format != "prometheus":
-        raise HTTPException(status_code=400,
-                            detail="format=prometheus|json")
-    return PlainTextResponse(
-        metrics_service.REGISTRY.render_prometheus(),
-        media_type="text/plain; version=0.0.4")
-
-
-@app.post("/ops/backup")
-def ops_backup(auth=Depends(require_operator_auth)):
-    """Operator-only consistent SQLite backup (2026-12-27 backend
-    audit fix: backup.py existed with no callable entry).
-
-    Uses the SQLite online backup API via app.backup.create_backup
-    (never a bare copy of the live WAL file), then verifies sha256
-    + integrity + FK + audit chain before reporting success. The
-    destination is server-configured (AI_FLEET_BACKUP_DIR or
-    backups/ beside the DB); callers cannot supply a path, and the
-    response carries metadata only, no filesystem path. Restore is
-    deliberately not an endpoint: no automatic overwrite of the
-    live database."""
-    from pathlib import Path as _Path
-
-    from app import backup as backup_service
-
-    src = _Path(config.DATABASE_PATH)
-    dest_dir = _Path(config.BACKUP_DIR) if config.BACKUP_DIR \
-        else src.parent / "backups"
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    dest = dest_dir / f"hubay-backup-{stamp}.db"
-    try:
-        manifest = backup_service.create_backup(src, dest)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"backup failed: {exc.__class__.__name__}") from exc
-    audit.record("sys:operator", "ops.backup", dest.name, {
-        "sha256": manifest["sha256"],
-        "tables": len(manifest["tables"]),
-        "rows": sum(manifest["counts"].values()),
-    })
-    return {
-        "ok": True,
-        "name": dest.name,
-        "created_at": manifest["created_at"],
-        "sha256": manifest["sha256"],
-        "integrity": manifest["integrity"],
-        "fk": manifest["fk"],
-        "audit_verify_ok": bool(
-            (manifest.get("audit_verify") or {}).get("ok")),
-        "tables": len(manifest["tables"]),
-        "rows": sum(manifest["counts"].values()),
-        "schema_version": manifest["schema_version"],
-    }
-
-
-@app.get("/ops/traffic")
-def ops_traffic(auth=Depends(require_operator_auth)):
-    """#jty691 D7/M6: per-route polling traffic counters (operator).
-    Counting window = process uptime; restart resets. Removal gate
-    for the temporary 64KB/s cap is in docs/06-realtime-and-limits.md.
-    """
-    return traffic_service.COUNTERS.snapshot()
-
-
-@app.get("/ops/audit")
-def ops_list_audit(
-    limit: int = Query(100, ge=1, le=AUDIT_PAGE_MAX),
-    actor: str | None = None,
-    auth=Depends(require_operator_auth),
-):
-    """Operator view of the audit log across tenants, newest first. Optional
-    actor filter, e.g. sys:unauthenticated for refused unauthenticated
-    requests, which no tenant can read."""
-    _flush_denials()
-    return audit.list_audit(limit, actor=actor)
 
 
 # --- P0 fleet coordination (octopus.fleet, wired in app/fleet.py) ---

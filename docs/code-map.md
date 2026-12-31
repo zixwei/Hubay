@@ -1,6 +1,6 @@
 # Hubay 代码地图 (后端拆分 / 前端共用隔开 / logo 回归清单)
 
-状态: 2026-12-30 ET 随 memories 拆分 PR 更新。证据等级:
+状态: 2026-12-30 ET 随 ops+audit 拆分 PR 更新。证据等级:
 Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)。
 与代码不一致时以代码和测试为准, 本图同 PR 更新。
 
@@ -8,7 +8,7 @@ Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)�
 
 `fleet-kit/app/main.py` 只许变小 (ceiling 护栏见
 [main-py-split-inventory.md](main-py-split-inventory.md)):
-本 PR 后 5,554 行 / 104 条 @app 路由 (基线 9,192 / 261)。
+本 PR 后 5,385 行 / 96 条 @app 路由 (基线 9,192 / 261)。
 一前缀一 PR, move-only, 路由快照零漂移, ceiling 同 PR 下调。
 
 已拆到 `fleet-kit/app/routers/` 的小前缀 (照此形继续搬):
@@ -63,10 +63,14 @@ _LOGIN_HEADERS, main.py 仍重导出 helper),
 oauth (/oauth 10 路由及 OAuth*In 模型与
 _oauth_http/_oauth_audit_hook helper, main.py 仍重导出
 模型与 helper, refresh loop 继续用 _oauth_audit_hook),
-group_chats (本 PR: /group-chats 34 路由及 Group*In/Room*In
+group_chats (/group-chats 34 路由及 Group*In/Room*In
 模型与 _group_call 等 helper, main.py 仍重导出模型与
 _group_call; 共享 _rest_burn 抽到 app/rest_burn.py,
-main.py 重导出)。
+main.py 重导出),
+ops (本 PR: /audit 2 路由 + /ops 6 路由及 AUDIT_PAGE_MAX,
+main.py 仍重导出常量与 handler; 共享 _flush_denials 连同
+denial_limiter/_write_summaries 抽到 app/denial_flush.py,
+main.py 重导出, 同一 limiter 实例)。
 更早已拆: adapters, plugins, push_tokens, inbox, dispatch_score,
 audit_s3_* 四件。app 内模块: runners, oauth_mcp, projects,
 blackboard, pwa, home_workbench, remote_mcp。
