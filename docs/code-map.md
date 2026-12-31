@@ -70,6 +70,10 @@ main.py 重导出, 同一共享对象),
 deliveries (本 PR: /deliveries 9 路由及 ReplyStateIn 模型与
 _watch_batch helper, main.py 仍重导出模型/helper/watch_deliveries;
 presence 测试 fake clock 改 patch routers.deliveries.time)。
+storage 拆分: blackboard_projects (既有); 本 PR subscriptions
+(subscription admission 行层 20 函数 + SUBSCRIPTION_FLIPPABLE_FROM,
+storage/__init__.py 原地重导出全部名字; connect/insert_hub_event/
+_revoke_unused_connect_codes 懒解析经包取, 保 monkeypatch 面)。
 更早已拆: adapters, plugins, push_tokens, inbox, dispatch_score,
 audit_s3_* 四件。app 内模块: runners, oauth_mcp, projects,
 blackboard, pwa, home_workbench, remote_mcp。
