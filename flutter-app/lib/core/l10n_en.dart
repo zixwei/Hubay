@@ -1987,6 +1987,7 @@ const Map<String, String> kEnglishStrings = <String, String>{
   '已复制完整指令包, 发给它就行': 'Full instruction pack copied; just send it over',
   '复制完整指令包': 'Copy full instruction pack',
   '只复制连接码': 'Copy connect code only',
+  '已复制连接码': 'Connect code copied',
   '已确认连上: {0} 已在线, 可以关掉这个窗口了。': 'Confirmed connected: {0} is online; you can close this window.',
   '等了 60 分钟还没连上, 连接码已过期。重新生成一个再发给它。': 'Still not connected after 60 minutes; the connect code has expired. Generate a new one and send it again.',
   '等它连上…它 redeem 后这里会自动确认, 不用你去列表里找。': 'Waiting for it to connect... this confirms automatically after it redeems; no need to look for it in the list.',

@@ -1,5 +1,44 @@
 part of 'agents_page.dart';
 
+/// 连接弹窗里的复制按钮: 复制后统一给 SnackBar 反馈, 让用户确认复制成功。
+/// label/copyText/feedback 由调用方先 tr() 好再传进来。
+class ConnectCopyButton extends StatelessWidget {
+  const ConnectCopyButton({
+    super.key,
+    required this.label,
+    required this.copyText,
+    required this.feedback,
+    this.filled = false,
+  });
+
+  final String label;
+  final String copyText;
+  final String feedback;
+  final bool filled;
+
+  Future<void> _copy(BuildContext context) async {
+    await Clipboard.setData(ClipboardData(text: copyText));
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(feedback)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (filled) {
+      return FilledButton(
+        onPressed: () => _copy(context),
+        child: Text(label),
+      );
+    }
+    return OutlinedButton(
+      onPressed: () => _copy(context),
+      child: Text(label),
+    );
+  }
+}
+
 class _EditMemberDialog extends ConsumerStatefulWidget {
   const _EditMemberDialog({required this.agent, required this.initialRole});
 
@@ -585,23 +624,16 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
                               spacing: AppSpacing.sm,
                               runSpacing: AppSpacing.xs,
                               children: <Widget>[
-                                FilledButton(
-                                  onPressed: () async {
-                                    await Clipboard.setData(
-                                        ClipboardData(text: instructionPack));
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(SnackBar(
-                                              content:
-                                                  Text(tr('已复制完整指令包, 发给它就行'))));
-                                    }
-                                  },
-                                  child: Text(tr('复制完整指令包')),
+                                ConnectCopyButton(
+                                  filled: true,
+                                  label: tr('复制完整指令包'),
+                                  copyText: instructionPack,
+                                  feedback: tr('已复制完整指令包, 发给它就行'),
                                 ),
-                                OutlinedButton(
-                                  onPressed: () => Clipboard.setData(
-                                      ClipboardData(text: _connectString!)),
-                                  child: Text(tr('只复制连接码')),
+                                ConnectCopyButton(
+                                  label: tr('只复制连接码'),
+                                  copyText: _connectString!,
+                                  feedback: tr('已复制连接码'),
                                 ),
                               ],
                             ),
@@ -619,10 +651,10 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
                                       : null),
                             ),
                           ] else
-                            OutlinedButton(
-                              onPressed: () => Clipboard.setData(
-                                  ClipboardData(text: _connectString!)),
-                              child: Text(tr('复制连接码')),
+                            ConnectCopyButton(
+                              label: tr('复制连接码'),
+                              copyText: _connectString!,
+                              feedback: tr('已复制连接码'),
                             ),
                           if (widget.nativeProduct != null) ...<Widget>[
                             const SizedBox(height: AppSpacing.xs),
