@@ -36,6 +36,17 @@ LINE_CEILINGS = {
     "flutter-app/lib/pages/agents_page_state_bars.dart": 229,
     "flutter-app/lib/pages/agents_page_state_contacts.dart": 462,
     "flutter-app/lib/main.dart": 1182,
+    # fleet_board_pane split (2026-12-31): was one 2,270-line
+    # file; facade+core in main, domain mixins/cards in parts,
+    # only shrink.
+    "flutter-app/lib/widgets/fleet_board_pane.dart": 350,
+    "flutter-app/lib/widgets/fleet_board_pane_state_toolbar.dart": 259,
+    "flutter-app/lib/widgets/fleet_board_pane_state_actions.dart": 369,
+    "flutter-app/lib/widgets/fleet_board_pane_state_status.dart": 270,
+    "flutter-app/lib/widgets/fleet_board_pane_state_columns.dart": 260,
+    "flutter-app/lib/widgets/fleet_board_pane_card.dart": 295,
+    "flutter-app/lib/widgets/fleet_board_pane_template_question.dart": 218,
+    "flutter-app/lib/widgets/fleet_board_pane_acks.dart": 322,
     # quota_display split (2026-12-31): was one 4,548-line file;
     # each piece only shrinks from here.
     "flutter-app/lib/core/quota_display.dart": 334,
