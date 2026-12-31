@@ -384,7 +384,7 @@ const Map<String, String> _kEnglishStrings3 = <String, String>{
   '请把你自己连到我的 Hubay。': 'Please connect yourself to my Hubay.',
   '请把你自己连到我的 Hubay, 你在 Hubay 里的名字是 {0}。': 'Please connect yourself to my Hubay; your name in Hubay is {0}.',
   '脚本来源: 仓库 zixwei/Hubay 的 fleet-kit/scripts/agent_connect.py': 'Script source: fleet-kit/scripts/agent_connect.py in the zixwei/Hubay repo',
-  ' (纯标准库; 本机没有就从 GitHub 下载这一个文件, ': ' (pure standard library; if you do not have it locally, download just this one file from GitHub, ',
+  ' (纯标准库; 本机没有就从 GitHub 下载 agent_connect.py 及同目录 agent_connect_*.py 分段文件到同一目录, ': ' (pure standard library; if you do not have it locally, download agent_connect.py and the agent_connect_*.py part files beside it from GitHub into one directory, ',
   '不要用别的来源的脚本)。': 'do not use a script from any other source).',
   '执行: ': 'Run: ',
   'redeem 时自己带上 --name 写主人给你的名字、--product 写你的产品名 (自报)。': 'On redeem, pass --name with the name your owner gave you and --product with your product name (self-reported).',

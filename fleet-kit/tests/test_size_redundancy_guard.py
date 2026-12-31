@@ -96,6 +96,19 @@ LINE_CEILINGS = {
     "flutter-app/lib/pages/group_chat_pane_view.dart": 921,
     "flutter-app/lib/pages/group_chat_pane_entry.dart": 439,
     "flutter-app/lib/pages/group_chat_pane_actions.dart": 119,
+    # agent_connect split (2026-12-31): was one 2,596-line
+    # member-side script; facade execs part files into its
+    # namespace (shared globals/monkeypatch/entry path kept),
+    # each piece only shrinks from here.
+    "fleet-kit/scripts/agent_connect.py": 238,
+    "fleet-kit/scripts/agent_connect_core.py": 314,
+    "fleet-kit/scripts/agent_connect_redeem.py": 145,
+    "fleet-kit/scripts/agent_connect_tasks.py": 323,
+    "fleet-kit/scripts/agent_connect_watch.py": 464,
+    "fleet-kit/scripts/agent_connect_files.py": 315,
+    "fleet-kit/scripts/agent_connect_memory.py": 123,
+    "fleet-kit/scripts/agent_connect_skills.py": 365,
+    "fleet-kit/scripts/agent_connect_cli.py": 362,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
