@@ -21,7 +21,8 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 
 # 2026-12-30 actuals; lower in split PRs, never raise.
 LINE_CEILINGS = {
-    "fleet-kit/app/storage/__init__.py": 2370,
+    "fleet-kit/app/storage/__init__.py": 1783,
+    "fleet-kit/app/storage/schema.py": 627,
     "flutter-app/lib/core/third_party_connectors.dart": 97,  # +6 store +6 verify part directives
     # agents_page split (2026-12-31): was one 2,614-line file;
     # facade+core in main, domain mixins in parts, only shrink.

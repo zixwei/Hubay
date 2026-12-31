@@ -114,7 +114,7 @@ blackboard, pwa, home_workbench, remote_mcp。
   单例先抽 app/cards_runtime.py 单一源再搬, 不硬搬。
 
 storage 拆分: `fleet-kit/app/storage/__init__.py`
-只许变小, 现 2,370 行 (基线 9,321), move-only 多刀合并一 PR
+只许变小, 现 1,783 行 (基线 9,321), move-only 多刀合并一 PR
 move-only, 名字在 __init__ 原地重导出保 storage.<name>
 调用方/测试不变, ceiling 同 PR 下调。已拆:
 blackboard_projects (黑板+项目), workflows (
@@ -165,7 +165,7 @@ storage/agents_capabilities.py / task_core.py / messages.py /
 global_search.py, __init__ 原地重导出全部名字, 外部名
 connect/insert_hub_event/now_iso 等懒解析经包取保 monkeypatch 面,
 insert_task 内部 body 写经包懒解析保 _insert_message_row patch 面;
-storage/__init__.py 3,909 -> 2,370 行)。
+storage/__init__.py 3,909 -> 2,370 行)。schema (init_db 627 行逐字搬入 storage/schema.py, __init__ 2,370 -> 1,783 行)。
 更早已拆: job_queue, pool, openai_adapter, vendor_adapter。
 
 plugins 拆分: `fleet-kit/app/plugins.py` 3,029 行按域
