@@ -311,7 +311,11 @@ try {
     # pydoc + pydoc_data: interactive help only; the one stdlib
     # reference is _sitebuiltins.help() lazy-importing pydoc, so
     # help() in a REPL is the only casualty (Hub is not interactive).
-    'pydoc.pyc', 'pydoc_data/'
+    'pydoc.pyc', 'pydoc_data/',
+    # unittest + doctest: test frameworks; the only wheel importers
+    # of unittest are jsonschema/certifi tests (pruned in #643), and
+    # stdlib doctest references are _test() blocks / doctest itself.
+    'unittest/', 'doctest.pyc'
   )
   $repackPy = Join-Path $tmp 'repack_stdlib_zip.py'
   Set-Content -LiteralPath $repackPy -Encoding ascii -Value @'
