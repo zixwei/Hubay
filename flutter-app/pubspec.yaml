@@ -52,6 +52,7 @@ flutter:
     - assets/vendor/logo-codex.png
     - assets/vendor/logo-grok.png
     - assets/vendor/logo-grok-bot.png
+    - assets/vendor/logo-aws-quick.png
     - assets/vendor/logo-cue.png
     - assets/vendor/logo-antigravity.png
     - assets/vendor/logo-manus.png

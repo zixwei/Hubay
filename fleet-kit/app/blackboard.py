@@ -611,7 +611,6 @@ class BlackboardPostIn(BaseModel):
     project_id: str | None = None
     notify_mentioned: bool = True
     client_idempotency_key: str | None = None
-    approval_id: str | None = None
 
 
 class BlackboardPinIn(BaseModel):

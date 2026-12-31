@@ -8,7 +8,7 @@ void main() {
   test('可连接 agent 目录: 按厂商列出, 指引与形态齐全', () {
     expect(
       connectableAgentCatalog.map((ConnectableAgentDef d) => d.id),
-      <String>['gemini', 'antigravity', 'manus', 'cue', 'grok', 'grok-bot', 'cursor', 'perplexity', 'deepseek-harness', 'claude', 'chatgpt', 'codex', 'muse'],
+      <String>['gemini', 'antigravity', 'manus', 'cue', 'grok', 'grok-bot', 'cursor', 'perplexity', 'deepseek-harness', 'claude', 'chatgpt', 'codex', 'aws-quick', 'muse'],
     );
     for (final ConnectableAgentDef def in connectableAgentCatalog) {
       expect(def.name, isNotEmpty, reason: def.id);
@@ -201,13 +201,13 @@ void main() {
     }
   });
 
-  test('本体五家 nativeOnly, 无握手不算已连接', () {
+  test('本体六家 nativeOnly, 无握手不算已连接', () {
     expect(
       connectableAgentCatalog
           .where((ConnectableAgentDef d) => d.nativeOnly)
           .map((ConnectableAgentDef d) => d.id)
           .toSet(),
-      <String>{'grok', 'grok-bot', 'cursor', 'chatgpt', 'codex'},
+      <String>{'grok', 'grok-bot', 'cursor', 'chatgpt', 'codex', 'aws-quick'},
     );
     for (final ConnectableAgentDef def in connectableAgentCatalog) {
       if (!def.nativeOnly) continue;

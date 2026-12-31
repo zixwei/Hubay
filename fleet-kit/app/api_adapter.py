@@ -635,7 +635,7 @@ def _fail_run(tenant_id, run, agent_id, task_id, error):
     return _public_run(updated)
 
 
-_invoke_locks = {}
+_invoke_locks = {}  # (tenant, agent) -> [lock, refcount]
 _invoke_locks_guard = threading.Lock()
 
 
@@ -742,12 +742,26 @@ def invoke(tenant_id, agent_id, body, *, idempotency_key=None):
     record are one critical section. Durable job handlers may pass their
     stable job id so a retry can reuse an existing run instead of calling
     the provider again after an already completed side effect."""
+    # Audit: the lock dict grew per (tenant, agent) forever. Refcount
+    # under the guard; the last user removes the entry, so idle agents
+    # leave nothing behind and concurrent users keep the same lock.
+    key = (tenant_id, agent_id)
     with _invoke_locks_guard:
-        lock = _invoke_locks.setdefault(
-            (tenant_id, agent_id), threading.Lock())
-    with lock:
-        return _invoke_locked(
-            tenant_id, agent_id, body, idempotency_key=idempotency_key)
+        entry = _invoke_locks.get(key)
+        if entry is None:
+            entry = [threading.Lock(), 0]
+            _invoke_locks[key] = entry
+        entry[1] += 1
+        lock = entry[0]
+    try:
+        with lock:
+            return _invoke_locked(
+                tenant_id, agent_id, body, idempotency_key=idempotency_key)
+    finally:
+        with _invoke_locks_guard:
+            entry[1] -= 1
+            if entry[1] == 0 and _invoke_locks.get(key) is entry:
+                del _invoke_locks[key]
 
 
 def _invoke_locked(tenant_id, agent_id, body, *, idempotency_key=None):
