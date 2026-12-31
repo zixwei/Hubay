@@ -331,7 +331,12 @@ try {
     # (deprecated CGI): zero imports shipped; aifc/wave are only
     # referenced by sndhdr, pruned in the same group.
     'aifc.pyc', 'sunau.pyc', 'wave.pyc', 'sndhdr.pyc', 'chunk.pyc',
-    'cgi.pyc', 'cgitb.pyc'
+    'cgi.pyc', 'cgitb.pyc',
+    # profile/cProfile/pstats/trace/tabnanny/modulefinder:
+    # profiling and dev tools, zero imports shipped; pstats is only
+    # referenced by profile/cProfile, pruned in the same group.
+    'profile.pyc', 'cProfile.pyc', 'pstats.pyc', 'trace.pyc',
+    'tabnanny.pyc', 'modulefinder.pyc'
   )
   $repackPy = Join-Path $tmp 'repack_stdlib_zip.py'
   Set-Content -LiteralPath $repackPy -Encoding ascii -Value @'
