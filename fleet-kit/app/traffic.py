@@ -227,7 +227,10 @@ class TrafficCounters:
                     target["gzip_accepted"] += 1
                 target["identity_bytes"] += identity_bytes
                 target["wire_bytes_estimate"] += wire_bytes
-            row[f"status_{min(status // 100, 5)}xx"] += 1
+            # Audit: 1xx (or a bogus <100) status had no bucket and
+            # raised KeyError inside the counter; clamp into 2xx-5xx.
+            bucket = min(max(status // 100, 2), 5)
+            row[f"status_{bucket}xx"] += 1
             if if_none_match_present:
                 # Zero-304 diagnosis: distinguishes "client never
                 # sent If-None-Match" (present stays flat while
