@@ -1,6 +1,6 @@
 # Hubay 代码地图 (后端拆分 / 前端共用隔开 / logo 回归清单)
 
-状态: 2026-12-31 ET 随 agents/task/messages/search storage 多域合并拆分 PR 更新。证据等级:
+状态: 2026-12-31 ET 随 main.py 剩余前缀合并 PR 更新。证据等级:
 Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)。
 与代码不一致时以代码和测试为准, 本图同 PR 更新。
 
@@ -8,8 +8,8 @@ Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)�
 
 `fleet-kit/app/main.py` 只许变小 (ceiling 护栏见
 [main-py-split-inventory.md](main-py-split-inventory.md)):
-本 PR 后 3,845 行 / 41 条 @app 路由 (基线 9,192 / 261)。
-一前缀一 PR, move-only, 路由快照零漂移, ceiling 同 PR 下调。
+本 PR 后 1,508 行 / 0 条 @app 路由 (基线 9,192 / 261)。
+move-only, 路由快照零漂移, ceiling 同 PR 下调。
 
 已拆到 `fleet-kit/app/routers/` 的小前缀 (照此形继续搬):
 csp_report, needs_you, admin, entitlement, search,
@@ -88,7 +88,17 @@ helper; _oauth_refresh_loop 调度留 main.py),
 group_chats (/group-chats 34 路由及 Group*/Room*In
 模型、GROUP_KEY_PATTERN 与 _group_*/_stored_task_body/
 _collab_wake helper, main.py 仍重导出模型/pattern/helper;
-_rest_burn 已在 fleet 刀抽到 app/rest_burn.py)。
+_rest_burn 已在 fleet 刀抽到 app/rest_burn.py),
+health (GET /health + GET /bootstrap 2 路由; _CARDS_HEALTH
+单例抽到 app/cards_runtime.py 单一源, main.py 导入同一对象),
+tasks (/tasks 32 路由 + 3 条 /fleet/tasks/{id}/ledger|timeline|
+audit-page 读别名及 Task*/MessageIn 等模型与
+_rest_confirm/_participant_*/_timeline_*/_advance_workflow
+等 helper, main.py 仍重导出模型与 helper; _CARDS_CONFIRM
+同抽 app/cards_runtime.py),
+a2a (/a2a 4 路由, TaskIn/create_task/_is_task_participant
+取自 routers.tasks)。main.py @app 路由清零, 只剩 app 组装/
+中间件/startup/异常处理。
 更早已拆: adapters, plugins, push_tokens, inbox, dispatch_score,
 audit_s3_* 四件。app 内模块: runners, oauth_mcp, projects,
 blackboard, pwa, home_workbench, remote_mcp。
@@ -100,9 +110,8 @@ blackboard, pwa, home_workbench, remote_mcp。
   observability as audit), 保住既有 monkeypatch 面。
 - 路由快照 `fleet-kit/tests/main_route_inventory.json` 不改
   (零漂移); ceiling 降到新实际值, 永不调高。
-- health / bootstrap 暂不搬: health 依赖 main 内 _CARDS_HEALTH
-  全局, bootstrap 依赖 main 内 _with_response_tier /
-  _with_participants_batch, 先抽公共模块再搬, 不硬搬。
+- health / bootstrap 已随 tasks/a2a 合并 PR 搬完: _CARDS_*
+  单例先抽 app/cards_runtime.py 单一源再搬, 不硬搬。
 
 storage 拆分: `fleet-kit/app/storage/__init__.py`
 只许变小, 现 2,370 行 (基线 9,321), move-only 多刀合并一 PR
@@ -149,7 +158,7 @@ nexus proof/disconnect/cancel/revoke/redeem 行层) 合并
 storage/__init__.py 6,760 -> 3,909 行。shared_memory/
 api_adapter_rows/runners_handoff (#625/#626/#627) 已由
 memories_tail (#612) 覆盖, 不重复搬。
-agents_capabilities + task_core + messages + global_search (本 PR:
+agents_capabilities + task_core + messages + global_search (#639 合并:
 agent/capabilities 行层 296 行 + task core/heartbeat 行层 902 行 +
 task message/receipt 行层 269 行 + global search 行层 140 行逐字搬入
 storage/agents_capabilities.py / task_core.py / messages.py /
