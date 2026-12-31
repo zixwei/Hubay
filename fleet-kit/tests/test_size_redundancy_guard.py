@@ -22,7 +22,7 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 # 2026-12-30 actuals; lower in split PRs, never raise.
 LINE_CEILINGS = {
     "fleet-kit/app/storage/__init__.py": 2370,
-    "flutter-app/lib/core/third_party_connectors.dart": 91,  # +6 part directives (store split)
+    "flutter-app/lib/core/third_party_connectors.dart": 97,  # +6 store +6 verify part directives
     # agents_page split (2026-12-31): was one 2,614-line file;
     # facade+core in main, domain mixins in parts, only shrink.
     "flutter-app/lib/pages/agents_page.dart": 336,
@@ -99,6 +99,15 @@ LINE_CEILINGS = {
     "flutter-app/lib/core/third_party_connectors_store_execute.dart": 506,
     "flutter-app/lib/core/third_party_connectors_store_connect.dart": 355,
     "flutter-app/lib/core/third_party_connectors_store_save.dart": 406,
+    # third_party_connectors_verify split: was one 2,491-line
+    # part file; each piece only shrinks from here.
+    "flutter-app/lib/core/third_party_connectors_verify.dart": 161,
+    "flutter-app/lib/core/third_party_connectors_verify_comms_pay.dart": 341,
+    "flutter-app/lib/core/third_party_connectors_verify_collab.dart": 290,
+    "flutter-app/lib/core/third_party_connectors_verify_cloud.dart": 480,
+    "flutter-app/lib/core/third_party_connectors_verify_bundle.dart": 152,
+    "flutter-app/lib/core/third_party_connectors_verify_ai.dart": 189,
+    "flutter-app/lib/core/third_party_connectors_verify_dispatch.dart": 884,
     # group_chat_pane split: was one 2,645-line file (#658 cut
     # dialogs part), dialogs part then split by domain; each
     # piece only shrinks from here.
