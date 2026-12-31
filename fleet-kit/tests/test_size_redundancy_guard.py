@@ -22,7 +22,7 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 # 2026-12-30 actuals; lower in split PRs, never raise.
 LINE_CEILINGS = {
     "fleet-kit/app/storage/__init__.py": 2370,
-    "flutter-app/lib/core/third_party_connectors.dart": 85,
+    "flutter-app/lib/core/third_party_connectors.dart": 91,  # +6 part directives (store split)
     "flutter-app/lib/pages/agents_page.dart": 2614,
     "flutter-app/lib/main.dart": 1182,
     # quota_display split (2026-12-31): was one 4,548-line file;
@@ -72,6 +72,15 @@ LINE_CEILINGS = {
     "fleet-kit/tests/test_runway_midjourney_connector.py": 2780,
     "fleet-kit/tests/runway_midjourney_doc.py": 447,
     "fleet-kit/tests/runway_midjourney_scan.py": 1958,
+    # third_party_connectors_store split: was one 2,835-line
+    # file; each piece only shrinks from here.
+    "flutter-app/lib/core/third_party_connectors_store.dart": 434,
+    "flutter-app/lib/core/third_party_connectors_store_local.dart": 246,
+    "flutter-app/lib/core/third_party_connectors_store_pending.dart": 616,
+    "flutter-app/lib/core/third_party_connectors_store_cluster.dart": 464,
+    "flutter-app/lib/core/third_party_connectors_store_execute.dart": 506,
+    "flutter-app/lib/core/third_party_connectors_store_connect.dart": 355,
+    "flutter-app/lib/core/third_party_connectors_store_save.dart": 406,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
