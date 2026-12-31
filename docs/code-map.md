@@ -263,6 +263,8 @@ store_cluster (身份聚类/复核, 464 行)、store_execute
   formatLocalMonthDayTime, null 文案由调用方传), 页面禁再写
   _formatTime/_fmtTime 私有副本。
 - 巨文件只许变小: third_party_connectors.dart (已拆 part: defs/store/verify/custom), agents_page.dart。
+  group_chat_pane.dart 已拆 part (dialogs/view/entry/actions,
+  主文件只留常量/纯函数/行与头像), 新逻辑进对应 part。
   quota_display.dart 已拆 part 文件 (core/quota_display_fold/segment/stem/
   descriptive/binding/tables.dart, 主文件只留公开 API 与解析门面),
   新逻辑进对应 part, 不回堆主文件、不把共用逻辑继续堆进页面。
