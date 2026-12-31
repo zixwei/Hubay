@@ -23,7 +23,18 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 LINE_CEILINGS = {
     "fleet-kit/app/storage/__init__.py": 2370,
     "flutter-app/lib/core/third_party_connectors.dart": 91,  # +6 part directives (store split)
-    "flutter-app/lib/pages/agents_page.dart": 2614,
+    # agents_page split (2026-12-31): was one 2,614-line file;
+    # facade+core in main, domain mixins in parts, only shrink.
+    "flutter-app/lib/pages/agents_page.dart": 336,
+    "flutter-app/lib/pages/agents_page_helpers.dart": 116,
+    "flutter-app/lib/pages/agents_page_state_data.dart": 216,
+    "flutter-app/lib/pages/agents_page_state_scope.dart": 308,
+    "flutter-app/lib/pages/agents_page_state_status.dart": 366,
+    "flutter-app/lib/pages/agents_page_state_ops.dart": 292,
+    "flutter-app/lib/pages/agents_page_state_menu.dart": 317,
+    "flutter-app/lib/pages/agents_page_state_build.dart": 179,
+    "flutter-app/lib/pages/agents_page_state_bars.dart": 229,
+    "flutter-app/lib/pages/agents_page_state_contacts.dart": 462,
     "flutter-app/lib/main.dart": 1182,
     # quota_display split (2026-12-31): was one 4,548-line file;
     # each piece only shrinks from here.
