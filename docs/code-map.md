@@ -1,6 +1,6 @@
 # Hubay 代码地图 (后端拆分 / 前端共用隔开 / logo 回归清单)
 
-状态: 2026-12-31 ET 随 group-chats 拆分 PR 更新。证据等级:
+状态: 2026-12-31 ET 随 memories_tail 拆分 PR 更新。证据等级:
 Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)。
 与代码不一致时以代码和测试为准, 本图同 PR 更新。
 
@@ -85,7 +85,7 @@ oauth (/oauth 10 路由及 OAuthStartIn/OAuthPasteIn/
 OAuthSecretSwitchIn/OAuthSecretRollbackIn 模型、_OAUTH_NO_STORE
 与 _oauth_http/_oauth_audit_hook helper, main.py 仍重导出模型与
 helper; _oauth_refresh_loop 调度留 main.py),
-group_chats (本 PR: /group-chats 34 路由及 Group*/Room*In
+group_chats (/group-chats 34 路由及 Group*/Room*In
 模型、GROUP_KEY_PATTERN 与 _group_*/_stored_task_body/
 _collab_wake helper, main.py 仍重导出模型/pattern/helper;
 _rest_burn 已在 fleet 刀抽到 app/rest_burn.py)。
@@ -105,12 +105,15 @@ blackboard, pwa, home_workbench, remote_mcp。
   _with_participants_batch, 先抽公共模块再搬, 不硬搬。
 
 storage 拆分: `fleet-kit/app/storage/__init__.py`
-只许变小, 现 9,154 行 (基线 9,321), 一域一 PR
+只许变小, 现 8,556 行 (基线 9,321), 一域一 PR
 move-only, 名字在 __init__ 原地重导出保 storage.<name>
 调用方/测试不变, ceiling 同 PR 下调。已拆:
 blackboard_projects (黑板+项目), workflows (
 workflow run/template/step 行层及 WORKFLOW_*_COLUMNS,
-connect/now_iso 懒解析经包取保 monkeypatch 面)。
+connect/now_iso 懒解析经包取保 monkeypatch 面),
+memories_tail (本 PR: memories/adapters/runners/handoffs/
+inbox 尾段逐字搬入 storage/memories_tail.py,
+storage/__init__.py 9,154 -> 8,556 行)。
 更早已拆: job_queue, pool, openai_adapter, vendor_adapter。
 
 ## 2. 前端: 共用与页面隔开
