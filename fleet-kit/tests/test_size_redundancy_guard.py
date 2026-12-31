@@ -120,6 +120,15 @@ LINE_CEILINGS = {
     "fleet-kit/scripts/agent_connect_memory.py": 123,
     "fleet-kit/scripts/agent_connect_skills.py": 365,
     "fleet-kit/scripts/agent_connect_cli.py": 362,
+    # test_quota_sync split (2026-12-31): was one 2,475-line
+    # file; facade execs quota_sync_* parts (no test_ prefix,
+    # nodeids unchanged), each piece only shrinks from here.
+    "fleet-kit/tests/test_quota_sync.py": 98,
+    "fleet-kit/tests/quota_sync_core.py": 402,
+    "fleet-kit/tests/quota_sync_v261.py": 640,
+    "fleet-kit/tests/quota_sync_r30_r33.py": 442,
+    "fleet-kit/tests/quota_sync_r34_r36.py": 425,
+    "fleet-kit/tests/quota_sync_r37_split.py": 508,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
