@@ -138,6 +138,14 @@ LINE_CEILINGS = {
     "fleet-kit/tests/quota_sync_r30_r33.py": 442,
     "fleet-kit/tests/quota_sync_r34_r36.py": 425,
     "fleet-kit/tests/quota_sync_r37_split.py": 508,
+    # connector_cloud_sync_test split: was one 2,435-line
+    # file; each piece only shrinks from here.
+    "flutter-app/test/connector_cloud_sync_test.dart": 22,
+    "flutter-app/test/connector_cloud_sync_test_support.dart": 527,
+    "flutter-app/test/connector_cloud_sync_test_basic.dart": 498,
+    "flutter-app/test/connector_cloud_sync_test_r3.dart": 464,
+    "flutter-app/test/connector_cloud_sync_test_r4.dart": 342,
+    "flutter-app/test/connector_cloud_sync_test_r5_r6.dart": 611,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000

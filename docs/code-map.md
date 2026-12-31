@@ -256,6 +256,15 @@ test_size_redundancy_guard 只许降。
 同 agent_connect 模式; part 无 test_ 前缀不被 pytest 独立
 收集, 56 个测试 nodeid/顺序/parametrize/xfail 不变);
 六文件 ceiling 进 test_size_redundancy_guard 只许降。
+`flutter-app/test/connector_cloud_sync_test.dart` 2,435 行
+按域 move-only 拆 part 文件 (test 块逐字搬移, 32 test
+名/顺序不变, 无 group): 主文件 22 行 (imports/part 指令/
+main 注册), connector_cloud_sync_test_support (共享假
+存储/假 API/种子 helper, 527 行)、_basic (恢复/降级/轮换/
+墓碑/身份基础族, 498 行)、_r3 (attempt3 R3 五族矩阵,
+464 行)、_r4 (等戳/删除/交错矩阵, 342 行)、_r5_r6
+(补推/意图矩阵, 611 行); 六文件 ceiling 进
+test_size_redundancy_guard 只许降。
 
 ## 2. 前端: 共用与页面隔开
 
