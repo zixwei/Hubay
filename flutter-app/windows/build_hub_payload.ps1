@@ -131,9 +131,11 @@ try {
   # the .pyc compileall no longer emits for the deleted .py files. The
   # import check in step 6 (now incl. win32api/win32con/win32job/
   # pywintypes) and hub_smoke.ps1 in CI prove the payload still runs.
-  # Still NOT pruned here: .py/.pyc duplication and python312.zip stdlib
-  # trimming (verification method proposed in the PR, awaiting approval),
-  # and cloudflared (owner decision pending).
+  # Third cut (muse approved the verification method in #645, 2026-12-31):
+  # .py/.pyc duplication in site-packages, implemented in step 5b below.
+  # Still NOT pruned here: python312.zip stdlib trimming (verification
+  # method in #645, to follow item by item) and cloudflared (owner
+  # decision pending).
   $pruneGroups = [ordered]@{
     'deterministic redundancy (#643)' = @(
       'PyWin32.chm', 'pythonwin', 'pywin32-312.data',
@@ -217,18 +219,128 @@ try {
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
   # 5. Precompile with the embedded interpreter itself (its own magic number).
-  Invoke-Checked 'compileall' { & $pyexe -m compileall -q $site $fk $p0 }
+  #    fleet-kit/octopus keep .py + .pyc (entry scripts are referenced by
+  #    path); site-packages compiles legacy-layout (.pyc beside .py) so
+  #    step 5b can drop the .py half: __pycache__ .pyc is NOT importable
+  #    without its source, legacy .pyc is (sourceless distribution).
+  Invoke-Checked 'compileall fleet-kit/octopus' { & $pyexe -m compileall -q $fk $p0 }
+  Invoke-Checked 'compileall site-packages (legacy, all must compile)' {
+    & $pyexe -B -c "import compileall, sys; ok = compileall.compile_dir(sys.argv[1], quiet=1, legacy=True); sys.exit(0 if ok else 1)" $site
+  }
+
+  # 5b. Third cut: site-packages .py+.pyc duplication, keep .pyc only
+  #     (verification method approved by muse in #645). Whitelist from
+  #     grepping the locked wheels for getsource|inspect.getfile|
+  #     __file__.*\.py|open\(.*\.py: anyio (_lazyimport getsource),
+  #     pydantic (_docs_extraction getsourcelines), fastapi (routing
+  #     getsourcefile) keep their .py; the win32\lib keepers from the
+  #     second cut (pywintypes/win32con) plus pywin32_bootstrap (the
+  #     pywin32.pth startup import) stay too. Everything else must have
+  #     a sibling .pyc before its .py is deleted, or the build fails.
+  $pycWhitelist = @(
+    'anyio\', 'pydantic\', 'fastapi\',
+    'win32\lib\pywintypes.py', 'win32\lib\win32con.py',
+    'win32\lib\pywin32_bootstrap.py'
+  )
+  $pyBefore = @(Get-ChildItem -LiteralPath $site -Recurse -File -Filter '*.py')
+  $pyBytesBefore = ($pyBefore | Measure-Object -Sum Length).Sum
+  $deletedPy = 0; $deletedPyBytes = 0; $keptPy = 0; $keptPyBytes = 0
+  foreach ($f in $pyBefore) {
+    $rel = $f.FullName.Substring($site.Length + 1)
+    $whitelisted = $false
+    foreach ($w in $pycWhitelist) { if ($rel.StartsWith($w)) { $whitelisted = $true; break } }
+    if ($whitelisted) { $keptPy++; $keptPyBytes += $f.Length; continue }
+    $pyc = [IO.Path]::ChangeExtension($f.FullName, '.pyc')
+    if (-not (Test-Path -LiteralPath $pyc)) { throw "pyc-only overreach: $rel has no sibling .pyc" }
+    $deletedPy++; $deletedPyBytes += $f.Length
+    Remove-Item -LiteralPath $f.FullName -Force
+  }
+  # __pycache__ .pyc duplicates the legacy .pyc; drop it if a wheel shipped any.
+  $cacheBytes = 0
+  Get-ChildItem -LiteralPath $site -Recurse -Directory -Force |
+    Where-Object { $_.Name -eq '__pycache__' } |
+    ForEach-Object {
+      $sum = (Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force |
+        Measure-Object -Sum Length).Sum
+      if ($null -ne $sum) { $cacheBytes += $sum }
+      Remove-Item -LiteralPath $_.FullName -Recurse -Force
+    }
+  Write-Host ("pyc-only site-packages: {0} .py before ({1:N0} bytes), deleted {2} ({3:N0} bytes saved unpacked), whitelist kept {4} ({5:N0} bytes), __pycache__ dropped {6:N0} bytes" -f `
+    $pyBefore.Count, $pyBytesBefore, $deletedPy, $deletedPyBytes, $keptPy, $keptPyBytes, $cacheBytes)
+  # Guard: no .py outside the whitelist, whitelist really stayed, and
+  # representative sourceless modules really are .pyc-only.
+  foreach ($f in @(Get-ChildItem -LiteralPath $site -Recurse -File -Filter '*.py')) {
+    $rel = $f.FullName.Substring($site.Length + 1)
+    $whitelisted = $false
+    foreach ($w in $pycWhitelist) { if ($rel.StartsWith($w)) { $whitelisted = $true; break } }
+    if (-not $whitelisted) { throw "pyc-only prune failed: $rel still in payload" }
+  }
+  foreach ($keep in @('anyio\__init__.py', 'pydantic\__init__.py', 'fastapi\__init__.py',
+                      'win32\lib\pywintypes.py', 'win32\lib\win32con.py',
+                      'win32\lib\pywin32_bootstrap.py',
+                      'typing_extensions.pyc', 'mcp\__init__.pyc')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $site $keep))) { throw "pyc-only overreach: $keep missing from payload" }
+  }
+  $slimNote = 'pyc-only site-packages (whitelist: anyio, pydantic, fastapi, win32/lib keepers)'
 
   # 6. The runtime must import the whole Hub on its own: no host Python on
   #    PATH, a bogus PYTHONPATH, and every sys.path entry inside the payload.
+  #    Per the #645 verification method this also sweeps every top-level
+  #    package/module in site-packages (pyc-only included) and checks a
+  #    traceback from a sourceless module still carries file + line.
+  $importCheckPy = Join-Path $tmp 'import_check.py'
+  Set-Content -LiteralPath $importCheckPy -Encoding ascii -Value @'
+import importlib, os, sys, traceback
+# The script's own dir (build temp) is not part of the payload.
+sys.path = [p for p in sys.path
+            if os.path.abspath(p) != os.path.dirname(os.path.abspath(__file__))]
+import ssl, sqlite3, ctypes  # noqa: F401  (stdlib zip surface)
+import fastapi, uvicorn, pydantic, starlette, httpx, cryptography  # noqa: F401
+import win32api, win32con, win32job, pywintypes  # noqa: F401
+import app.main, octopus.fleet, mcp_server  # noqa: F401
+hub = os.path.dirname(os.path.dirname(sys.executable)).lower()
+outside = [p for p in sys.path if not os.path.abspath(p).lower().startswith(hub)]
+assert not outside, outside
+site = os.path.join(os.path.dirname(sys.executable), 'Lib', 'site-packages')
+names = set()
+for entry in sorted(os.listdir(site)):
+    path = os.path.join(site, entry)
+    if os.path.isdir(path):
+        if entry.endswith(('.dist-info', '.data')) or entry in ('__pycache__', 'bin', 'win32'):
+            continue  # win32\ is a .pth path dir, covered by win32api et al. above
+        for _root, _dirs, files in os.walk(path):
+            if any(f.endswith(('.pyc', '.pyd')) for f in files):
+                names.add(entry)
+                break
+    elif entry.endswith(('.pyc', '.pyd')):
+        names.add(entry.split('.')[0])
+fails = []
+for name in sorted(names):
+    try:
+        importlib.import_module(name)
+    except Exception as exc:  # report every broken package, not just the first
+        fails.append((name, repr(exc)))
+print('top-level import sweep:', len(names), 'packages/modules, fails:', fails)
+assert not fails, fails
+# Traceback from a pyc-only module: file + line must survive (source
+# line text may be absent by design); it must not crash formatting.
+try:
+    import jsonschema
+    jsonschema.validate(1, {'type': 'string'})
+except Exception:
+    tb = traceback.format_exc()
+    print('pyc-only traceback sample:\n' + tb)
+    assert 'jsonschema' in tb and 'line' in tb, tb
+else:
+    raise AssertionError('jsonschema.validate should have raised')
+print('embedded Hub + MCP facade imports OK on', sys.version.split()[0])
+'@
   $savedPath = $env:PATH
   try {
     $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
     $env:PYTHONPATH = 'C:\does-not-exist'
     Push-Location $tmp
-    Invoke-Checked 'import check' {
-      & $pyexe -B -c "import os, sys, ssl, sqlite3, ctypes, fastapi, uvicorn, pydantic, starlette, httpx, cryptography, win32api, win32con, win32job, pywintypes, app.main, octopus.fleet, mcp_server; hub = os.path.dirname(os.path.dirname(sys.executable)).lower(); outside = [p for p in sys.path if not os.path.abspath(p).lower().startswith(hub)]; assert not outside, outside; print('embedded Hub + MCP facade imports OK on', sys.version.split()[0])"
-    }
+    Invoke-Checked 'import check' { & $pyexe -B $importCheckPy }
   } finally {
     Pop-Location
     $env:PATH = $savedPath
@@ -264,6 +376,7 @@ print(json.dumps(sorted(f"{d.metadata['Name']}=={d.version}" for d in md.distrib
     packages        = @($dists)
     # Test tools, kept out by the prod/dev split (G4), not by filtering.
     excluded        = @('pytest', 'pytest-cov')
+    slim            = $slimNote
     source_commit   = "$commit"
     files           = $files.Count
     unpacked_bytes  = $bytes
