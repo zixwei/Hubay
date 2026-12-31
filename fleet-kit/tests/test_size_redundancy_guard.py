@@ -57,6 +57,11 @@ LINE_CEILINGS = {
     "flutter-app/test/quota_display_test_matrix1.dart": 1423,
     "flutter-app/test/quota_display_test_matrix2.dart": 1250,
     "flutter-app/test/quota_display_test_matrix3.dart": 933,
+    # test_runway_midjourney_connector split: was one 5,108-line
+    # file; each piece only shrinks from here.
+    "fleet-kit/tests/test_runway_midjourney_connector.py": 2780,
+    "fleet-kit/tests/runway_midjourney_doc.py": 447,
+    "fleet-kit/tests/runway_midjourney_scan.py": 1958,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
