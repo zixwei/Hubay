@@ -218,7 +218,9 @@ def test_long_poll_loop_renews_presence_after_25s(monkeypatch):
 
     from types import SimpleNamespace
 
-    monkeypatch.setattr(main_module, "time",
+    from app.routers import deliveries as deliveries_router
+
+    monkeypatch.setattr(deliveries_router, "time",
                         SimpleNamespace(monotonic=lambda: clock["now"]))
     monkeypatch.setattr(main_module.delivery_wake, "wait",
                         fake_event_wait)
