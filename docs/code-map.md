@@ -198,6 +198,12 @@ now/snap/one 闭包作参数传入 register 函数): 主文件 52 行
 (B5-B8, 1,423 行)、quota_display_test_matrix2 (B9-B12,
 1,250 行)、quota_display_test_matrix3 (B13-B17/widget,
 933 行); 五文件 ceiling 进 test_size_redundancy_guard 只许降。
+`fleet-kit/tests/test_runway_midjourney_connector.py` 5,108 行
+按域 move-only 拆 (测试函数与 nodeid 留原文件不变, 2,780 行):
+runway_midjourney_doc (常量/归一化/doc pin/strict json,
+447 行), runway_midjourney_scan (strong-form/显式绑定扫描
+引擎, 1,958 行, 只依赖 doc 模块); 三文件 ceiling 进
+test_size_redundancy_guard 只许降。
 
 ## 2. 前端: 共用与页面隔开
 
