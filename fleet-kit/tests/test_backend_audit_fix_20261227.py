@@ -161,10 +161,13 @@ class BackupEntryTest(unittest.TestCase):
         # and tenant/agent keys are refused by that dependency
         # (covered by identity tests), here we pin the wiring.
         from app import main
-        routes = [r for r in main.app.routes
-                  if getattr(r, "path", "") == "/ops/backup"]
-        self.assertEqual(len(routes), 1)
-        self.assertIn("POST", routes[0].methods)
+        from app.route_inventory import collect_routes
+        # collect_routes is the single source: FastAPI >= 0.163 keeps
+        # included routers lazy, so a naive main.app.routes walk no
+        # longer sees routes split into app/routers/ (ops, move-only).
+        routes = [(m, p) for m, p, _mod in collect_routes(main.app)
+                  if p == "/ops/backup"]
+        self.assertEqual(routes, [("POST", "/ops/backup")])
 
 
 if __name__ == "__main__":
