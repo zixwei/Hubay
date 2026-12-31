@@ -184,7 +184,7 @@ class TestWuseB1B4(unittest.TestCase):
         self.assertIn("_CARDS_HEALTH.health_tick", health)
         self.assertIn("logger.exception", health)  # never blocks /health
         rest = src[src.index("def _rest_confirm"):]
-        rest = rest[:rest.index("\n\ndef _rest_burn")]
+        rest = rest[:rest.index("\n\nclass TaskIn")]
         self.assertIn("_CARDS_CONFIRM.confirm_gate", rest)
         self.assertIn("decide_confirm", rest)
         self.assertIn("cards_confirm_unavailable", rest)  # fail-closed
