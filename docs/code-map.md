@@ -1,6 +1,6 @@
 # Hubay 代码地图 (后端拆分 / 前端共用隔开 / logo 回归清单)
 
-状态: 2026-12-31 ET 随 test_connectors_batch1_comms 拆分 PR 更新。证据等级:
+状态: 2026-12-31 ET 随 storage 剩余多刀合并 PR 更新。证据等级:
 Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)。
 与代码不一致时以代码和测试为准, 本图同 PR 更新。
 
@@ -105,7 +105,7 @@ blackboard, pwa, home_workbench, remote_mcp。
   _with_participants_batch, 先抽公共模块再搬, 不硬搬。
 
 storage 拆分: `fleet-kit/app/storage/__init__.py`
-只许变小, 现 6,760 行 (基线 9,321), 一域一 PR
+只许变小, 现 3,909 行 (基线 9,321), move-only 多刀合并一 PR
 move-only, 名字在 __init__ 原地重导出保 storage.<name>
 调用方/测试不变, ceiling 同 PR 下调。已拆:
 blackboard_projects (黑板+项目), workflows (
@@ -128,6 +128,27 @@ group_chats ( group chat 行层 30 函数 + GROUP_CHAT_COLUMNS/_list_view_hooks
 _list_view_hooks 同一对象; connect/insert_hub_event/now_iso/
 _sanitize_nonfinite 懒解析经包取保 monkeypatch 面;
 storage/__init__.py 7,401 -> 6,760 行)。
+subscriptions (subscription admission 行层 20 函数 +
+SUBSCRIPTION_FLIPPABLE_FROM), approvals (approval 行层 26 函数),
+connectors (connector 行层 9 函数 + CONNECTOR_EDITABLE_COLUMNS),
+identity (Google 登录 identity binding 行层及 IDENTITY_VENDORS),
+artifacts (T14 artifact chunked upload 行层 6 函数),
+agent_card (T13 Agent Card trust store + submitted cards 行层 7 函数),
+push_webhook (push config/webhook key/delivered event 行层),
+fleet_board (fleet board/heartbeat history/fleet action approval/
+task link 行层及 HEARTBEAT_HISTORY_KEEP_PER_ROLE),
+shared_files_rows (shared file library 行层, 与 app/shared_files.py
+逻辑层分名), audit_rows (审计日志行层两段),
+hub_events (hub event outbox 行层及 _iso_days_ago),
+wake_channels (agent wake channel 行层),
+connect_codes (tunnel connect codes + issued agent keys/dispatch log/
+nexus proof/disconnect/cancel/revoke/redeem 行层) 本 PR 合并
+#615/#616/#617/#619/#620/#621/#622/#623/#624/#628/#629/#630/#631
+十三刀逐字搬入各自 storage/<domain>.py, __init__ 重导出全部名字,
+外部依赖懒解析经包取保 monkeypatch 面;
+storage/__init__.py 6,760 -> 3,909 行。shared_memory/
+api_adapter_rows/runners_handoff (#625/#626/#627) 已由
+memories_tail (#612) 覆盖, 不重复搬。
 更早已拆: job_queue, pool, openai_adapter, vendor_adapter。
 
 测试巨文件拆分: `fleet-kit/tests/test_connectors_batch1_comms.py`
