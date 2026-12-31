@@ -93,6 +93,15 @@ blackboard, pwa, home_workbench, remote_mcp。
   全局, bootstrap 依赖 main 内 _with_response_tier /
   _with_participants_batch, 先抽公共模块再搬, 不硬搬。
 
+storage 拆分 (本 PR): `fleet-kit/app/storage/__init__.py`
+只许变小, 本 PR 后 9,154 行 (基线 9,321), 一域一 PR
+move-only, 名字在 __init__ 原地重导出保 storage.<name>
+调用方/测试不变, ceiling 同 PR 下调。已拆:
+blackboard_projects (黑板+项目), workflows (本 PR:
+workflow run/template/step 行层及 WORKFLOW_*_COLUMNS,
+connect/now_iso 懒解析经包取保 monkeypatch 面)。
+更早已拆: job_queue, pool, openai_adapter, vendor_adapter。
+
 ## 2. 前端: 共用与页面隔开
 
 `flutter-app/lib/` 四层, 依赖只许向下, 共用代码不进页面文件:
