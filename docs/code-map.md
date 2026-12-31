@@ -1,6 +1,6 @@
 # Hubay 代码地图 (后端拆分 / 前端共用隔开 / logo 回归清单)
 
-状态: 2026-12-30 ET 随 oauth 拆分 PR 更新。证据等级:
+状态: 2026-12-31 ET 随 group-chats 拆分 PR 更新。证据等级:
 Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)。
 与代码不一致时以代码和测试为准, 本图同 PR 更新。
 
@@ -8,7 +8,7 @@ Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)�
 
 `fleet-kit/app/main.py` 只许变小 (ceiling 护栏见
 [main-py-split-inventory.md](main-py-split-inventory.md)):
-本 PR 后 4,521 行 / 75 条 @app 路由 (基线 9,192 / 261)。
+本 PR 后 3,845 行 / 41 条 @app 路由 (基线 9,192 / 261)。
 一前缀一 PR, move-only, 路由快照零漂移, ceiling 同 PR 下调。
 
 已拆到 `fleet-kit/app/routers/` 的小前缀 (照此形继续搬):
@@ -81,10 +81,14 @@ app/task_lookup.py, main.py 重导出)。
 auth (/auth 12 路由, 浏览器 session 5 + 登录身份 7, 及
 _session_response/_mint_session/_LOGIN_HEADERS/_login_* helper,
 main.py 仍重导出 helper),
-oauth (本 PR: /oauth 10 路由及 OAuthStartIn/OAuthPasteIn/
+oauth (/oauth 10 路由及 OAuthStartIn/OAuthPasteIn/
 OAuthSecretSwitchIn/OAuthSecretRollbackIn 模型、_OAUTH_NO_STORE
 与 _oauth_http/_oauth_audit_hook helper, main.py 仍重导出模型与
-helper; _oauth_refresh_loop 调度留 main.py)。
+helper; _oauth_refresh_loop 调度留 main.py),
+group_chats (本 PR: /group-chats 34 路由及 Group*/Room*In
+模型、GROUP_KEY_PATTERN 与 _group_*/_stored_task_body/
+_collab_wake helper, main.py 仍重导出模型/pattern/helper;
+_rest_burn 已在 fleet 刀抽到 app/rest_burn.py)。
 更早已拆: adapters, plugins, push_tokens, inbox, dispatch_score,
 audit_s3_* 四件。app 内模块: runners, oauth_mcp, projects,
 blackboard, pwa, home_workbench, remote_mcp。
