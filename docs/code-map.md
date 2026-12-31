@@ -1,6 +1,6 @@
 # Hubay 代码地图 (后端拆分 / 前端共用隔开 / logo 回归清单)
 
-状态: 2026-12-30 ET 随 fleet 拆分 PR 更新。证据等级:
+状态: 2026-12-30 ET 随 ops+audit 拆分 PR 更新。证据等级:
 Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)。
 与代码不一致时以代码和测试为准, 本图同 PR 更新。
 
@@ -8,7 +8,7 @@ Code (本 PR diff + 目录实测); Real input UNKNOWN (未部署, 真机未测)�
 
 `fleet-kit/app/main.py` 只许变小 (ceiling 护栏见
 [main-py-split-inventory.md](main-py-split-inventory.md)):
-本 PR 后 6,543 行 / 147 条 @app 路由 (基线 9,192 / 261)。
+本 PR 后 6,377 行 / 139 条 @app 路由 (基线 9,192 / 261)。
 一前缀一 PR, move-only, 路由快照零漂移, ceiling 同 PR 下调。
 
 已拆到 `fleet-kit/app/routers/` 的小前缀 (照此形继续搬):
@@ -55,14 +55,18 @@ ApprovalDecisionBody 模型、_decide_approval_route 与
 _advance_fleet_action_card/_advance_workflow_approval 决策钩子,
 main.py 仍重导出模型与 helper; _advance_workflow 任务钩子留
 main.py),
-fleet (本 PR: P0 fleet 段 31 路由及 Fleet*In 模型、
+fleet (P0 fleet 段 31 路由及 Fleet*In 模型、
 FLEET_ID_PATTERN/ATTEMPT_ID_PATTERN 与
 _fleet_call/_fleet_audit/_require_fleet_agent/_named_call
 helper, main.py 仍重导出模型/pattern/helper; 共享
 _assert_member_can_accept/_resolve_wake_level 抽到
 app/dispatch_gates.py、_rest_burn 抽到 app/rest_burn.py,
 main.py 重导出; 3 条 /fleet/tasks/{id}/ledger|timeline|
-audit-page 读别名随 tasks 段留 main.py)。
+audit-page 读别名随 tasks 段留 main.py),
+ops (本 PR: /audit + /audit/verify + /ops/* 共 8 路由及
+AUDIT_PAGE_MAX, main.py 仍重导出常量; 共享 denial_limiter /
+_write_summaries / _flush_denials 抽到 app/denial_flush.py,
+main.py 重导出, 同一共享对象)。
 更早已拆: adapters, plugins, push_tokens, inbox, dispatch_score,
 audit_s3_* 四件。app 内模块: runners, oauth_mcp, projects,
 blackboard, pwa, home_workbench, remote_mcp。
