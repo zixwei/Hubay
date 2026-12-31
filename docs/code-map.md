@@ -263,7 +263,15 @@ main 注册), connector_cloud_sync_test_support (共享假
 存储/假 API/种子 helper, 527 行)、_basic (恢复/降级/轮换/
 墓碑/身份基础族, 498 行)、_r3 (attempt3 R3 五族矩阵,
 464 行)、_r4 (等戳/删除/交错矩阵, 342 行)、_r5_r6
-(补推/意图矩阵, 611 行); 六文件 ceiling 进
+(补推/意图矩阵, 611 行); 六文件 ceiling 进 test_size_redundancy_guard 只许降。
+`fleet-kit/app/quota_sync.py` 2,323 行按域 move-only 拆 part
+文件 (门面 121 行留 docstring/imports 与分段加载器, 八段
+limits 156/normalize 325/variants 233/shapes 271/binding
+517/value 211/write 267/read 273 逐字 exec 进门面命名空间,
+同 agent_connect 模式, 共享全局/lru_cache/monkeypatch/导入面
+不变; 打包核查: build_hub_payload 递归拷贝 fleet-kit/app 且
+保留 .py, 分段随门面进 payload; deletion 回归测试改读门面+
+分段拼接, 断言不变); 九文件 ceiling 进
 test_size_redundancy_guard 只许降。
 
 ## 2. 前端: 共用与页面隔开
