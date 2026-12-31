@@ -179,11 +179,14 @@ class TestWuseB1B4(unittest.TestCase):
                                    here.parent / "app" / "main.py")
                        if c.exists())
         src = main_py.read_text()
-        health = src[src.index('@app.get("/health")'):]
+        app_dir = main_py.parent
+        health_src = (app_dir / "routers" / "health.py").read_text()
+        health = health_src[health_src.index('@router.get("/health")'):]
         health = health[:health.index("\n\n\n#")]
         self.assertIn("_CARDS_HEALTH.health_tick", health)
         self.assertIn("logger.exception", health)  # never blocks /health
-        rest = src[src.index("def _rest_confirm"):]
+        tasks_src = (app_dir / "routers" / "tasks.py").read_text()
+        rest = tasks_src[tasks_src.index("def _rest_confirm"):]
         rest = rest[:rest.index("\n\nclass TaskIn")]
         self.assertIn("_CARDS_CONFIRM.confirm_gate", rest)
         self.assertIn("decide_confirm", rest)
@@ -192,7 +195,9 @@ class TestWuseB1B4(unittest.TestCase):
                         rest.index("enforce_confirm"))
         self.assertIn("async def _start_cards_confirm", src)
         self.assertIn("create_task(_CARDS_CONFIRM.confirm_loop())", src)
-        self.assertIn("from app import cards_wiring", src)
+        cards_src = (app_dir / "cards_runtime.py").read_text()
+        self.assertIn("from app import cards_wiring", cards_src)
+        self.assertIn("make_production(", cards_src)
         # B3: #434 branch has no #432 vault caller; do not pin it here.
 
     def test_b1_production_factory_r01_and_loop(self):

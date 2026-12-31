@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main
+from app.routers import health as health_router
 
 
 @pytest.fixture
@@ -31,7 +32,7 @@ def anon_client():
 
 def _patch_services(monkeypatch, captured=None):
     monkeypatch.setattr(
-        main,
+        health_router,
         "_with_response_tier",
         lambda tenant_id, agent: {**agent, "response_tier": "standard"},
     )
