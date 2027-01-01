@@ -375,12 +375,8 @@ def cmd_watch(args) -> int:
 
 
 def cmd_messages(args) -> int:
-    task = urllib.parse.quote(args.task_id, safe="")
-    status, msgs = request("GET", f"/tasks/{task}/messages")
-    if status != 200:
-        return emit(status, msgs)
-    return emit(200, {"task_id": args.task_id,
-                      "messages": _normalized_messages(msgs)})
+    # Paged since+limit pull in the auth_backoff sibling part.
+    return _cmd_messages_paged(args)
 
 
 def cmd_dm(args) -> int:

@@ -187,22 +187,9 @@ _RATE_LIMIT_MAX_WAIT = 60.0
 
 
 def _rate_limit_wait(exc, attempt: int) -> float:
-    raw = None
-    headers = getattr(exc, "headers", None) or getattr(
-        exc, "hdrs", None)
-    if headers is not None:
-        try:
-            raw = headers.get("Retry-After")
-        except AttributeError:
-            raw = None
-    wait = None
-    if raw is not None:
-        try:
-            wait = float(raw)
-        except (TypeError, ValueError):
-            wait = None
-    if wait is None or wait < 0:
-        wait = float(2 ** attempt)
+    # _auth_backoff_wait lives in the auth_backoff sibling part
+    # (loaded after core, resolved at call time).
+    wait = _auth_backoff_wait(exc) or float(2 ** attempt)
     return min(wait, _RATE_LIMIT_MAX_WAIT) * random.uniform(1.0, 1.2)
 
 
@@ -277,8 +264,14 @@ def request(method: str, path: str, body: dict | None = None,
                 cached = _ETAG_CACHE.get(cache_key)
                 if cached is not None:
                     return 200, cached[1]
+            # A Retry-After past the sleep cap (identity auth
+            # backoff runs to 300s) is never retried early: the
+            # 429 returns now and the auth circuit breaker in
+            # the sibling part holds the full wait.
             if (exc.code == 429 and method == "GET"
-                    and rate_attempt < _RATE_LIMIT_MAX_RETRIES):
+                    and rate_attempt < _RATE_LIMIT_MAX_RETRIES
+                    and _auth_backoff_wait(exc)
+                    <= _RATE_LIMIT_MAX_WAIT):
                 time.sleep(_rate_limit_wait(exc, rate_attempt))
                 rate_attempt += 1
                 continue
@@ -289,9 +282,16 @@ def request(method: str, path: str, body: dict | None = None,
             except (OSError, http.client.HTTPException, ValueError):
                 return exc.code, {"detail": f"HTTP {exc.code} (error body unreadable)"}
             try:
-                return exc.code, json.loads(raw) if raw else {}
+                payload = json.loads(raw) if raw else {}
             except ValueError:
                 return exc.code, {"detail": raw}
+            if exc.code == 429 and isinstance(payload, dict):
+                # Surface Retry-After to callers (the auth
+                # circuit breaker holds the full wait).
+                wait = _auth_backoff_wait(exc)
+                if wait:
+                    payload.setdefault("retry_after_seconds", wait)
+            return exc.code, payload
         except (urllib.error.URLError, http.client.HTTPException,
                 ConnectionError, TimeoutError, OSError, EOFError,
                 ValueError, zlib.error) as exc:
