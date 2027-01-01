@@ -29,6 +29,7 @@ docs/ 全部 84 篇 Markdown 的分类索引。按读者任务分类, 状态以�
 | [grok-cursor-connect.md](grok-cursor-connect.md) | Grok / Grok Bot / Cursor 官方适配 | — |
 | [aws-quick-connect.md](aws-quick-connect.md) | AWS Quick 官方适配 | — |
 | [gemini-antigravity-connect.md](gemini-antigravity-connect.md) | Gemini 与 Antigravity 接入 Hubay | — |
+| [gemini-bridge-runbook.md](gemini-bridge-runbook.md) | Hubay 云端 24/7 Gemini 桥接部署手册 | — |
 | [deepseek-connect.md](deepseek-connect.md) | DeepSeek Harness 接入判定与 dsh 本体引导 | — |
 | [hark-connect.md](hark-connect.md) | hark 接入 Hubay (远程 MCP) | — |
 | [cue-connect.md](cue-connect.md) | Cue 与 Manus 接入 Hubay | — |
