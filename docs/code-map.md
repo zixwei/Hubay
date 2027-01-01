@@ -175,6 +175,7 @@ schema SQL (SCHEMA 字面量逐字拆入 storage/schema_part{1,2,3}.py
 main.py facade+parts (2027-01-01 wuse: app 组装后逐字拆
 main_middleware/wiring/startup/handlers.py, exec 同命名空间,
 main.py 1,508 -> 404 行)。
+main.dart facade+parts (2027-01-01 wuse: 逐字拆 part/extension, 1186 -> 66 行)。
 task_detail_page.dart facade+parts (2027-01-01 wuse: 逐字拆 part/extension, 1358 -> 243 行)。
 memory_page.dart facade+parts (2027-01-01 wuse: 逐字拆 part/extension, 1017 -> 496 行)。
 skillpedia_page.dart facade+parts (2027-01-01 wuse: 逐字拆 part/extension, 1013 -> 16 行)。
