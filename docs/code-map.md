@@ -175,6 +175,14 @@ schema SQL (SCHEMA 字面量逐字拆入 storage/schema_part{1,2,3}.py
 main.py facade+parts (2027-01-01 wuse: app 组装后逐字拆
 main_middleware/wiring/startup/handlers.py, exec 同命名空间,
 main.py 1,508 -> 404 行)。
+metrics.py facade+parts (2027-01-01 wuse: 逐字拆 metrics_part*.py, exec 同命名空间, 1152 -> 45 行)。
+hub_restore_drill_verify.py facade+parts (2027-01-01 wuse: 逐字拆 hub_restore_drill_verify_part*.py, exec 同命名空间, 1135 -> 38 行)。
+e2e_sync.py facade+parts (2027-01-01 wuse: 逐字拆 e2e_sync_part*.py, exec 同命名空间, 1094 -> 84 行)。
+room_ops.py facade+parts (2027-01-01 wuse: 逐字拆 room_ops_part*.py, exec 同命名空间, 1078 -> 60 行)。
+test_secret_vault.py facade+parts (2027-01-01 wuse: 逐字拆 secret_vault_test_part*.py, exec 同命名空间, 1316 -> 37 行)。
+test_room_ops.py facade+parts (2027-01-01 wuse: 逐字拆 room_ops_test_part*.py, exec 同命名空间, 1275 -> 21 行)。
+test_group_chat.py facade+parts (2027-01-01 wuse: 逐字拆 group_chat_test_part*.py, exec 同命名空间, 1165 -> 67 行)。
+test_cue_webhook_receiver.py facade+parts (2027-01-01 wuse: 逐字拆 cue_webhook_receiver_test_part*.py, exec 同命名空间, 1151 -> 47 行)。
 api_adapter.py facade+parts (2027-01-01 wuse: 逐字拆 api_adapter_part*.py, exec 同命名空间, 1278 -> 70 行)。
 memory_store.py facade+parts (2027-01-01 wuse: 逐字拆 memory_store_part*.py, exec 同命名空间, 1189 -> 66 行)。
 pool.py facade+parts (2027-01-01 wuse: 逐字拆 pool_part*.py, exec 同命名空间, 1251 -> 65 行)。
