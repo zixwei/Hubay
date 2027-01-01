@@ -267,6 +267,17 @@ LINE_CEILINGS = {
     "fleet-kit/tests/agent_connect_test_skills_sync.py": 154,
     "fleet-kit/tests/agent_connect_test_etag_paging.py": 222,
     "fleet-kit/tests/agent_connect_test_inbox_incremental.py": 467,
+    # secret_vault.py split (2026-12-31): was one 1,889-line
+    # file; facade execs secret_vault_* parts in app/ (payload
+    # copies app/ recursively, .py kept), each piece only shrinks.
+    "fleet-kit/app/secret_vault.py": 133,
+    "fleet-kit/app/secret_vault_core.py": 380,
+    "fleet-kit/app/secret_vault_metadata.py": 263,
+    "fleet-kit/app/secret_vault_connector.py": 336,
+    "fleet-kit/app/secret_vault_pair_write.py": 295,
+    "fleet-kit/app/secret_vault_crud.py": 218,
+    "fleet-kit/app/secret_vault_access.py": 145,
+    "fleet-kit/app/secret_vault_audit.py": 144,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
