@@ -90,7 +90,15 @@ def _bind_notion(hub, tenant="default"):
 
 
 def _dart(rel):
-    return (ROOT / rel).read_text(encoding="utf-8")
+    text = (ROOT / rel).read_text(encoding="utf-8")
+    if rel.endswith("third_party_connectors_section.dart"):
+        # Split into part files (2026-12-31): assertions unchanged,
+        # read facade + parts concatenated.
+        pages = ROOT / "flutter-app/lib/pages"
+        for part in sorted(pages.glob(
+                "third_party_connectors_section_*.dart")):
+            text += part.read_text(encoding="utf-8")
+    return text
 
 
 # --- 1: bindings echo / merge ---------------------------------------

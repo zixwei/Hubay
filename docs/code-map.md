@@ -339,6 +339,12 @@ gate2 m01 与 a12/l15 直读改读门面+分段拼接, 断言不变);
   approvals_page_{load,decide,grants,members,perms,dialogs,card}.dart
   (226/393/230/199/220/279/294), 新逻辑进对应 part, 不回堆主文件。
   tasks_page.dart 已拆 part (2026-12-31): 主文件 354 行只留
+  third_party_connectors_section.dart 已拆 part (2026-12-31): 主文件
+  273 行只留门面/core 抽象/字段与生命周期/build, 状态方法按域逐字进
+  third_party_connectors_section_{connect,hub,ui,custom_ops}.dart
+  (248/83/130/119), 卡/账号行/连接弹窗/自定义/Hub 行进
+  third_party_connectors_section_{card,account,dialog,custom,hub_rows}.dart
+  (188/104/297/341/255), 新逻辑进对应 part, 不回堆主文件。
   门面/core 抽象/字段与生命周期/build, 状态方法按域逐字进
   tasks_page_{load,questions,create,fleet,fleet_nav,actions,toolbar,sections}.dart
   (109/153/102/336/179/194/125/182), 列表项/新建对话框进

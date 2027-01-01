@@ -516,6 +516,11 @@ def test_b_wire_client_hub_flow_no_local_secret():
     assert "53682" not in notion  # no local loopback exchange
     section = (root / "pages/third_party_connectors_section.dart") \
         .read_text(encoding="utf-8")
+    # Split into part files (2026-12-31): assertions unchanged,
+    # read facade + parts concatenated.
+    for part in sorted((root / "pages").glob(
+            "third_party_connectors_section_*.dart")):
+        section += part.read_text(encoding="utf-8")
     assert "hubOAuthProviderByConnectorId" in section
     assert "HubOAuthFlow.fromApi" in section
     oauth_router = pathlib.Path("fleet-kit/app/routers/oauth.py")

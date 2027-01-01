@@ -217,6 +217,18 @@ LINE_CEILINGS = {
     "fleet-kit/tests/plugins_entry_gate_wuse_a.py": 413,
     "fleet-kit/tests/plugins_entry_gate_wuse_b_l09.py": 300,
     "fleet-kit/tests/plugins_entry_gate_wuse_l10_c.py": 267,
+    # third_party_connectors_section split (2026-12-31): was one
+    # 1,962-line file; each piece only shrinks from here.
+    "flutter-app/lib/pages/third_party_connectors_section.dart": 273,
+    "flutter-app/lib/pages/third_party_connectors_section_connect.dart": 248,
+    "flutter-app/lib/pages/third_party_connectors_section_hub.dart": 83,
+    "flutter-app/lib/pages/third_party_connectors_section_ui.dart": 130,
+    "flutter-app/lib/pages/third_party_connectors_section_custom_ops.dart": 119,
+    "flutter-app/lib/pages/third_party_connectors_section_card.dart": 188,
+    "flutter-app/lib/pages/third_party_connectors_section_account.dart": 104,
+    "flutter-app/lib/pages/third_party_connectors_section_dialog.dart": 297,
+    "flutter-app/lib/pages/third_party_connectors_section_custom.dart": 341,
+    "flutter-app/lib/pages/third_party_connectors_section_hub_rows.dart": 255,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
