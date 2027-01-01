@@ -76,8 +76,12 @@ def env(tmp_path, monkeypatch):
 # --- M items ---------------------------------------------------
 
 def test_m01_mapping_targets_exist():
-    text = (pathlib.Path(__file__).parent
-            / "test_plugins_entry_gate.py").read_text()
+    # entry-gate tests live in plugins_entry_gate_*.py parts
+    # exec'd by the facade (move-only split); read facade+parts.
+    here = pathlib.Path(__file__).parent
+    text = (here / "test_plugins_entry_gate.py").read_text()
+    for part in sorted(here.glob("plugins_entry_gate_*.py")):
+        text += part.read_text()
     header = text.split('"""', 2)[1]
     defined = set(re.findall(r"^def (test_\w+)\(", text, re.M))
     defined |= set(re.findall(r"^def (test_\w+)\(",

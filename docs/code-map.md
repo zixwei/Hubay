@@ -277,6 +277,15 @@ limits 156/normalize 325/variants 233/shapes 271/binding
 保留 .py, 分段随门面进 payload; deletion 回归测试改读门面+
 分段拼接, 断言不变); 九文件 ceiling 进
 test_size_redundancy_guard 只许降。
+`fleet-kit/tests/test_plugins_entry_gate.py` 2,138 行按域
+move-only 拆 part 文件 (门面 178 行留 docstring/imports/
+共享 helper/env fixture 与分段加载器, 七段 rows1_19 242/
+rows20_38 271/rows39_50_extra 385/boundary_limitations
+118/wuse_a 413/wuse_b_l09 300/wuse_l10_c 267 逐字 exec
+进门面命名空间, 同 test_quota_sync 模式; part 无 test_
+前缀不被 pytest 独立收集, 90 个测试 nodeid/顺序不变;
+gate2 m01 与 a12/l15 直读改读门面+分段拼接, 断言不变);
+八文件 ceiling 进 test_size_redundancy_guard 只许降。
 
 ## 2. 前端: 共用与页面隔开
 
