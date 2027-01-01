@@ -267,6 +267,16 @@ LINE_CEILINGS = {
     "fleet-kit/tests/agent_connect_test_skills_sync.py": 154,
     "fleet-kit/tests/agent_connect_test_etag_paging.py": 222,
     "fleet-kit/tests/agent_connect_test_inbox_incremental.py": 467,
+    # test_mcp_approval_tiers_regressions split (2027-01-01):
+    # was one 1,697-line file; facade execs
+    # mcp_approval_tiers_test_* parts (no test_ prefix, nodeids
+    # unchanged), each piece only shrinks.
+    "fleet-kit/tests/test_mcp_approval_tiers_regressions.py": 116,
+    "fleet-kit/tests/mcp_approval_tiers_test_core.py": 351,
+    "fleet-kit/tests/mcp_approval_tiers_test_f6r_payloads.py": 183,
+    "fleet-kit/tests/mcp_approval_tiers_test_f6r_matrix.py": 271,
+    "fleet-kit/tests/mcp_approval_tiers_test_f6r_blob_fleet.py": 394,
+    "fleet-kit/tests/mcp_approval_tiers_test_round11_12.py": 405,
     # secret_vault.py split (2026-12-31): was one 1,889-line
     # file; facade execs secret_vault_* parts in app/ (payload
     # copies app/ recursively, .py kept), each piece only shrinks.
