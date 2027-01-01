@@ -129,7 +129,8 @@ abstract class _TasksPageStateCore extends ConsumerState<TasksPage> {
   Future<String?> _resolveAgentId(String member); // ignore: unused_element
   Future<void> _urgeMember(String member, String text); // ignore: unused_element
   Future<void> _runFleetTaskAction(FleetTaskActionRequest req); // ignore: unused_element
-  Future<void> _runBulkFleetTaskAction(FleetTaskAction action, List<FleetTask> tasks, {String? targetMember, String? reason}); // ignore: unused_element
+  Future<void> _runBulkFleetTaskAction(FleetTaskAction action, List<FleetTask> tasks, {String? targetMember, String? reason}); // ignore: unused_element, unused_element_parameter
+  List<TaskItem> get _visibleTasks; // ignore: unused_element
   Future<void> _runFleetTaskActionNoRefresh(FleetTaskActionRequest req); // ignore: unused_element
   Future<void> _createFleetCard(FleetTaskDraft draft); // ignore: unused_element
   Future<void> _voidNamedAck(FleetNamedAck ack, String reason); // ignore: unused_element

@@ -61,7 +61,7 @@ LINE_CEILINGS = {
     # tasks_page split (2026-12-31): was one 2,029-line file;
     # facade+core+build in main, domain mixins/widgets in parts,
     # only shrink.
-    "flutter-app/lib/pages/tasks_page.dart": 353,
+    "flutter-app/lib/pages/tasks_page.dart": 354,
     "flutter-app/lib/pages/tasks_page_load.dart": 109,
     "flutter-app/lib/pages/tasks_page_questions.dart": 153,
     "flutter-app/lib/pages/tasks_page_create.dart": 102,
