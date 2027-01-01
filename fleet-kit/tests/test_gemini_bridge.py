@@ -232,7 +232,7 @@ class GeminiBridgeTest(unittest.TestCase):
         self.assertTrue(captured["cwd"].startswith("/tmp/empty-bridge-cwd/"))
         self.assertNotEqual(captured["cwd"], "/tmp/empty-bridge-cwd")
 
-    def test_call_antigravity_cli_prompt_on_stdin_stream_json_plan(self) -> None:
+    def test_call_antigravity_cli_prompt_on_stdin_stream_json(self) -> None:
         captured: dict = {}
 
         def fake_run(cmd, **kwargs):
@@ -266,7 +266,7 @@ class GeminiBridgeTest(unittest.TestCase):
         )
         self.assertEqual(out, "agy 回复 OK")
         self.assertNotIn(secret_prompt, captured["cmd"])
-        self.assertIn("--mode=plan", captured["cmd"])
+        self.assertNotIn("--mode=plan", captured["cmd"])
         self.assertIn("--sandbox", captured["cmd"])
         self.assertIn("stream-json", captured["cmd"])
         payload = json.loads(captured["input"])

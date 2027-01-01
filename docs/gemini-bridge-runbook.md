@@ -13,7 +13,7 @@
 - 内部托管 `fleet-kit/scripts/agent_connect.py watch --loop`, 复用其心跳保活、断线退避重连与游标逻辑; watcher **不提前 ACK**。
 - watch 线只是投递记录, 不依赖线上不存在的 `sender_agent_id` / `reply_state`。`kind=message` 时按 `ref_id` 精确绑定触发消息, 历史截到该消息为止; 其他投递按投递 `created_at` 截断历史, 并发后到消息不会串入本轮。
 - 触发消息发送者是桥接自己时跳过并 ACK, 防自环。身份为空时拒绝启动, 不猜测自己是谁。
-- prompt 与回复正文都走 **stdin**, 不进进程 argv。Antigravity CLI 用 stream-json stdin + `--mode=plan --sandbox --disable-slash-commands`; Gemini CLI 固定 `--approval-mode plan`, 默认在新建的空临时目录运行, 不把 Hubay 仓库作为工具工作区。
+- prompt 与回复正文都走 **stdin**, 不进进程 argv。Antigravity CLI 用 stream-json stdin + `--sandbox --disable-slash-commands` (headless request-review 权限软拒绝工具; 不用 `--mode=plan`, 实测会把聊天回复变成 implementation plan); Gemini CLI 固定 `--approval-mode plan`, 默认在新建的空临时目录运行, 不把 Hubay 仓库作为工具工作区。
 - 回复与 fallback 使用由 `delivery_id` 派生的稳定幂等键。成功回复、自己消息跳过、fallback 成功, 或 dead-letter 成功落盘后才 ACK。
 - messages 拉取、生成、fallback、正常回复任一步失败都不会打崩主循环。有限重试后仍失败时写 `0600` JSONL dead-letter, 默认路径为 `<state>.dead-letter.jsonl`, 只记 delivery/task/stage/error, 不记 prompt、回复正文或密钥。
 - `--reply-on-error` 默认开启; 只有显式 `--no-reply-on-error` 才关闭 fallback。
@@ -40,7 +40,7 @@ chmod 600 ~/.hubay-gemini-bridge.json
 
   ```bash
   printf '%s\n' '{"event":"user","message":{"content":"Reply with exactly: pong"}}' | \
-    ~/.local/bin/agy --mode=plan --sandbox --disable-slash-commands \
+    ~/.local/bin/agy --sandbox --disable-slash-commands \
       --input-format stream-json --output-format stream-json
   ```
 

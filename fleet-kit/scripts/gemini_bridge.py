@@ -327,12 +327,14 @@ def call_antigravity_cli(
     """Call Antigravity CLI (agy) with the prompt on stdin as stream-json.
 
     Google AI Pro/Ultra accounts moved from Gemini CLI to Antigravity CLI.
-    Plan Mode plus the terminal sandbox keep this bridge reply-only; the
-    full Hubay prompt is in the NDJSON stdin event, never in argv.
+    Request-review permissions plus the terminal sandbox keep this bridge
+    reply-only in headless mode; the full Hubay prompt is in the NDJSON
+    stdin event, never in argv. --mode=plan is intentionally not used:
+    with slash expansion disabled it has no effect, and without that flag
+    it turns chat replies into implementation-plan artifacts.
     """
     cmd = [
         agy_bin,
-        "--mode=plan",
         "--sandbox",
         "--disable-slash-commands",
         "--input-format",
