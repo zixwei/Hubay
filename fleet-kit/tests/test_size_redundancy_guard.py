@@ -170,6 +170,18 @@ LINE_CEILINGS = {
     "fleet-kit/app/quota_sync_value.py": 211,
     "fleet-kit/app/quota_sync_write.py": 267,
     "fleet-kit/app/quota_sync_read.py": 273,
+    # routers/tasks split (2026-12-31): was one 2,142-line file;
+    # facade execs tasks_* parts in original order (route order/
+    # monkeypatch surface kept), each piece only shrinks.
+    "fleet-kit/app/routers/tasks.py": 83,
+    "fleet-kit/app/routers/tasks_create.py": 435,
+    "fleet-kit/app/routers/tasks_list.py": 185,
+    "fleet-kit/app/routers/tasks_manage.py": 319,
+    "fleet-kit/app/routers/tasks_timeline.py": 289,
+    "fleet-kit/app/routers/tasks_dispatch.py": 244,
+    "fleet-kit/app/routers/tasks_lifecycle.py": 168,
+    "fleet-kit/app/routers/tasks_messages.py": 322,
+    "fleet-kit/app/routers/tasks_artifacts.py": 154,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
