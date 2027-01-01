@@ -64,11 +64,11 @@ def _normalized_messages(msgs, keep_seq=False):
     for m in msgs if isinstance(msgs, list) else []:
         if not isinstance(m, dict):
             continue
-        entry = {
-            "sender_agent_id": m.get("sender_agent_id"),
+        entry = {"message_id": m.get("message_id"),
+            "created_at": m.get("created_at"),
+            "seq": m.get("seq"), "sender_agent_id": m.get("sender_agent_id"),
             "recipient_agent_id": m.get("recipient_agent_id"),
-            "event_type": m.get("event_type"),
-            "text": _message_text(m.get("payload")),
+            "event_type": m.get("event_type"), "text": _message_text(m.get("payload")),
         }
         if keep_seq:
             try:

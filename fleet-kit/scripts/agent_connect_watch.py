@@ -391,15 +391,15 @@ def cmd_dm(args) -> int:
         "body": args.text,
         "client_idempotency_key": _key("dm"),
     }
-    if getattr(args, "level", None):
-        body["level"] = args.level
+    if getattr(args, "level", None): body["level"] = args.level
+    if getattr(args, "recipient", None): body["recipient_agent_id"] = args.recipient  # noqa: E701
     return emit(*request("POST", "/tasks", body))
 
 
 def cmd_group_send(args) -> int:
     body = {"text": args.text, "client_idempotency_key": _key("grp")}
-    if getattr(args, "level", None):
-        body["level"] = args.level
+    if getattr(args, "level", None): body["level"] = args.level
+    if getattr(args, "recipient", None): body["recipient_agent_id"] = args.recipient  # noqa: E701
     if args.mention:
         body["mentions"] = [a.strip() for a in args.mention.split(",") if a.strip()]
     chat = urllib.parse.quote(args.chat_id, safe="")
@@ -448,17 +448,17 @@ def cmd_wake_register(args) -> int:
     agent = urllib.parse.quote(AGENT_ID, safe="")
     return emit(*request("PUT", f"/agents/{agent}/wake", body))
 
-
 def cmd_reply(args) -> int:
-    task = urllib.parse.quote(args.task_id, safe="")
-    body = {
-        "sender_agent_id": AGENT_ID,
-        "event_type": "reply",
-        "payload": {"text": args.text},
-        "idempotency_key": _key("reply"),
-    }
-    if getattr(args, "level", None):
-        body["level"] = args.level
+    text = getattr(args, "text", None)
+    if getattr(args, "text_stdin", False) and text is not None:
+        print("agent_connect: pass reply text or --text-stdin, not both", file=sys.stderr); return 2
+    text = sys.stdin.read() if getattr(args, "text_stdin", False) else text
+    if not str(text or "").strip():
+        print("agent_connect: reply text is required", file=sys.stderr); return 2
+    task = urllib.parse.quote(args.task_id, safe=""); body = {"sender_agent_id": AGENT_ID, "event_type": "reply", "payload": {"text": str(text)},
+            "idempotency_key": getattr(args, "idempotency_key", None) or _key("reply")}
+    if getattr(args, "level", None): body["level"] = args.level
+    if getattr(args, "recipient", None): body["recipient_agent_id"] = args.recipient  # noqa: E701
     return emit(*request("POST", f"/tasks/{task}/messages", body))
 
 
