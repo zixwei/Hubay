@@ -255,11 +255,13 @@ test_size_redundancy_guard 只许降 (third_party_connectors
 `fleet-kit/scripts/agent_connect.py` 2,596 行按域 move-only
 拆 part 文件 (打包核查: build_hub_payload 只带 gen_keys.py,
 本脚本是成员侧从仓库取的; 门面 238 行留 docstring/imports/
-常量与分段加载器, 八段 core 314/redeem 145/tasks 323/
-watch 464/files 315/memory 123/skills 365/cli 362 逐字
+常量与分段加载器, 九段 core 314/auth_backoff 221 (#jty691
+纯新增兄弟: 认证熔断+messages 分页, 旧段 ceiling 不动,
+watch 464->460 改委托)/redeem 145/tasks 323/
+watch 460/files 315/memory 123/skills 365/cli 362 逐字
 exec 进门面命名空间, 共享全局与 monkeypatch 语义不变,
 入口路径不变; 指令包已改下载 agent_connect.py 连同
-agent_connect_*.py 分段到同一目录); 九文件 ceiling 进
+agent_connect_*.py 分段到同一目录); 十文件 ceiling 进
 test_size_redundancy_guard 只许降。
 `fleet-kit/tests/test_quota_sync.py` 2,475 行按域 move-only
 拆 part 文件 (门面 98 行留 imports/常量/fixture/共享 helper
@@ -296,12 +298,13 @@ gate2 m01 与 a12/l15 直读改读门面+分段拼接, 断言不变);
 八文件 ceiling 进 test_size_redundancy_guard 只许降。
 `fleet-kit/tests/test_agent_connect.py` 1,958 行按域
 move-only 拆 part 文件 (门面 46 行留 docstring/imports/
-_load 共享 helper 与分段加载器, 八段 inbox_dm 210/
+_load 共享 helper 与分段加载器, 九段 inbox_dm 210/
 skills_install 453/files 125/request_retry 126/redeem 178/
-skills_sync 154/etag_paging 222/inbox_incremental 467
+skills_sync 154/etag_paging 222/inbox_incremental 467/
+auth_backoff 176 (#jty691 纯新增兄弟)
 逐字 exec 进门面命名空间, 同 test_quota_sync 模式; part
-无 test_ 前缀不被 pytest 独立收集, 67 个测试 nodeid/顺序/
-parametrize 不变); 九文件 ceiling 进
+无 test_ 前缀不被 pytest 独立收集, 71 个测试 nodeid/顺序/
+parametrize 不变); 十文件 ceiling 进
 test_size_redundancy_guard 只许降。
 `fleet-kit/tests/test_mcp_approval_tiers_regressions.py` 1,697
 行按域 move-only 拆 part 文件 (门面 116 行留

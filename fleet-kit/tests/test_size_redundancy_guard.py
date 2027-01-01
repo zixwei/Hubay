@@ -206,9 +206,13 @@ LINE_CEILINGS = {
     # each piece only shrinks from here.
     "fleet-kit/scripts/agent_connect.py": 238,
     "fleet-kit/scripts/agent_connect_core.py": 314,
+    # auth_backoff sibling (#jty691): pure addition, existing
+    # parts keep ceilings; watch shrank 464 -> 460 delegating
+    # cmd_messages to the sibling's paged pull.
+    "fleet-kit/scripts/agent_connect_auth_backoff.py": 221,
     "fleet-kit/scripts/agent_connect_redeem.py": 145,
     "fleet-kit/scripts/agent_connect_tasks.py": 323,
-    "fleet-kit/scripts/agent_connect_watch.py": 464,
+    "fleet-kit/scripts/agent_connect_watch.py": 460,
     "fleet-kit/scripts/agent_connect_files.py": 315,
     "fleet-kit/scripts/agent_connect_memory.py": 123,
     "fleet-kit/scripts/agent_connect_skills.py": 365,
@@ -289,6 +293,7 @@ LINE_CEILINGS = {
     "fleet-kit/tests/agent_connect_test_skills_sync.py": 154,
     "fleet-kit/tests/agent_connect_test_etag_paging.py": 222,
     "fleet-kit/tests/agent_connect_test_inbox_incremental.py": 467,
+    "fleet-kit/tests/agent_connect_test_auth_backoff.py": 176,
     # test_mcp_approval_tiers_regressions split (2027-01-01):
     # was one 1,697-line file; facade execs
     # mcp_approval_tiers_test_* parts (no test_ prefix, nodeids

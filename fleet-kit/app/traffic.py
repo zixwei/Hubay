@@ -77,6 +77,14 @@ def is_polling_route(path: str) -> bool:
 # M1: volatile fields excluded from the ETag identity body, at any
 # nesting depth. Anything time-derived that changes without a data
 # change belongs here; enumerating beats ETags that never match.
+# Presence ticks (#jty691 2027-01-01): every heartbeat rewrites
+# at/as_of/generation/line and renews the lease expiries, so
+# /bootstrap, /agents and /fleet/board ETags churned on every beat
+# and 304s never landed (script 88841 req / 304 284 live). Only
+# the ticking timestamps/counters are excluded: derived state
+# (status, progress, presence_state, freshness, lease_expired,
+# overdue, work_session_state) stays in the identity, so a real
+# state flip still changes the ETag and is never masked by a 304.
 VOLATILE_KEYS = frozenset({
     "last_seen", "last_seen_at", "heartbeat_at", "now", "server_time",
     "uptime", "uptime_seconds", "age_seconds", "seconds_ago",
@@ -84,6 +92,9 @@ VOLATILE_KEYS = frozenset({
     "retry_after", "generated_at", "checked_at",
     "duration_ms", "elapsed_ms", "latency_ms",
     "request_id", "trace_id",
+    "at", "as_of", "generation", "line", "last_heartbeat_at",
+    "lease_expires", "lease_expires_at",
+    "work_session_lease_expires_at",
 })
 
 

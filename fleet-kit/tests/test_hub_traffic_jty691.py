@@ -790,3 +790,80 @@ def test_caller_split_accounting(client):
         {"x-octopus-client-version": "9.9"}) == "desktop"
     assert traffic.caller_class({"x-api-key": "k"}) == "script"
     assert traffic.caller_class({}) == "anonymous"
+
+
+def test_presence_heartbeat_ticks_do_not_churn_etag():
+    """#jty691 2027-01-01: every heartbeat rewrites at/as_of/
+    generation/line and renews lease expiries; those ticks alone
+    must not churn the ETag, but a real state/progress/presence
+    flip still must (304 never masks a state change)."""
+    import json as _json
+
+    def body(**over):
+        row = {
+            "role": "xuse", "status": "working",
+            "progress": "task A", "presence_state": "online",
+            "at": "2027-01-01T12:00:00+00:00", "generation": 41,
+            "line": "HB | xuse | working | - | 12:00 | - | task A",
+            "lease_expires": "2027-01-01T12:15:00+00:00",
+            "lease_expires_at": "2027-01-01T12:15:00+00:00",
+            "work_session_lease_expires_at":
+                "2027-01-01T12:15:00+00:00",
+            "last_heartbeat_at": "2027-01-01T12:00:00+00:00",
+            "status_truth": {
+                "state": "working", "freshness": "reported",
+                "as_of": "2027-01-01T12:00:00+00:00",
+                "age_seconds": 3, "generation": 41},
+        }
+        row.update(over)
+        return _json.dumps({"heartbeats": [row]}).encode()
+
+    ticked = body(
+        at="2027-01-01T12:00:30+00:00", generation=42,
+        line="HB | xuse | working | - | 12:00 | - | task A",
+        lease_expires="2027-01-01T12:15:30+00:00",
+        lease_expires_at="2027-01-01T12:15:30+00:00",
+        work_session_lease_expires_at="2027-01-01T12:15:30+00:00",
+        last_heartbeat_at="2027-01-01T12:00:30+00:00",
+        status_truth={
+            "state": "working", "freshness": "reported",
+            "as_of": "2027-01-01T12:00:30+00:00",
+            "age_seconds": 1, "generation": 42})
+    assert traffic.etag_for_body(body()) == \
+        traffic.etag_for_body(ticked)
+    for over in ({"status": "idle"},
+                 {"progress": "task B"},
+                 {"presence_state": "stale"}):
+        assert traffic.etag_for_body(body(**over)) != \
+            traffic.etag_for_body(body()), over
+
+
+def test_fleet_board_heartbeat_between_polls_still_304(client):
+    """Two polls with a same-state heartbeat in between: the
+    second poll 304s. A progress change then breaks the ETag."""
+    main.app.dependency_overrides[main.require_api_key] = lambda: {
+        "tenant_id": "t-traffic", "agent_id": "agent-a"}
+    beat = {"status": "idle", "progress": "task A"}
+    assert client.post(
+        "/fleet/heartbeat", json=beat).status_code == 200
+    r = client.get("/fleet/board")
+    assert r.status_code == 200
+    etag = r.headers["etag"]
+    gen1 = r.json()["heartbeats"][0]["generation"]
+    assert client.post(
+        "/fleet/heartbeat", json=beat).status_code == 200
+    # The tick really landed (generation advanced) yet the
+    # conditional poll still 304s.
+    gen2 = client.get(
+        "/fleet/board").json()["heartbeats"][0]["generation"]
+    assert gen2 > gen1
+    r2 = client.get("/fleet/board",
+                    headers={"If-None-Match": etag})
+    assert r2.status_code == 304, r2.text
+    assert client.post("/fleet/heartbeat", json={
+        "status": "idle",
+        "progress": "task B"}).status_code == 200
+    r3 = client.get("/fleet/board",
+                    headers={"If-None-Match": etag})
+    assert r3.status_code == 200
+    assert r3.headers["etag"] != etag

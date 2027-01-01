@@ -13,7 +13,6 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "agent_connect.py"
 
-
 def _load():
     spec = importlib.util.spec_from_file_location("agent_connect", SCRIPT)
     mod = importlib.util.module_from_spec(spec)
@@ -37,6 +36,7 @@ _PART_FILES = (
     "agent_connect_test_skills_sync.py",
     "agent_connect_test_etag_paging.py",
     "agent_connect_test_inbox_incremental.py",
+    "agent_connect_test_auth_backoff.py",
 )
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _part_name in _PART_FILES:

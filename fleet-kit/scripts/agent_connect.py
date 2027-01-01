@@ -205,7 +205,6 @@ SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 DEFAULT_SKILLS_DIR = os.path.expanduser("~/workspace/custom-skills")
 
 
-
 # --- Split parts (move-only, 2026-12-31) ---------------------------
 # The command implementations live in agent_connect_*.py part files
 # beside this facade and are exec'd into this namespace in order,
@@ -219,6 +218,7 @@ DEFAULT_SKILLS_DIR = os.path.expanduser("~/workspace/custom-skills")
 # parts into one directory. Part files are not importable alone.
 _PART_FILES = (
     "agent_connect_core.py",
+    "agent_connect_auth_backoff.py",
     "agent_connect_redeem.py",
     "agent_connect_tasks.py",
     "agent_connect_watch.py",
