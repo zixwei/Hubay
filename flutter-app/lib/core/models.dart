@@ -10,6 +10,8 @@ part 'models_timeline.dart';
 part 'models_tasks.dart';
 part 'models_groups.dart';
 part 'models_catalog.dart';
+part 'models_groups_part2.dart';
+part 'models_groups_part3.dart';
 
 DateTime? _parseDateTime(dynamic value) {
   if (value is String && value.isNotEmpty) {

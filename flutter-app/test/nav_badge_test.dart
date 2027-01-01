@@ -19,6 +19,10 @@ String _mainSource() => <String>[
       'lib/main_shell.dart',
       'lib/main_update.dart',
       'lib/main_settings_panel.dart',
+      'lib/main_shell_ext1.dart',
+      'lib/main_shell_ext2.dart',
+      'lib/main_settings_panel_ext1.dart',
+      'lib/main_settings_panel_ext2.dart',
     ].map((String p) => File(p).readAsStringSync()).join('\n');
 
 // agents_page.dart 已拆 part 文件: 同上读主文件 + 各 part 拼接。
@@ -33,6 +37,11 @@ String _agentsSource() => <String>[
       'lib/pages/agents_page_state_build.dart',
       'lib/pages/agents_page_state_bars.dart',
       'lib/pages/agents_page_state_contacts.dart',
+      'lib/pages/agents_page_dialogs.dart',
+      'lib/pages/agents_page_dialogs_ext1.dart',
+      'lib/pages/agents_page_conversation.dart',
+      'lib/pages/agents_page_conversation_ext1.dart',
+      'lib/pages/agents_page_conversation_ext2.dart',
     ].map((String p) => File(p).readAsStringSync()).join('\n');
 
 void main() {

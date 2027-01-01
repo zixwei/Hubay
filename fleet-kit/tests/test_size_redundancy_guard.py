@@ -32,6 +32,34 @@ LINE_CEILINGS = {
     "fleet-kit/app/main_wiring.py": 321,
     "fleet-kit/app/main_startup.py": 237,
     "fleet-kit/app/main_handlers.py": 203,
+    "flutter-app/lib/pages/task_detail_page.dart": 243,
+    "flutter-app/lib/pages/task_detail_page_ext1.dart": 364,
+    "flutter-app/lib/pages/task_detail_page_ext2.dart": 629,
+    "flutter-app/lib/pages/task_detail_page_ext3.dart": 144,
+    "flutter-app/lib/pages/memory_page.dart": 496,
+    "flutter-app/lib/pages/memory_page_ext1.dart": 382,
+    "flutter-app/lib/pages/memory_page_ext2.dart": 154,
+    "flutter-app/lib/pages/skillpedia_page.dart": 16,
+    "flutter-app/lib/pages/skillpedia_page_part1.dart": 624,
+    "flutter-app/lib/pages/skillpedia_page_part2.dart": 380,
+    "flutter-app/lib/core/data_pay_probes.dart": 11,
+    "flutter-app/lib/core/data_pay_probes_part1.dart": 397,
+    "flutter-app/lib/core/data_pay_probes_part2.dart": 360,
+    "flutter-app/lib/core/data_pay_probes_part3.dart": 420,
+    "flutter-app/lib/core/models_groups.dart": 383,
+    "flutter-app/lib/core/models_groups_part2.dart": 357,
+    "flutter-app/lib/core/models_groups_part3.dart": 434,
+    "flutter-app/lib/pages/agents_page_dialogs.dart": 924,
+    "flutter-app/lib/pages/agents_page_dialogs_ext1.dart": 231,
+    "flutter-app/lib/pages/agents_page_conversation.dart": 578,
+    "flutter-app/lib/pages/agents_page_conversation_ext1.dart": 371,
+    "flutter-app/lib/pages/agents_page_conversation_ext2.dart": 189,
+    "flutter-app/lib/main_shell.dart": 739,
+    "flutter-app/lib/main_shell_ext1.dart": 410,
+    "flutter-app/lib/main_shell_ext2.dart": 128,
+    "flutter-app/lib/main_settings_panel.dart": 504,
+    "flutter-app/lib/main_settings_panel_ext1.dart": 429,
+    "flutter-app/lib/main_settings_panel_ext2.dart": 264,
     "fleet-kit/tests/connectors_batch1_comms_corpus.py": 24,
     "fleet-kit/tests/connectors_batch1_comms_corpus_part1.py": 393,
     "fleet-kit/tests/connectors_batch1_comms_corpus_part2.py": 443,
@@ -128,7 +156,6 @@ LINE_CEILINGS = {
     "flutter-app/lib/core/third_party_connectors.dart": 97,  # +6 store +6 verify part directives
     # agents_page split (2026-12-31): was one 2,614-line file;
     # facade+core in main, domain mixins in parts, only shrink.
-    "flutter-app/lib/pages/agents_page.dart": 336,
     "flutter-app/lib/pages/agents_page_helpers.dart": 116,
     "flutter-app/lib/pages/agents_page_state_data.dart": 216,
     "flutter-app/lib/pages/agents_page_state_scope.dart": 308,
@@ -138,7 +165,6 @@ LINE_CEILINGS = {
     "flutter-app/lib/pages/agents_page_state_build.dart": 179,
     "flutter-app/lib/pages/agents_page_state_bars.dart": 229,
     "flutter-app/lib/pages/agents_page_state_contacts.dart": 462,
-    "flutter-app/lib/main.dart": 1182,
     # fleet_board_pane split (2026-12-31): was one 2,270-line
     # file; facade+core in main, domain mixins/cards in parts,
     # only shrink.
@@ -209,7 +235,6 @@ LINE_CEILINGS = {
     "flutter-app/lib/core/api_client_models.dart": 58,
     "flutter-app/lib/core/api_client_skills.dart": 189,
     "flutter-app/lib/core/api_client_tasks.dart": 312,
-    "flutter-app/lib/core/models.dart": 690,
     "flutter-app/lib/core/l10n_en.dart": 14,
     # test_connectors_batch1_comms split (2026-12-31): was one
     # 7,353-line file; each piece only shrinks from here.

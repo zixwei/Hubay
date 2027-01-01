@@ -56,6 +56,10 @@ part 'main_settings_page.dart';
 part 'main_shell.dart';
 part 'main_update.dart';
 part 'main_settings_panel.dart';
+part 'main_shell_ext1.dart';
+part 'main_shell_ext2.dart';
+part 'main_settings_panel_ext1.dart';
+part 'main_settings_panel_ext2.dart';
 
 final GlobalKey<ScaffoldMessengerState> rootScaffoldMessengerKey =
     GlobalKey<ScaffoldMessengerState>();

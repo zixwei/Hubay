@@ -175,6 +175,15 @@ schema SQL (SCHEMA 字面量逐字拆入 storage/schema_part{1,2,3}.py
 main.py facade+parts (2027-01-01 wuse: app 组装后逐字拆
 main_middleware/wiring/startup/handlers.py, exec 同命名空间,
 main.py 1,508 -> 404 行)。
+task_detail_page.dart facade+parts (2027-01-01 wuse: 逐字拆 part/extension, 1358 -> 243 行)。
+memory_page.dart facade+parts (2027-01-01 wuse: 逐字拆 part/extension, 1017 -> 496 行)。
+skillpedia_page.dart facade+parts (2027-01-01 wuse: 逐字拆 part/extension, 1013 -> 16 行)。
+data_pay_probes.dart facade+parts (2027-01-01 wuse: 逐字拆 part/extension, 1178 -> 11 行)。
+models_groups.dart facade+parts (2027-01-01 wuse: 逐字拆 part/extension, 1169 -> 383 行)。
+agents_page_dialogs.dart facade+parts (2027-01-01 wuse: 逐字拆 part/extension, 1149 -> 924 行)。
+agents_page_conversation.dart facade+parts (2027-01-01 wuse: 逐字拆 part/extension, 1126 -> 578 行)。
+main_shell.dart facade+parts (2027-01-01 wuse: 逐字拆 part/extension, 1265 -> 739 行)。
+main_settings_panel.dart facade+parts (2027-01-01 wuse: 逐字拆 part/extension, 1185 -> 504 行)。
 connectors_batch1_comms_corpus.py facade+parts (2027-01-01 wuse: 逐字拆 connectors_batch1_comms_corpus_part*.py, exec 同命名空间, 1728 -> 24 行)。
 test_review_flow_card1.py facade+parts (2027-01-01 wuse: 逐字拆 review_flow_card1_test_part*.py, exec 同命名空间, 1626 -> 28 行)。
 connectors_batch1_comms_core.py facade+parts (2027-01-01 wuse: 逐字拆 connectors_batch1_comms_core_part*.py, exec 同命名空间, 1222 -> 33 行)。

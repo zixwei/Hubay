@@ -22,6 +22,10 @@ String _mainSource() => <String>[
       'lib/main_shell.dart',
       'lib/main_update.dart',
       'lib/main_settings_panel.dart',
+      'lib/main_shell_ext1.dart',
+      'lib/main_shell_ext2.dart',
+      'lib/main_settings_panel_ext1.dart',
+      'lib/main_settings_panel_ext2.dart',
     ].map((String p) => File(p).readAsStringSync()).join('\n');
 
 void main() {
@@ -253,7 +257,7 @@ void main() {
             '_fetchConnectors(showLoading: false)',
       };
       pages.forEach((String path, String call) {
-        final String src = File(path).readAsStringSync();
+        final String src = <String>[path, ...Directory(path.substring(0, path.lastIndexOf('/'))).listSync().whereType<File>().map((File f) => f.path).where((String x) => x.contains('${path.split('/').last.replaceAll('.dart','')}_'))].map((String x) => File(x).readAsStringSync()).join('\n');
         expect(src, contains('this.visitGeneration = 0'), reason: path);
         expect(
             src,
