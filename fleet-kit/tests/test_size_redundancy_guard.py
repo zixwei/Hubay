@@ -218,6 +218,13 @@ LINE_CEILINGS = {
     "flutter-app/test/connector_cloud_sync_test_r3.dart": 464,
     "flutter-app/test/connector_cloud_sync_test_r4.dart": 342,
     "flutter-app/test/connector_cloud_sync_test_r5_r6.dart": 611,
+    # approvals_page_stuck_test split: was one 1,660-line
+    # file; each piece only shrinks from here.
+    "flutter-app/test/approvals_page_stuck_test.dart": 24,
+    "flutter-app/test/approvals_page_stuck_test_basic.dart": 404,
+    "flutter-app/test/approvals_page_stuck_test_fleet.dart": 638,
+    "flutter-app/test/approvals_page_stuck_test_inbox.dart": 373,
+    "flutter-app/test/approvals_page_stuck_test_support.dart": 243,
     # quota_sync.py split (2026-12-31): was one 2,323-line file;
     # facade execs quota_sync_* parts in app/ (payload copies
     # app/ recursively, .py kept), each piece only shrinks.

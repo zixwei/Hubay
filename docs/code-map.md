@@ -273,6 +273,14 @@ main 注册), connector_cloud_sync_test_support (共享假
 墓碑/身份基础族, 498 行)、_r3 (attempt3 R3 五族矩阵,
 464 行)、_r4 (等戳/删除/交错矩阵, 342 行)、_r5_r6
 (补推/意图矩阵, 611 行); 六文件 ceiling 进 test_size_redundancy_guard 只许降。
+`flutter-app/test/approvals_page_stuck_test.dart` 1,660 行
+按域 move-only 拆 part 文件 (test 块逐字搬移, 51 个 test
+名/顺序不变): 主文件 24 行 (imports/part 指令/main 注册),
+_support (共享假 client/夹具/_expandBoard, 243 行)、_basic (批准/拒绝/
+counts/超时/代次/一键批准 B1, 404 行)、_inbox (始终允许/决策收件箱/
+ownerCanReview 矩阵, 373 行)、_fleet (一键验收/fleet 板 degraded/
+乱序, 含原 main 内局部 helper, 638 行); 五文件 ceiling 进
+test_size_redundancy_guard 只许降。
 `fleet-kit/app/quota_sync.py` 2,323 行按域 move-only 拆 part
 文件 (门面 121 行留 docstring/imports 与分段加载器, 八段
 limits 156/normalize 325/variants 233/shapes 271/binding
