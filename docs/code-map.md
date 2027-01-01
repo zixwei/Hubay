@@ -342,6 +342,14 @@ create 150/advance 185/evaluate 175/review 213/control 116
 monkeypatch/导入面不变; 打包核查: build_hub_payload 递归
 拷贝 fleet-kit/app 且保留 .py, 分段随门面进 payload);
 十一文件 ceiling 进 test_size_redundancy_guard 只许降。
+`fleet-kit/app/group_chats.py` 1,482 行按域 move-only 拆 part
+文件 (门面 131 行留 docstring/imports/常量/异常与分段加载器,
+七段 helpers 107/ack 59/views 228/chats 311/messages 316/
+timeline 251/handoff 107 逐字 exec 进门面命名空间, 同
+secret_vault 模式, 共享全局/list cache 锁/hook 注册/
+monkeypatch/导入面不变; 打包核查: build_hub_payload 递归
+拷贝 fleet-kit/app 且保留 .py, 分段随门面进 payload);
+八文件 ceiling 进 test_size_redundancy_guard 只许降。
 
 ## 2. 前端: 共用与页面隔开
 
