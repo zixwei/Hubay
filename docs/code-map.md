@@ -175,6 +175,13 @@ schema SQL (SCHEMA 字面量逐字拆入 storage/schema_part{1,2,3}.py
 main.py facade+parts (2027-01-01 wuse: app 组装后逐字拆
 main_middleware/wiring/startup/handlers.py, exec 同命名空间,
 main.py 1,508 -> 404 行)。
+connectors_batch1_comms_corpus.py facade+parts (2027-01-01 wuse: 逐字拆 connectors_batch1_comms_corpus_part*.py, exec 同命名空间, 1728 -> 24 行)。
+test_review_flow_card1.py facade+parts (2027-01-01 wuse: 逐字拆 review_flow_card1_test_part*.py, exec 同命名空间, 1626 -> 28 行)。
+connectors_batch1_comms_core.py facade+parts (2027-01-01 wuse: 逐字拆 connectors_batch1_comms_core_part*.py, exec 同命名空间, 1222 -> 33 行)。
+test_connectors_batch1_comms.py facade+parts (2027-01-01 wuse: 逐字拆 connectors_batch1_comms_test_part*.py, exec 同命名空间, 1209 -> 252 行)。
+test_chatgpt_codex_official_adapter.py facade+parts (2027-01-01 wuse: 逐字拆 chatgpt_codex_official_adapter_test_part*.py, exec 同命名空间, 1110 -> 30 行)。
+test_login_identity.py facade+parts (2027-01-01 wuse: 逐字拆 login_identity_test_part*.py, exec 同命名空间, 1043 -> 35 行)。
+test_yrqyzz_events_stream.py facade+parts (2027-01-01 wuse: 逐字拆 yrqyzz_events_stream_test_part*.py, exec 同命名空间, 1020 -> 41 行)。
 metrics.py facade+parts (2027-01-01 wuse: 逐字拆 metrics_part*.py, exec 同命名空间, 1152 -> 45 行)。
 hub_restore_drill_verify.py facade+parts (2027-01-01 wuse: 逐字拆 hub_restore_drill_verify_part*.py, exec 同命名空间, 1135 -> 38 行)。
 e2e_sync.py facade+parts (2027-01-01 wuse: 逐字拆 e2e_sync_part*.py, exec 同命名空间, 1094 -> 84 行)。
