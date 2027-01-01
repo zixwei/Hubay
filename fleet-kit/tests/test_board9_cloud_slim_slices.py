@@ -52,6 +52,7 @@ class OutboundInventoryPinTest(unittest.TestCase):
         self.assertEqual(self._sites(r"\bopen_no_redirect\b"), {
             "outbound.py", "billing.py", "fcm_sender.py",
             "login_identity.py", "nexus_proof.py", "oauth_hub.py",
+            "oauth_hub_provider.py",
             "quota_adapters.py", "skillpedia.py", "vendor_runners.py",
         })
 
