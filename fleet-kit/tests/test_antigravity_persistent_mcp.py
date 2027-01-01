@@ -553,6 +553,9 @@ def test_packaging_stdlib_prune_and_antigravity_docs():
 
     shipped_files = [
         ROOT / "fleet-kit/app/remote_mcp.py",
+        ROOT / "fleet-kit/app/remote_mcp_part1.py",
+        ROOT / "fleet-kit/app/remote_mcp_part2.py",
+        ROOT / "fleet-kit/app/remote_mcp_part3.py",
         ROOT / "fleet-kit/app/remote_mcp_fleet.py",
         ROOT / "fleet-kit/mcp_server.py",
         ROOT / "plugins/octopus/scripts/mcp_proxy.py",
