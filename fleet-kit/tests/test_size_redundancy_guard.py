@@ -192,6 +192,17 @@ LINE_CEILINGS = {
     "fleet-kit/app/routers/tasks_lifecycle.py": 168,
     "fleet-kit/app/routers/tasks_messages.py": 322,
     "fleet-kit/app/routers/tasks_artifacts.py": 154,
+    # test_plugins_entry_gate split (2026-12-31): was one
+    # 2,138-line file; facade execs plugins_entry_gate_* parts
+    # (no test_ prefix, nodeids unchanged), only shrink.
+    "fleet-kit/tests/test_plugins_entry_gate.py": 178,
+    "fleet-kit/tests/plugins_entry_gate_rows1_19.py": 242,
+    "fleet-kit/tests/plugins_entry_gate_rows20_38.py": 271,
+    "fleet-kit/tests/plugins_entry_gate_rows39_50_extra.py": 385,
+    "fleet-kit/tests/plugins_entry_gate_boundary_limitations.py": 118,
+    "fleet-kit/tests/plugins_entry_gate_wuse_a.py": 413,
+    "fleet-kit/tests/plugins_entry_gate_wuse_b_l09.py": 300,
+    "fleet-kit/tests/plugins_entry_gate_wuse_l10_c.py": 267,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
