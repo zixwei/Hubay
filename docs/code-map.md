@@ -170,6 +170,8 @@ global_search.py, __init__ 原地重导出全部名字, 外部名
 connect/insert_hub_event/now_iso 等懒解析经包取保 monkeypatch 面,
 insert_task 内部 body 写经包懒解析保 _insert_message_row patch 面;
 storage/__init__.py 3,909 -> 2,370 行)。schema (init_db 627 行逐字搬入 storage/schema.py, __init__ 2,370 -> 1,783 行)。
+schema SQL (SCHEMA 字面量逐字拆入 storage/schema_part{1,2,3}.py
+各约 407 行, __init__ 拼接 byte-identical, __init__ 1,783 -> 582 行)。
 更早已拆: job_queue, pool, openai_adapter, vendor_adapter。
 
 plugins 拆分: `fleet-kit/app/plugins.py` 3,029 行按域
