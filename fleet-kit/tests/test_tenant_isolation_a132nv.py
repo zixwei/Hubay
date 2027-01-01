@@ -613,6 +613,57 @@ def test_kill_switch_template_and_lowercase_method(client, monkeypatch):
     assert client.get("/tasks", headers=ADMIN).status_code == 200
 
 
+@pytest.mark.parametrize("entry,method,path,disabled", [
+    # Legal baselines: plain parameter and exact path stay as before.
+    ("GET /tasks/{task_id}", "GET", "/tasks/abc", True),
+    ("GET /tasks/{task_id}", "GET", "/tasks/a/b", False),
+    ("GET /tasks/{task_id}", "POST", "/tasks/abc", False),
+    ("GET /tasks", "GET", "/tasks", True),
+    ("GET /tasks", "GET", "/tasks/abc", False),
+    # {name:path} matches one segment, many segments, deep paths.
+    ("GET /files/{file_path:path}", "GET", "/files/a.txt", True),
+    ("GET /files/{file_path:path}", "GET", "/files/dir/a.txt", True),
+    ("GET /files/{file_path:path}", "GET", "/files/a/b/c/d", True),
+    ("get /files/{file_path:path}/", "GET", "/files/a/b/", True),
+    ("GET /files/{file_path:path}", "DELETE", "/files/a/b", False),
+    # Boundaries: empty value and prefix lookalikes never match.
+    ("GET /files/{file_path:path}", "GET", "/files", False),
+    ("GET /files/{file_path:path}", "GET", "/files/", False),
+    ("GET /files/{file_path:path}", "GET", "/filesx/a/b", False),
+    ("GET /files/{file_path:path}", "GET", "/other/a/b", False),
+    # Mid-template :path still honours the static suffix.
+    ("GET /files/{file_path:path}/meta", "GET", "/files/a/meta", True),
+    ("GET /files/{file_path:path}/meta", "GET",
+     "/files/a/b/meta", True),
+    ("GET /files/{file_path:path}/meta", "GET",
+     "/files/a/meta/meta", True),
+    ("GET /files/{file_path:path}/meta", "GET", "/files/a/b", False),
+    ("GET /files/{file_path:path}/meta", "GET",
+     "/files/a/metax", False),
+    # Mixed parameters: plain stays one segment, :path spans the rest.
+    ("GET /{tenant}/files/{file_path:path}", "GET",
+     "/t1/files/a/b", True),
+    ("GET /{tenant}/files/{file_path:path}", "GET",
+     "/t1/t2/files/a", False),
+    # Bypass-shaped values fail closed under a :path kill entry.
+    ("GET /files/{file_path:path}", "GET", "/files/../tasks", True),
+    ("GET /files/{file_path:path}", "GET", "/files//a", True),
+    ("GET /files/{file_path:path}", "GET", "/files/a%2Fb", True),
+    # Only the exact lowercase path converter spans segments; other
+    # converter forms keep the prior single-segment behaviour.
+    ("GET /items/{item_id:int}", "GET", "/items/42", True),
+    ("GET /items/{item_id:int}", "GET", "/items/4/2", False),
+    ("GET /files/{file_path:Path}", "GET", "/files/a", True),
+    ("GET /files/{file_path:Path}", "GET", "/files/a/b", False),
+    ("GET /files/{file_path:pathx}", "GET", "/files/a/b", False),
+    ("GET /files/{file_path:path:extra}", "GET", "/files/a/b", False),
+])
+def test_kill_switch_path_converter_matrix(monkeypatch, entry, method,
+                                           path, disabled):
+    monkeypatch.setenv(ti.DISABLED_ROUTES_ENV, entry)
+    assert ti.route_disabled(method, path) is disabled
+
+
 def test_tenant_id_param_case_and_blank_forms_rejected(client):
     _seed(client)
     for query in ("TENANT_ID=tenant-b", "Tenant_Id=tenant-a",
