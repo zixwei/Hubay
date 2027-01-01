@@ -32,6 +32,11 @@ LINE_CEILINGS = {
     "fleet-kit/app/main_wiring.py": 321,
     "fleet-kit/app/main_startup.py": 237,
     "fleet-kit/app/main_handlers.py": 203,
+    "fleet-kit/app/native_agents.py": 44,
+    "fleet-kit/app/native_agents_part1.py": 379,
+    "fleet-kit/app/native_agents_part2.py": 424,
+    "fleet-kit/app/native_agents_part3.py": 429,
+    "fleet-kit/app/native_agents_part4.py": 126,
     "flutter-app/lib/core/third_party_connectors.dart": 97,  # +6 store +6 verify part directives
     # agents_page split (2026-12-31): was one 2,614-line file;
     # facade+core in main, domain mixins in parts, only shrink.
