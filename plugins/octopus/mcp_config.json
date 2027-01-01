@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "octopus": {
+      "command": "python3",
+      "args": [
+        "-c",
+        "import os, pathlib, runpy; root = os.environ.get('PLUGIN_ROOT') or str(pathlib.Path('plugins/octopus').resolve()); runpy.run_path(os.path.join(root, 'scripts', 'mcp_proxy.py'), run_name='__main__')"
+      ]
+    }
+  }
+}

@@ -110,7 +110,7 @@ def test_remote_mcp_auth_and_protocol_lifecycle(hub):
     info_json = info.json()
     assert info_json["endpoint"] == "https://octopus.tailnet.ts.net/mcp"
     assert info_json["agent_id"] == "antigravity"
-    assert info_json["tool_count"] == 21
+    assert info_json["tool_count"] == 29
 
     # initialize + notifications/initialized + ping + tools/list
     init_r = _mcp(hub, "initialize", {"protocolVersion": "2025-03-26"})
@@ -129,6 +129,12 @@ def test_remote_mcp_auth_and_protocol_lifecycle(hub):
     tool_names = {t["name"] for t in tools_r.json()["result"]["tools"]}
     for expected in (
         "heartbeat",
+        "list_tasks",
+        "fleet_board",
+        "fleet_claim",
+        "fleet_handoff",
+        "fleet_deliver",
+        "fleet_review",
         "update_task_status",
         "list_group_chats",
         "group_send",

@@ -34,6 +34,7 @@ from app.messaging import loads_stored_json
 from app.messaging.bus import bus
 from app import orchestration as orchestrator
 from app import registry
+from app import remote_mcp_fleet
 
 router = APIRouter(tags=["remote-mcp"])
 
@@ -443,6 +444,10 @@ _OUTPUT_PROPERTIES = {
         "agent_id": {"type": "string"},
     },
 }
+
+TOOLS_SPEC.extend(remote_mcp_fleet.FLEET_TOOLS_SPEC)
+TOOL_POLICIES.update(remote_mcp_fleet.FLEET_TOOL_POLICIES)
+_OUTPUT_PROPERTIES.update(remote_mcp_fleet.FLEET_OUTPUT_PROPERTIES)
 
 for _tool in TOOLS_SPEC:
     _scope, _read_only, _destructive, _idempotent, _open_world = TOOL_POLICIES[
@@ -1036,6 +1041,10 @@ def _call_tool(name: str, args: dict, auth: dict, policy_ctx: dict | None = None
         return blackboard_service.get_classroom_brief_data(
             tenant_id, limit=limit, visible_agent_id=caller_agent
         )
+
+    fleet_result = remote_mcp_fleet.call_fleet_tool(name, args, auth)
+    if fleet_result is not None:
+        return fleet_result
 
     raise KeyError(f"unknown tool: {name}")
 

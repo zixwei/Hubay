@@ -282,7 +282,7 @@ def test_stdio_initialize_protocol_version():
     assert probe["protocol_version"]  # non-empty string
 
 
-def test_stdio_list_tools_exactly_seventeen():
+def test_stdio_list_tools_exactly_twenty_six():
     # #k0v13z: get_events is the seventh tool (fire-and-forget catch-up).
     # #wh7dgs: get_skill/search_skills are the eighth and ninth tools.
     # cloud-mcp: heartbeat, list_group_chats, group_send, group_read bring
@@ -290,10 +290,17 @@ def test_stdio_list_tools_exactly_seventeen():
     # install) makes fourteen so Antigravity/Gemini CLI can collaborate in
     # group chats and stay online over MCP without separate shell scripts.
     # embedded facade: list_agents/list_deliveries/list_approvals (read-only)
-    # bring the total to seventeen.
+    # bring the total to seventeen; Antigravity persistent-MCP adds the
+    # eight fleet tools (ack_delivery, task_ledger, fleet_*) for 26 (incl. list_tasks).
     probe = asyncio.run(_stdio_probe())
     assert probe["tool_names"] == [
+        "ack_delivery",
         "create_task",
+        "fleet_board",
+        "fleet_claim",
+        "fleet_deliver",
+        "fleet_handoff",
+        "fleet_review",
         "get_events",
         "get_skill",
         "get_task",
@@ -306,10 +313,12 @@ def test_stdio_list_tools_exactly_seventeen():
         "list_group_chats",
         "list_installed_skills",
         "list_messages",
+        "list_tasks",
         "post_message",
         "receipt",
         "search_skills",
         "set_status",
+        "task_ledger",
     ]
 
 

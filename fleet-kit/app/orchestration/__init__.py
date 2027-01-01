@@ -244,12 +244,14 @@ def get_task(task_id: str):
 def list_tasks(tenant_id: str | None = None, group_id: str | None = None,
                participant_agent_id: str | None = None, project_id: str | None = None,
                limit: int | None = 200, before_task_id: str | None = None,
-               with_cursor: bool = False, updated_after=None, query=None):
+               with_cursor: bool = False, updated_after=None, query=None,
+               statuses=None):
     return db.list_tasks(tenant_id, group_id=group_id,
                          participant_agent_id=participant_agent_id,
                          project_id=project_id, limit=limit,
                          before_task_id=before_task_id, with_cursor=with_cursor,
-                         updated_after=updated_after, query=query)
+                         updated_after=updated_after, query=query,
+                         statuses=statuses)
 
 
 def count_tasks_filtered(tenant_id=None, group_id=None,

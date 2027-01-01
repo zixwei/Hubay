@@ -763,8 +763,12 @@ def _resolve_task_cursor(conn, tenant_id, cursor):
 
 
 def _task_filter(tenant_id, group_id, participant_agent_id, project_id,
-                 before_task_id, conn, query=None):
+                 before_task_id, conn, query=None, statuses=None):
     conditions, params = [], []
+    if statuses:
+        marks = ", ".join("?" for _ in statuses)
+        conditions.append(f"status IN ({marks})")
+        params.extend(statuses)
     if tenant_id:
         conditions.append("tenant_id = ?"); params.append(tenant_id)
     if group_id is not None:
@@ -871,10 +875,11 @@ END
 """
 
 
-def list_tasks(tenant_id=None, group_id=None, participant_agent_id=None, project_id=None, limit=200, before_task_id=None, with_cursor=False, updated_after=None, query=None):
+def list_tasks(tenant_id=None, group_id=None, participant_agent_id=None, project_id=None, limit=200, before_task_id=None, with_cursor=False, updated_after=None, query=None, statuses=None):
     with connect() as conn:
         where, params = _task_filter(tenant_id, group_id, participant_agent_id,
-                                     project_id, before_task_id, conn, query=query)
+                                     project_id, before_task_id, conn, query=query,
+                                     statuses=statuses)
         if updated_after is not None:
             # #jty691 M2/B2/B4: (epoch_us, task_id) composite,
             # ascending; same-instant rows neither dropped nor

@@ -67,6 +67,10 @@ void main() {
       expect(connectableAgentById(id)!.guide, contains('不称已适配本体'),
           reason: id);
     }
+    expect(connectableAgentById('antigravity')!.guide,
+        contains('FLEET_HUB_URL'));
+    expect(connectableAgentById('antigravity')!.guide,
+        contains('plugins/octopus/mcp_config.json'));
     expect(connectableAgentById('grok')!.vendorLabel, 'xAI');
     expect(connectableAgentById('grok')!.guide, contains('不是普通轮询成员'));
     expect(connectableAgentById('grok')!.guide, contains('grok.com/connectors'));

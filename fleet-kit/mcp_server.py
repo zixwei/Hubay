@@ -39,9 +39,47 @@ from mcp.server.fastmcp import FastMCP
 
 from app.proxy_env import sanitized_no_proxy_env
 
-HUB_URL = os.environ.get("FLEET_HUB_URL", "http://127.0.0.1:8000").rstrip("/")
-AGENT_KEY = os.environ.get("FLEET_AGENT_API_KEY", "")
+HUB_URL = os.environ.get("FLEET_HUB_URL", "").rstrip("/")
+AGENT_KEY = os.environ.get("FLEET_AGENT_API_KEY") or os.environ.get("FLEET_AGENT_KEY", "")
 AGENT_ID = os.environ.get("FLEET_AGENT_ID", "")
+
+_DEFAULT_STATE_CANDIDATES = (
+    "~/.octopus-antigravity.json",
+    "~/.octopus-agent.json",
+)
+
+
+def _resolve_config() -> tuple[str, str]:
+    """Resolve (hub_url, agent_key): explicit globals/env win over state file.
+
+    Keeping FLEET_HUB_URL ahead of state['hub'] means changing FLEET_HUB_URL
+    migrates the Hub origin in one place without re-redeeming the agent key.
+    """
+    hub = HUB_URL or os.environ.get("FLEET_HUB_URL", "").rstrip("/")
+    key = AGENT_KEY or os.environ.get("FLEET_AGENT_API_KEY") or os.environ.get(
+        "FLEET_AGENT_KEY", ""
+    )
+    if not (hub and key):
+        explicit_state = os.environ.get("OCTOPUS_STATE_FILE", "").strip()
+        candidates = (
+            (explicit_state,)
+            if explicit_state
+            else tuple(os.path.expanduser(p) for p in _DEFAULT_STATE_CANDIDATES)
+        )
+        for path in candidates:
+            if path and os.path.isfile(path):
+                try:
+                    with open(path, encoding="utf-8") as fh:
+                        st = json.load(fh)
+                    if isinstance(st, dict):
+                        hub = hub or str(st.get("hub") or "").rstrip("/")
+                        key = key or str(st.get("agent_key") or "")
+                        if hub and key:
+                            break
+                except (OSError, ValueError):
+                    continue
+    return (hub or "http://127.0.0.1:8000"), key
+
 
 if os.environ.get("FLEET_API_KEY"):
     # stderr: stdout carries the MCP stdio protocol.
@@ -54,7 +92,7 @@ if os.environ.get("FLEET_API_KEY"):
 mcp = FastMCP(
     "fleet-kit",
     instructions=(
-        "Octopus Kit 1.0 task ledger. Tools talk to a local Hub. "
+        "Octopus Kit 1.0 task ledger. Tools talk to a local or remote Hub. "
         "Not A2A-certified. Dispatch with create_task and move on; results "
         "come back as events, never by waiting. Realtime means checking "
         "events on your next turn (one get_events call from your last "
@@ -64,9 +102,12 @@ mcp = FastMCP(
 
 
 def _headers() -> dict[str, str]:
-    if not AGENT_KEY:
-        raise RuntimeError("Set FLEET_AGENT_API_KEY (this host's agent key)")
-    if AGENT_KEY.startswith("${"):
+    _, key = _resolve_config()
+    if not key:
+        raise RuntimeError(
+            "Set FLEET_AGENT_API_KEY / FLEET_AGENT_KEY (or redeem into ~/.octopus-antigravity.json)"
+        )
+    if key.startswith("${"):
         raise RuntimeError(
             "FLEET_AGENT_API_KEY is still the mcp-host.example.json placeholder; "
             "generate keys with: python3 scripts/gen_keys.py demo --mcp-host mcp-host.json"
@@ -75,7 +116,7 @@ def _headers() -> dict[str, str]:
     # browser warning page when the Hub is reached via serveo (#95 R4);
     # harmless on other tunnels / loopback.
     return {
-        "X-API-Key": AGENT_KEY,
+        "X-API-Key": key,
         "Content-Type": "application/json",
         "serveo-skip-browser-warning": "true",
     }
@@ -91,10 +132,11 @@ def _client() -> httpx.Client:
     # system proxy env vars so agents behind a proxy can reach it.
     # NO_PROXY is cleaned first: a bracketed "[::1]" entry makes httpx
     # raise InvalidURL while constructing the client (2026-12-23).
-    if _is_local_hub(HUB_URL):
-        return httpx.Client(base_url=HUB_URL, timeout=30.0, trust_env=False)
+    hub, _ = _resolve_config()
+    if _is_local_hub(hub):
+        return httpx.Client(base_url=hub, timeout=30.0, trust_env=False)
     with sanitized_no_proxy_env():
-        return httpx.Client(base_url=HUB_URL, timeout=30.0, trust_env=True)
+        return httpx.Client(base_url=hub, timeout=30.0, trust_env=True)
 
 
 def _json(resp: httpx.Response) -> Any:
@@ -460,6 +502,130 @@ def list_approvals(status: str | None = None, limit: int = 50) -> str:
         params["status"] = status
     with _client() as c:
         r = c.get("/approvals", headers=_headers(), params=params)
+    return json.dumps(_json(r), ensure_ascii=False)
+
+
+@mcp.tool()
+def list_tasks(
+    limit: int = 50,
+    q: str | None = None,
+) -> str:
+    """List tasks visible to this agent (inbox view)."""
+    params: dict[str, Any] = {"limit": max(1, min(int(limit), 500))}
+    if q:
+        params["q"] = q
+    with _client() as c:
+        r = c.get("/tasks", headers=_headers(), params=params)
+    return json.dumps(_json(r), ensure_ascii=False)
+
+
+@mcp.tool()
+def ack_delivery(delivery_id: str) -> str:
+    """Idempotently ACK an inbox delivery addressed to this agent."""
+    encoded = urllib.parse.quote(delivery_id, safe="")
+    with _client() as c:
+        r = c.post(f"/deliveries/{encoded}/ack", headers=_headers())
+    return json.dumps(_json(r), ensure_ascii=False)
+
+
+@mcp.tool()
+def task_ledger(task_id: str, fleet: bool = False) -> str:
+    """Read the audit and delivery ledger chain for a task or P0 Fleet card."""
+    encoded = urllib.parse.quote(task_id, safe="")
+    path = f"/fleet/tasks/{encoded}/ledger" if fleet else f"/tasks/{encoded}/ledger"
+    with _client() as c:
+        r = c.get(path, headers=_headers())
+    return json.dumps(_json(r), ensure_ascii=False)
+
+
+@mcp.tool()
+def fleet_board() -> str:
+    """Read the nine-state P0 Fleet task board (tasks, leases, handoff snapshots)."""
+    with _client() as c:
+        r = c.get("/fleet/board", headers=_headers())
+    return json.dumps(_json(r), ensure_ascii=False)
+
+
+@mcp.tool()
+def fleet_claim(
+    task_id: str,
+    lease_minutes: int | None = None,
+    restatement: str | None = None,
+) -> str:
+    """Claim an open or handed-off P0 Fleet task card."""
+    encoded = urllib.parse.quote(task_id, safe="")
+    body: dict[str, Any] = {}
+    if lease_minutes is not None:
+        body["lease_minutes"] = int(lease_minutes)
+    if restatement:
+        body["restatement"] = restatement
+    with _client() as c:
+        r = c.post(
+            f"/fleet/tasks/{encoded}/claim",
+            headers=_headers(),
+            json=body or None,
+        )
+    return json.dumps(_json(r), ensure_ascii=False)
+
+
+@mcp.tool()
+def fleet_handoff(
+    task_id: str,
+    to: str,
+    goal: str,
+    acceptance: list[str],
+    next_steps: list[str],
+    done: list[str] | None = None,
+    blocker: str | None = None,
+    note: str | None = None,
+) -> str:
+    """Hand off a P0 Fleet task card to a designated next agent."""
+    encoded = urllib.parse.quote(task_id, safe="")
+    snapshot: dict[str, Any] = {
+        "goal": goal,
+        "acceptance": acceptance,
+        "next_steps": next_steps,
+    }
+    if done:
+        snapshot["done"] = done
+    if blocker:
+        snapshot["blocker"] = blocker
+    body = {"to": to, "note": note or "", "snapshot": snapshot}
+    with _client() as c:
+        r = c.post(f"/fleet/tasks/{encoded}/handoff", headers=_headers(), json=body)
+    return json.dumps(_json(r), ensure_ascii=False)
+
+
+@mcp.tool()
+def fleet_deliver(
+    attempt_id: str,
+    output_ref: str,
+    head: str | None = None,
+) -> str:
+    """Deliver a claimed P0 Fleet attempt into review (status -> in_review)."""
+    encoded = urllib.parse.quote(attempt_id, safe="")
+    body: dict[str, Any] = {"output_ref": output_ref}
+    if head:
+        body["head"] = head
+    with _client() as c:
+        r = c.post(f"/fleet/attempts/{encoded}/deliver", headers=_headers(), json=body)
+    return json.dumps(_json(r), ensure_ascii=False)
+
+
+@mcp.tool()
+def fleet_review(
+    task_id: str,
+    accept: bool,
+    note: str | None = None,
+    head: str | None = None,
+) -> str:
+    """Review (accept or return) an in_review P0 Fleet task card (reviewer/dispatcher only)."""
+    encoded = urllib.parse.quote(task_id, safe="")
+    body: dict[str, Any] = {"accept": bool(accept), "note": note or ""}
+    if head:
+        body["head"] = head
+    with _client() as c:
+        r = c.post(f"/fleet/tasks/{encoded}/review", headers=_headers(), json=body)
     return json.dumps(_json(r), ensure_ascii=False)
 
 
