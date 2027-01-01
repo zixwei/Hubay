@@ -60,7 +60,7 @@ def test_pwa_shell_manifest_sw_and_icon(pwa_client):
 
 def test_agent_status_dot_colors(pwa_client):
     # 状态灯两端一致 (2026-12-21): 空闲绿, 运行中黄, 等批准橙, 离线红。
-    text = pwa_client.get("/app").text
+    text = pwa_client.get("/app").text + pwa_client.get("/app/app.css").text + pwa_client.get("/app/app1.js").text + pwa_client.get("/app/app2.js").text
     assert ".agent-dot.idle { background: #22c55e; }" in text
     assert ".agent-dot.running { background: #facc15; }" in text
     assert ".agent-dot.waiting { background: #f59e0b; }" in text
@@ -84,7 +84,7 @@ def test_agent_dot_state_behavior_matrix(pwa_client):
 
     node = shutil.which("node")
     assert node, "node required for JS derivation behavior test"
-    text = pwa_client.get("/app").text
+    text = pwa_client.get("/app").text + pwa_client.get("/app/app.css").text + pwa_client.get("/app/app1.js").text + pwa_client.get("/app/app2.js").text
     start = text.index("function agentDotState")
     end = text.index("\n  }\n", start) + len("\n  }\n")
     fn = text[start:end]

@@ -1,5 +1,5 @@
-const CACHE_NAME = "octopus-pwa-v1";
-const SHELL_ASSETS = ["/app", "/manifest.json", "/app/icon.svg"];
+const CACHE_NAME = "octopus-pwa-v2";
+const SHELL_ASSETS = ["/app", "/manifest.json", "/app/icon.svg", "/app/app.css", "/app/app1.js", "/app/app2.js"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

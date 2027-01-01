@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 HTML = (Path(__file__).resolve().parents[1]
-        / "app" / "pwa_static" / "index.html").read_text(encoding="utf-8")
+        / "app" / "pwa_static" / "index.html").read_text(encoding="utf-8") + (Path(__file__).resolve().parents[1] / "app" / "pwa_static" / "app.css").read_text(encoding="utf-8") + (Path(__file__).resolve().parents[1] / "app" / "pwa_static" / "app1.js").read_text(encoding="utf-8") + (Path(__file__).resolve().parents[1] / "app" / "pwa_static" / "app2.js").read_text(encoding="utf-8")
 
 
 def test_secrets_tab_exists():

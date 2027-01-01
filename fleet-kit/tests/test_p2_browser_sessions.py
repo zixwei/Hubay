@@ -256,7 +256,7 @@ def test_sse_session_check_and_heartbeat(client, monkeypatch):
 
 def test_pwa_closed_set_and_no_key_storage():
     html = (pathlib.Path(__file__).parent.parent / "app" / "pwa_static"
-            / "index.html").read_text()
+            / "index.html").read_text() + (pathlib.Path(__file__).parent.parent / "app" / "pwa_static" / "app.css").read_text() + (pathlib.Path(__file__).parent.parent / "app" / "pwa_static" / "app1.js").read_text() + (pathlib.Path(__file__).parent.parent / "app" / "pwa_static" / "app2.js").read_text()
     assert 'IDB_CLOSED_SET = ["octopus", "octopus-pwa", "octopus-cache", ' \
            '"fleet", "agent-fleet"]' in html
     assert "IDB_CLOSED_SET.includes(db.name)" in html
