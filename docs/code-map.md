@@ -300,6 +300,15 @@ skills_sync 154/etag_paging 222/inbox_incremental 467
 无 test_ 前缀不被 pytest 独立收集, 67 个测试 nodeid/顺序/
 parametrize 不变); 九文件 ceiling 进
 test_size_redundancy_guard 只许降。
+`fleet-kit/tests/test_mcp_approval_tiers_regressions.py` 1,697
+行按域 move-only 拆 part 文件 (门面 116 行留
+docstring/imports/常量/hub fixture/共享 helper 与分段
+加载器, 五段 core 351/f6r_payloads 183/f6r_matrix 271/
+f6r_blob_fleet 394/round11_12 405 逐字 exec 进门面
+命名空间, 同 test_agent_connect 模式; part 无 test_
+前缀不被 pytest 独立收集, 24 个测试 nodeid/顺序/skip
+不变); 六文件 ceiling 进 test_size_redundancy_guard
+只许降。
 `fleet-kit/app/secret_vault.py` 1,889 行按域 move-only 拆 part
 文件 (门面 133 行留 docstring/imports 与分段加载器, 七段
 core 380/metadata 263/connector 336/pair_write 295/crud 218/
