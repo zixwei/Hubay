@@ -402,7 +402,7 @@ void main() {
     // 测试合起来覆盖: task_detail 把 message.senderAgentId 同时
     // 传给 teammateVendor 与 teammateName, 不传固定值/空值。
     final String src =
-        File('lib/pages/task_detail_page.dart').readAsStringSync();
+        <String>['lib/pages/task_detail_page.dart','lib/pages/task_detail_page_ext1.dart','lib/pages/task_detail_page_ext2.dart','lib/pages/task_detail_page_ext3.dart'].map((String x) => File(x).readAsStringSync()).join('\n');
     expect(src, contains('teammateVendor: message.senderAgentId'));
     expect(src, contains('teammateName: message.senderAgentId'));
   });

@@ -105,13 +105,13 @@ void main() {
       'connectors_page',
     ];
     for (final String page in wrapped) {
-      final String src = File('lib/pages/$page.dart').readAsStringSync();
+      final String src = <String>['lib/pages/$page.dart', ...Directory('lib/pages').listSync().whereType<File>().map((File f) => f.path).where((String x) => x.contains('/${page}_'))].map((String x) => File(x).readAsStringSync()).join('\n');
       expect(src, contains('ContentColumn('),
           reason: '$page must cap its single column');
     }
     // Wide surfaces keep full width on purpose (board / multi-pane).
     for (final String page in <String>['tasks_page', 'agents_page']) {
-      final String src = File('lib/pages/$page.dart').readAsStringSync();
+      final String src = <String>['lib/pages/$page.dart', ...Directory('lib/pages').listSync().whereType<File>().map((File f) => f.path).where((String x) => x.contains('/${page}_'))].map((String x) => File(x).readAsStringSync()).join('\n');
       expect(src, isNot(contains('ContentColumn(')),
           reason: '$page is a wide surface and must not be capped');
     }
