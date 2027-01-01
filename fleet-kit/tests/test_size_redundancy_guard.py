@@ -330,6 +330,20 @@ LINE_CEILINGS = {
     "octopus/fleet/board_review.py": 266,
     "octopus/fleet/board_tasks.py": 180,
     "octopus/fleet/board_validate.py": 217,
+    # workflows.py split (2026-12-31): was one 1,716-line
+    # file; facade execs workflows_* parts in app/ (payload
+    # copies app/ recursively, .py kept), each piece only shrinks.
+    "fleet-kit/app/workflows.py": 94,
+    "fleet-kit/app/workflows_core.py": 78,
+    "fleet-kit/app/workflows_templates.py": 305,
+    "fleet-kit/app/workflows_validate.py": 93,
+    "fleet-kit/app/workflows_helpers.py": 200,
+    "fleet-kit/app/workflows_public.py": 136,
+    "fleet-kit/app/workflows_create.py": 150,
+    "fleet-kit/app/workflows_advance.py": 185,
+    "fleet-kit/app/workflows_evaluate.py": 175,
+    "fleet-kit/app/workflows_review.py": 213,
+    "fleet-kit/app/workflows_control.py": 116,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
