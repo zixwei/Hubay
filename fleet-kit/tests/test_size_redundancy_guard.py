@@ -344,6 +344,17 @@ LINE_CEILINGS = {
     "fleet-kit/app/workflows_evaluate.py": 175,
     "fleet-kit/app/workflows_review.py": 213,
     "fleet-kit/app/workflows_control.py": 116,
+    # group_chats.py split (2027-01-01): was one 1,482-line file;
+    # facade execs group_chats_* parts in app/ (payload copies
+    # app/ recursively, .py kept), each piece only shrinks.
+    "fleet-kit/app/group_chats.py": 131,
+    "fleet-kit/app/group_chats_helpers.py": 107,
+    "fleet-kit/app/group_chats_ack.py": 59,
+    "fleet-kit/app/group_chats_views.py": 228,
+    "fleet-kit/app/group_chats_chats.py": 311,
+    "fleet-kit/app/group_chats_messages.py": 316,
+    "fleet-kit/app/group_chats_timeline.py": 251,
+    "fleet-kit/app/group_chats_handoff.py": 107,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
