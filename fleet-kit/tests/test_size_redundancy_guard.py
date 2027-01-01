@@ -278,6 +278,17 @@ LINE_CEILINGS = {
     "fleet-kit/app/secret_vault_crud.py": 218,
     "fleet-kit/app/secret_vault_access.py": 145,
     "fleet-kit/app/secret_vault_audit.py": 144,
+    # connector_sync_pipeline split (2026-12-31): was one
+    # 1,844-line file; each piece only shrinks from here.
+    "flutter-app/lib/core/connector_sync_pipeline.dart": 13,
+    "flutter-app/lib/core/connector_sync_pipeline_models.dart": 300,
+    "flutter-app/lib/core/connector_sync_pipeline_input.dart": 115,
+    "flutter-app/lib/core/connector_sync_pipeline_actions.dart": 179,
+    "flutter-app/lib/core/connector_sync_pipeline_helpers.dart": 223,
+    "flutter-app/lib/core/connector_sync_pipeline_adjudicate.dart": 299,
+    "flutter-app/lib/core/connector_sync_pipeline_repush.dart": 260,
+    "flutter-app/lib/core/connector_sync_pipeline_no_intent.dart": 154,
+    "flutter-app/lib/core/connector_sync_pipeline_veto.dart": 318,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000

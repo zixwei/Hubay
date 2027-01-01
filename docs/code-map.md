@@ -303,6 +303,12 @@ access 145/audit 144 逐字 exec 进门面命名空间, 同 quota_sync
 build_hub_payload 递归拷贝 fleet-kit/app 且保留 .py, 分段随
 门面进 payload); 八文件 ceiling 进 test_size_redundancy_guard
 只许降。
+`flutter-app/lib/core/connector_sync_pipeline.dart` 1,844 行
+按域 move-only 拆 part 文件 (主文件 13 行留文件头与 part 指令,
+无 import; 八段 models 300/input 115/actions 179/helpers 223/
+adjudicate 299/repush 260/no_intent 154/veto 318 逐字同库
+part, 公开 API 不变); 九文件 ceiling 进
+test_size_redundancy_guard 只许降。
 
 ## 2. 前端: 共用与页面隔开
 
