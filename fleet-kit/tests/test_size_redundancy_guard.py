@@ -229,6 +229,18 @@ LINE_CEILINGS = {
     "flutter-app/lib/pages/third_party_connectors_section_dialog.dart": 297,
     "flutter-app/lib/pages/third_party_connectors_section_custom.dart": 341,
     "flutter-app/lib/pages/third_party_connectors_section_hub_rows.dart": 255,
+    # test_agent_connect split (2026-12-31): was one 1,958-line
+    # file; facade execs agent_connect_test_* parts (no test_
+    # prefix, nodeids unchanged), each piece only shrinks.
+    "fleet-kit/tests/test_agent_connect.py": 46,
+    "fleet-kit/tests/agent_connect_test_inbox_dm.py": 210,
+    "fleet-kit/tests/agent_connect_test_skills_install.py": 453,
+    "fleet-kit/tests/agent_connect_test_files.py": 125,
+    "fleet-kit/tests/agent_connect_test_request_retry.py": 126,
+    "fleet-kit/tests/agent_connect_test_redeem.py": 178,
+    "fleet-kit/tests/agent_connect_test_skills_sync.py": 154,
+    "fleet-kit/tests/agent_connect_test_etag_paging.py": 222,
+    "fleet-kit/tests/agent_connect_test_inbox_incremental.py": 467,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
