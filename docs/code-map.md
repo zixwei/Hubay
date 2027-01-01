@@ -329,6 +329,12 @@ test_size_redundancy_guard 只许降。
   门面/core 抽象/字段与生命周期/build, 状态方法按域逐字进
   approvals_page_{load,decide,grants,members,perms,dialogs,card}.dart
   (226/393/230/199/220/279/294), 新逻辑进对应 part, 不回堆主文件。
+  tasks_page.dart 已拆 part (2026-12-31): 主文件 353 行只留
+  门面/core 抽象/字段与生命周期/build, 状态方法按域逐字进
+  tasks_page_{load,questions,create,fleet,fleet_nav,actions,toolbar,sections}.dart
+  (109/153/102/336/179/194/125/182), 列表项/新建对话框进
+  tasks_page_{item,dialog}.dart (155/282), 新逻辑进对应 part,
+  不回堆主文件。
   quota_display.dart 已拆 part 文件 (core/quota_display_fold/segment/stem/
   descriptive/binding/tables.dart, 主文件只留公开 API 与解析门面),
   新逻辑进对应 part, 不回堆主文件、不把共用逻辑继续堆进页面。
