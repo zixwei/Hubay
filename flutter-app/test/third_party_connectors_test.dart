@@ -13,6 +13,20 @@ part 'third_party_connectors_test_catalog.dart';
 part 'third_party_connectors_test_official.dart';
 part 'third_party_connectors_test_batches.dart';
 part 'third_party_connectors_test_matrix.dart';
+part 'third_party_connectors_test_official_part1.dart';
+part 'third_party_connectors_test_official_part2.dart';
+part 'third_party_connectors_test_official_part3.dart';
+part 'third_party_connectors_test_official_part4.dart';
+part 'third_party_connectors_test_matrix_part1.dart';
+part 'third_party_connectors_test_matrix_part2.dart';
+part 'third_party_connectors_test_matrix_part3.dart';
+part 'third_party_connectors_test_matrix_part4.dart';
+part 'third_party_connectors_test_catalog_part1.dart';
+part 'third_party_connectors_test_catalog_part2.dart';
+part 'third_party_connectors_test_catalog_part3.dart';
+part 'third_party_connectors_test_batches_part1.dart';
+part 'third_party_connectors_test_batches_part2.dart';
+part 'third_party_connectors_test_batches_part3.dart';
 
 class _MemorySecretStore implements SecretStore {
   final Map<String, String> values = <String, String>{};
