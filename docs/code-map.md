@@ -350,6 +350,14 @@ secret_vault 模式, 共享全局/list cache 锁/hook 注册/
 monkeypatch/导入面不变; 打包核查: build_hub_payload 递归
 拷贝 fleet-kit/app 且保留 .py, 分段随门面进 payload);
 八文件 ceiling 进 test_size_redundancy_guard 只许降。
+`fleet-kit/app/oauth_hub.py` 1,417 行按域 move-only 拆 part
+文件 (门面 66 行留 docstring/imports 与分段加载器, 九段
+core 207/keys 59/provider 202/flow 202/tokens 91/disconnect
+68/refresh 280/switch 176/audit 94 逐字 exec 进门面命名空间,
+同 secret_vault 模式, 共享全局 transport/monkeypatch/导入面
+不变; 打包核查: build_hub_payload 递归拷贝 fleet-kit/app
+且保留 .py, 分段随门面进 payload); 十文件 ceiling 进
+test_size_redundancy_guard 只许降。
 
 ## 2. 前端: 共用与页面隔开
 

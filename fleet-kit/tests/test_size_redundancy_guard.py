@@ -355,6 +355,19 @@ LINE_CEILINGS = {
     "fleet-kit/app/group_chats_messages.py": 316,
     "fleet-kit/app/group_chats_timeline.py": 251,
     "fleet-kit/app/group_chats_handoff.py": 107,
+    # oauth_hub.py split (2027-01-01): was one 1,417-line
+    # file; facade execs oauth_hub_* parts in app/ (payload
+    # copies app/ recursively, .py kept), each piece only shrinks.
+    "fleet-kit/app/oauth_hub.py": 66,
+    "fleet-kit/app/oauth_hub_core.py": 207,
+    "fleet-kit/app/oauth_hub_keys.py": 59,
+    "fleet-kit/app/oauth_hub_provider.py": 202,
+    "fleet-kit/app/oauth_hub_flow.py": 202,
+    "fleet-kit/app/oauth_hub_tokens.py": 91,
+    "fleet-kit/app/oauth_hub_disconnect.py": 68,
+    "fleet-kit/app/oauth_hub_refresh.py": 280,
+    "fleet-kit/app/oauth_hub_switch.py": 176,
+    "fleet-kit/app/oauth_hub_audit.py": 94,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
