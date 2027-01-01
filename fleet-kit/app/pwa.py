@@ -53,6 +53,25 @@ def pwa_service_worker():
     )
 
 
+@router.get("/app/app.css")
+def pwa_css():
+    return FileResponse(_STATIC_DIR / "app.css", media_type="text/css; charset=utf-8")
+
+
+@router.get("/app/app1.js")
+def pwa_js1():
+    return FileResponse(
+        _STATIC_DIR / "app1.js", media_type="application/javascript; charset=utf-8"
+    )
+
+
+@router.get("/app/app2.js")
+def pwa_js2():
+    return FileResponse(
+        _STATIC_DIR / "app2.js", media_type="application/javascript; charset=utf-8"
+    )
+
+
 @router.get("/app/icon.svg")
 def pwa_icon():
     return FileResponse(_STATIC_DIR / "icon.svg", media_type="image/svg+xml")
