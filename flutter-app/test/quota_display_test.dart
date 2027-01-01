@@ -12,6 +12,12 @@ part 'quota_display_test_core.dart';
 part 'quota_display_test_matrix1.dart';
 part 'quota_display_test_matrix2.dart';
 part 'quota_display_test_matrix3.dart';
+part 'quota_display_test_matrix1_part1.dart';
+part 'quota_display_test_matrix1_part2.dart';
+part 'quota_display_test_matrix1_part3.dart';
+part 'quota_display_test_matrix2_part1.dart';
+part 'quota_display_test_matrix2_part2.dart';
+part 'quota_display_test_matrix2_part3.dart';
 
 /// 卡4 (#m3anys 段B) 变体矩阵: fixture 按 #303 GET /dispatch/quota
 /// snapshots[] 形状构造 (真账号 UNKNOWN, 不连真 Hub)。
