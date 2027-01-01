@@ -81,6 +81,19 @@ LINE_CEILINGS = {
     "flutter-app/lib/core/quota_display_descriptive.dart": 605,
     "flutter-app/lib/core/quota_display_binding.dart": 475,
     "flutter-app/lib/core/quota_display_tables.dart": 1223,
+    # api_client split (2026-12-31): was one 2,991-line file;
+    # each piece only shrinks from here.
+    "flutter-app/lib/core/api_client.dart": 80,
+    "flutter-app/lib/core/api_client_account.dart": 246,
+    "flutter-app/lib/core/api_client_agents.dart": 394,
+    "flutter-app/lib/core/api_client_core.dart": 539,
+    "flutter-app/lib/core/api_client_fleet.dart": 284,
+    "flutter-app/lib/core/api_client_groups.dart": 347,
+    "flutter-app/lib/core/api_client_helpers.dart": 413,
+    "flutter-app/lib/core/api_client_memories.dart": 200,
+    "flutter-app/lib/core/api_client_models.dart": 58,
+    "flutter-app/lib/core/api_client_skills.dart": 189,
+    "flutter-app/lib/core/api_client_tasks.dart": 312,
     "flutter-app/lib/core/models.dart": 690,
     "flutter-app/lib/core/l10n_en.dart": 14,
     # test_connectors_batch1_comms split (2026-12-31): was one
