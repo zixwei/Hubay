@@ -286,11 +286,21 @@ def call_fleet_tool(name: str, args: dict, auth: dict) -> dict | None:
         include_messages = _b(args, "include_messages", False)
         msg_limit = max(1, min(_i(args, "messages_limit", 20), 100))
         query = _s(args, "query") or None
+        # Status filter runs in SQL before LIMIT, so completed tasks
+        # filling the newest page cannot crowd older open tasks out.
+        statuses = (
+            OPEN_TASK_STATUSES
+            if status_filter == "open"
+            else (status_filter,)
+            if status_filter
+            else None
+        )
         rows = orchestrator.list_tasks(
             tenant_id,
             participant_agent_id=caller_agent,
             limit=limit,
             query=query,
+            statuses=statuses,
         )
         items = []
         for row in rows:

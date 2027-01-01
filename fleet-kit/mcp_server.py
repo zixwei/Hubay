@@ -74,7 +74,8 @@ def _resolve_config() -> tuple[str, str]:
                     if isinstance(st, dict):
                         hub = hub or str(st.get("hub") or "").rstrip("/")
                         key = key or str(st.get("agent_key") or "")
-                        break
+                        if hub and key:
+                            break
                 except (OSError, ValueError):
                     continue
     return (hub or "http://127.0.0.1:8000"), key

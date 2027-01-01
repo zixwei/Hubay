@@ -585,3 +585,143 @@ def test_packaging_stdlib_prune_and_antigravity_docs():
     assert "搬家" in doc
 
 
+
+
+def _load_proxy():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "octopus_mcp_proxy_b1", ROOT / "plugins/octopus/scripts/mcp_proxy.py"
+    )
+    proxy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(proxy)
+    return proxy
+
+
+@pytest.mark.parametrize(
+    "first,second,env,expected",
+    [
+        # Empty first file must not truncate fallback to the second.
+        ({}, {"hub": "https://h2.example", "agent_key": "k2"}, {},
+         ("https://h2.example", "k2")),
+        # Half-field first file: second fills only the missing field.
+        ({"hub": "https://h1.example"}, {"hub": "https://h2.example", "agent_key": "k2"}, {},
+         ("https://h1.example", "k2")),
+        ({"agent_key": "k1"}, {"hub": "https://h2.example", "agent_key": "k2"}, {},
+         ("https://h2.example", "k1")),
+        # Env hub set, key only in second file.
+        ({}, {"hub": "https://h2.example", "agent_key": "k2"},
+         {"FLEET_HUB_URL": "https://env.example"},
+         ("https://env.example", "k2")),
+        # Env key set, hub only in second file.
+        ({"agent_key": "k1"}, {"hub": "https://h2.example"},
+         {"FLEET_AGENT_KEY": "env-key"},
+         ("https://h2.example", "env-key")),
+        # Complete first file wins; second never overrides.
+        ({"hub": "https://h1.example", "agent_key": "k1"},
+         {"hub": "https://h2.example", "agent_key": "k2"}, {},
+         ("https://h1.example", "k1")),
+        # Non-dict first file is skipped, second still read.
+        (["not-a-dict"], {"hub": "https://h2.example", "agent_key": "k2"}, {},
+         ("https://h2.example", "k2")),
+    ],
+)
+def test_state_fallback_merges_past_empty_or_half_first_file(
+    tmp_path, monkeypatch, first, second, env, expected
+):
+    first_file = tmp_path / "first.json"
+    second_file = tmp_path / "second.json"
+    first_file.write_text(json.dumps(first), encoding="utf-8")
+    second_file.write_text(json.dumps(second), encoding="utf-8")
+    for var in ("FLEET_HUB_URL", "FLEET_AGENT_KEY", "FLEET_AGENT_API_KEY",
+                "OCTOPUS_STATE_FILE"):
+        monkeypatch.delenv(var, raising=False)
+    for var, value in env.items():
+        monkeypatch.setenv(var, value)
+
+    proxy = _load_proxy()
+    monkeypatch.setattr(
+        proxy, "DEFAULT_STATES", (str(first_file), str(second_file))
+    )
+    assert proxy.resolve_target() == expected
+
+    monkeypatch.setattr(mcp_server, "HUB_URL", "")
+    monkeypatch.setattr(mcp_server, "AGENT_KEY", "")
+    monkeypatch.setattr(
+        mcp_server,
+        "_DEFAULT_STATE_CANDIDATES",
+        (str(first_file), str(second_file)),
+    )
+    assert mcp_server._resolve_config() == expected
+
+
+def test_state_fallback_skips_corrupt_first_file(tmp_path, monkeypatch):
+    first_file = tmp_path / "first.json"
+    second_file = tmp_path / "second.json"
+    first_file.write_text("{not json", encoding="utf-8")
+    second_file.write_text(
+        json.dumps({"hub": "https://h2.example", "agent_key": "k2"}),
+        encoding="utf-8",
+    )
+    for var in ("FLEET_HUB_URL", "FLEET_AGENT_KEY", "FLEET_AGENT_API_KEY",
+                "OCTOPUS_STATE_FILE"):
+        monkeypatch.delenv(var, raising=False)
+    proxy = _load_proxy()
+    monkeypatch.setattr(
+        proxy, "DEFAULT_STATES", (str(first_file), str(second_file))
+    )
+    assert proxy.resolve_target() == ("https://h2.example", "k2")
+
+
+def test_remote_mcp_list_tasks_open_not_crowded_out_by_completed(hub):
+    # Older open task, then newer completed tasks filling the limit page:
+    # status=open must still return the open task (filter before limit).
+    mine = hub.post(
+        "/tasks",
+        headers=ADMIN,
+        json={"agent_id": "antigravity", "title": "Older open inbox task"},
+    )
+    assert mine.status_code == 200, mine.text
+    open_id = mine.json()["task_id"]
+    with storage.connect() as conn:
+        conn.execute(
+            "UPDATE tasks SET created_at = '2027-01-01T00:00:00+00:00' "
+            "WHERE task_id = ?",
+            (open_id,),
+        )
+        conn.commit()
+    for i in range(5):
+        done = hub.post(
+            "/tasks",
+            headers=ADMIN,
+            json={"agent_id": "antigravity", "title": f"Newer done {i}"},
+        )
+        assert done.status_code == 200, done.text
+        with storage.connect() as conn:
+            conn.execute(
+                "UPDATE tasks SET status = 'completed', "
+                "created_at = ? WHERE task_id = ?",
+                (f"2027-01-01T01:0{i}:00+00:00", done.json()["task_id"]),
+            )
+            conn.commit()
+
+    is_err, listed = _mcp_call(
+        hub, "list_tasks", {"status": "open", "limit": 2}, key="anti-key"
+    )
+    assert is_err is False, listed
+    ids = [t["task_id"] for t in listed["data"]["tasks"]]
+    assert open_id in ids
+    assert all(
+        t["status"] in ("submitted", "working")
+        for t in listed["data"]["tasks"]
+    )
+
+    # Exact-status filter also applies before limit.
+    is_err, listed = _mcp_call(
+        hub, "list_tasks", {"status": "completed", "limit": 2}, key="anti-key"
+    )
+    assert is_err is False, listed
+    assert listed["data"]["count"] == 2
+    assert all(
+        t["status"] == "completed" for t in listed["data"]["tasks"]
+    )

@@ -66,7 +66,8 @@ def resolve_target() -> tuple[str, str]:
                 if isinstance(data, dict):
                     hub = hub or str(data.get("hub") or "").strip().rstrip("/")
                     key = key or str(data.get("agent_key") or "").strip()
-                    break
+                    if hub and key:
+                        break
             except (OSError, ValueError):
                 continue
     return hub, key
