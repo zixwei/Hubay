@@ -54,6 +54,9 @@ part 'agents_page_state_menu.dart';
 part 'agents_page_state_build.dart';
 part 'agents_page_state_bars.dart';
 part 'agents_page_state_contacts.dart';
+part 'agents_page_dialogs_ext1.dart';
+part 'agents_page_conversation_ext1.dart';
+part 'agents_page_conversation_ext2.dart';
 
 /// 成员排序切换 (手动|状态|连接时间): 手动才可拖, 其余两模式
 /// 禁拖 (canReorderAgents 单一判定)。选择本地持久化, 见
