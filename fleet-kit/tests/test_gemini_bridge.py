@@ -118,7 +118,7 @@ class GeminiBridgeTest(unittest.TestCase):
                 _message(),
                 _message(
                     message_id="msg-2",
-                    created_at="2027-01-01T00:00:11+00:00",
+                    created_at="2027-01-01T00:00:13+00:00",
                     sender_agent_id="wuse",
                 ),
             ],
@@ -127,6 +127,21 @@ class GeminiBridgeTest(unittest.TestCase):
         self.assertEqual(
             [m["message_id"] for m in bound], ["msg-0", "msg-1"]
         )
+
+    def test_bind_dispatch_includes_task_body_just_after_delivery(self) -> None:
+        # Production shape: dispatch delivery created_at is ~0.1ms before
+        # the task.body message it announces.
+        event = _event(
+            kind="dispatch",
+            ref_id="t-1",
+            created_at="2027-01-01T00:00:10.000000+00:00",
+        )
+        bound, error = gemini_bridge.bind_trigger_messages(
+            event,
+            [_message(created_at="2027-01-01T00:00:10.000100+00:00")],
+        )
+        self.assertEqual(error, "")
+        self.assertEqual([m["message_id"] for m in bound], ["msg-1"])
 
     def test_bind_failures_are_explicit(self) -> None:
         cases = [

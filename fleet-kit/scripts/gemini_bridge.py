@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -168,6 +168,11 @@ def bind_trigger_messages(
     bound_at = _parse_timestamp(event.get("created_at"))
     if bound_at is None:
         return [], "missing_delivery_time"
+    # Dispatch deliveries are created just before their task.body message
+    # (observed 0.1ms earlier in production), so a strict upper bound
+    # excludes the triggering instruction itself. A 2s grace binds that
+    # message while still excluding genuinely later concurrent messages.
+    bound_at = bound_at + timedelta(seconds=2)
     bound: list[dict[str, Any]] = []
     for message in clean:
         message_at = _parse_timestamp(message.get("created_at"))
@@ -674,6 +679,13 @@ def process_batch(
         recipient: str = "",
     ) -> bool:
         """Post fallback or dead-letter, then ACK. True if fallback posted."""
+        _log(
+            "terminal_failure",
+            delivery_id=delivery_id,
+            task_id=task_id,
+            stage=stage,
+            error=error[:240],
+        )
         if dry_run:
             _log(
                 "dry_run_terminal_failure",
