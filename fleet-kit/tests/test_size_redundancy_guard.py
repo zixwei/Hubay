@@ -148,10 +148,20 @@ LINE_CEILINGS = {
     "flutter-app/test/quota_display_test_matrix2.dart": 1250,
     "flutter-app/test/quota_display_test_matrix3.dart": 933,
     # test_runway_midjourney_connector split: was one 5,108-line
-    # file; each piece only shrinks from here.
-    "fleet-kit/tests/test_runway_midjourney_connector.py": 2780,
+    # file; each piece only shrinks from here. Second split
+    # (2027-01-01): test bodies exec'd from runway_connector_test_*
+    # parts, nodeids unchanged.
+    "fleet-kit/tests/test_runway_midjourney_connector.py": 109,
     "fleet-kit/tests/runway_midjourney_doc.py": 447,
     "fleet-kit/tests/runway_midjourney_scan.py": 1958,
+    "fleet-kit/tests/runway_connector_test_templates.py": 237,
+    "fleet-kit/tests/runway_connector_test_matrix.py": 342,
+    "fleet-kit/tests/runway_connector_test_attempt47.py": 284,
+    "fleet-kit/tests/runway_connector_test_attempt48_49.py": 405,
+    "fleet-kit/tests/runway_connector_test_attempt50_51.py": 266,
+    "fleet-kit/tests/runway_connector_test_attempt52.py": 310,
+    "fleet-kit/tests/runway_connector_test_attempt53_54.py": 473,
+    "fleet-kit/tests/runway_connector_test_split_pins.py": 379,
     # third_party_connectors_store split: was one 2,835-line
     # file; each piece only shrinks from here.
     "flutter-app/lib/core/third_party_connectors_store.dart": 434,
