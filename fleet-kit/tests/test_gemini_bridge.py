@@ -81,6 +81,18 @@ class GeminiBridgeTest(unittest.TestCase):
         self.assertEqual(
             gemini_bridge.select_actionable_events(events, "", seen), []
         )
+        # Selection alone must not mark seen: only terminal ACKed
+        # deliveries dedupe, non-terminal ones stay redeliverable.
+        self.assertEqual(
+            [
+                e["delivery_id"]
+                for e in gemini_bridge.select_actionable_events(
+                    [_event(delivery_id="dlv-2")], "gemi-worker", seen
+                )
+            ],
+            ["dlv-2"],
+        )
+        seen.add_if_new("dlv-2")
         self.assertEqual(
             gemini_bridge.select_actionable_events(
                 [_event(delivery_id="dlv-2")], "gemi-worker", seen
@@ -366,9 +378,9 @@ class GeminiBridgeTest(unittest.TestCase):
 
     def _process(self, fake_run, generate_fn=lambda prompt: "在的，已收到！", **kw):
         return gemini_bridge.process_batch(
-            {"events": [_event()]},
+            {"events": kw.pop("events", [_event()])},
             self_agent_id=kw.pop("self_agent_id", "gemi-worker"),
-            seen=gemini_bridge.BoundedSeenSet(),
+            seen=kw.pop("seen", gemini_bridge.BoundedSeenSet()),
             agent_connect_path="/fake/agent_connect.py",
             state_path="/fake/state.json",
             generate_fn=generate_fn,
@@ -437,6 +449,129 @@ class GeminiBridgeTest(unittest.TestCase):
             [cmd[2] for cmd in calls],
             ["messages", "ack"],
         )
+
+    def test_process_batch_dispatch_self_last_still_generates(self) -> None:
+        calls: list[tuple[list[str], str | None]] = []
+        prompts: list[str] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((cmd, kwargs.get("input")))
+            if "messages" in cmd:
+                body = json.dumps(
+                    {
+                        "task_id": "t-1",
+                        "messages": [
+                            _message(
+                                message_id="msg-0",
+                                sender_agent_id="alice",
+                                text="do the task",
+                            ),
+                            _message(sender_agent_id="gemi-worker"),
+                        ],
+                    }
+                )
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout=body, stderr=""
+                )
+            return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+
+        def generate(prompt: str) -> str:
+            prompts.append(prompt)
+            return "working on it"
+
+        count = self._process(
+            fake_run,
+            generate,
+            events=[_event(kind="dispatch", ref_id="t-1")],
+        )
+        self.assertEqual(count, 1)
+        self.assertIn("Trigger: dispatch\n", prompts[0])
+        self.assertEqual(
+            [cmd[2] for cmd, _ in calls], ["messages", "reply", "ack"]
+        )
+        reply_cmd = calls[1][0]
+        self.assertEqual(reply_cmd[reply_cmd.index("--recipient") + 1], "alice")
+
+    def test_process_batch_dead_letter_unwritable_redelivers(self) -> None:
+        commands: list[str] = []
+        seen = gemini_bridge.BoundedSeenSet()
+        state = {"fail": True}
+        with tempfile.TemporaryDirectory() as tmp:
+            def fake_run(cmd, **kwargs):
+                command = cmd[2]
+                commands.append(command)
+                if command == "messages":
+                    body = json.dumps(
+                        {"task_id": "t-1", "messages": [_message()]}
+                    )
+                    return subprocess.CompletedProcess(
+                        cmd, 0, stdout=body, stderr=""
+                    )
+                if command == "reply" and state["fail"]:
+                    return subprocess.CompletedProcess(
+                        cmd, 1, stdout="", stderr="down"
+                    )
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout="{}", stderr=""
+                )
+
+            def generate(prompt: str) -> str:
+                if state["fail"]:
+                    raise RuntimeError("boom")
+                return "recovered"
+
+            # dead_letter_path is a directory: append fails, no ACK,
+            # and the delivery must not enter seen.
+            count = self._process(
+                fake_run, generate, seen=seen, dead_letter_path=tmp
+            )
+            self.assertEqual(count, 0)
+            self.assertNotIn("ack", commands)
+            self.assertNotIn("dlv-1", seen)
+            state["fail"] = False
+            count = self._process(
+                fake_run, generate, seen=seen, dead_letter_path=tmp
+            )
+            self.assertEqual(count, 1)
+            self.assertIn("ack", commands)
+            self.assertIn("dlv-1", seen)
+
+    def test_process_batch_ack_failure_redelivers(self) -> None:
+        commands: list[str] = []
+        reply_keys: list[str] = []
+        seen = gemini_bridge.BoundedSeenSet()
+        state = {"ack_fail": True}
+
+        def fake_run(cmd, **kwargs):
+            command = cmd[2]
+            commands.append(command)
+            if command == "messages":
+                body = json.dumps(
+                    {"task_id": "t-1", "messages": [_message()]}
+                )
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout=body, stderr=""
+                )
+            if command == "reply":
+                reply_keys.append(cmd[cmd.index("--idempotency-key") + 1])
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout="{}", stderr=""
+                )
+            if command == "ack" and state["ack_fail"]:
+                return subprocess.CompletedProcess(
+                    cmd, 1, stdout="", stderr="down"
+                )
+            return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+
+        count = self._process(fake_run, seen=seen)
+        self.assertEqual(count, 1)
+        self.assertNotIn("dlv-1", seen)
+        state["ack_fail"] = False
+        count = self._process(fake_run, seen=seen)
+        self.assertEqual(count, 1)
+        self.assertIn("dlv-1", seen)
+        self.assertEqual(len(set(reply_keys)), 1)
+        self.assertEqual(commands.count("ack"), 2)
 
     def test_process_batch_unknown_self_never_acks_or_replies(self) -> None:
         calls: list[list[str]] = []

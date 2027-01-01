@@ -85,6 +85,9 @@ class BoundedSeenSet:
         self._order: deque[str] = deque()
         self._items: set[str] = set()
 
+    def __contains__(self, key: str) -> bool:
+        return key in self._items
+
     def add_if_new(self, key: str) -> bool:
         if not key or key in self._items:
             return False
@@ -94,6 +97,11 @@ class BoundedSeenSet:
         self._order.append(key)
         self._items.add(key)
         return True
+
+    def discard(self, key: str) -> None:
+        if key in self._items:
+            self._items.discard(key)
+            self._order = deque(x for x in self._order if x != key)
 
 
 def select_actionable_events(
@@ -111,6 +119,7 @@ def select_actionable_events(
         return []
     by_task: dict[str, dict[str, Any]] = {}
     order: list[str] = []
+    batch_ids: set[str] = set()
     for ev in events:
         if not isinstance(ev, dict):
             continue
@@ -118,8 +127,12 @@ def select_actionable_events(
         task_id = str(ev.get("task_id") or "").strip()
         if not delivery_id or not task_id:
             continue
-        if not seen.add_if_new(delivery_id):
+        # seen holds only terminal, ACKed deliveries. Selecting an event
+        # must not mark it seen: a non-terminal outcome (dead-letter
+        # unwritable, ACK failed) has to stay eligible for redelivery.
+        if delivery_id in seen or delivery_id in batch_ids:
             continue
+        batch_ids.add(delivery_id)
         selected = dict(ev)
         previous = by_task.get(task_id)
         if previous is None:
@@ -220,6 +233,7 @@ def build_prompt(
     max_history: int = 12,
     max_chars: int = 16000,
     trigger_sender: str = "",
+    trigger_label: str = "",
 ) -> str:
     """Build a prompt whose fixed head can never be truncated away."""
     sender = trigger_sender.strip() or "unknown"
@@ -229,7 +243,7 @@ def build_prompt(
             system_prompt.strip(),
             "",
             f"Task ID: {task_id}",
-            f"Trigger: {kind} from {sender}",
+            f"Trigger: {trigger_label.strip() or f'{kind} from {sender}'}",
             "",
             "Recent conversation (oldest to newest):",
         ]
@@ -630,6 +644,33 @@ def process_batch(
                 )
         return ok
 
+    def mark_seen(delivery_id: str, superseded: Sequence[str] = ()) -> None:
+        for did in [delivery_id, *superseded]:
+            seen.add_if_new(did)
+
+    def handle_terminal(
+        delivery_id: str,
+        task_id: str,
+        stage: str,
+        error: str,
+        *,
+        allow_fallback: bool = True,
+        superseded: Sequence[str] = (),
+        recipient: str = "",
+    ) -> bool:
+        fallback_posted, terminal_acked = terminal_failure(
+            delivery_id,
+            task_id,
+            stage,
+            error,
+            allow_fallback=allow_fallback,
+            superseded=superseded,
+            recipient=recipient,
+        )
+        if terminal_acked:
+            mark_seen(delivery_id, superseded)
+        return fallback_posted
+
     def post_reply(
         delivery_id: str,
         task_id: str,
@@ -677,8 +718,12 @@ def process_batch(
         allow_fallback: bool = True,
         superseded: Sequence[str] = (),
         recipient: str = "",
-    ) -> bool:
-        """Post fallback or dead-letter, then ACK. True if fallback posted."""
+    ) -> tuple[bool, bool]:
+        """Post fallback or dead-letter, then ACK.
+
+        Returns (fallback_posted, terminal_acked). terminal_acked is the
+        only outcome allowed into the seen set.
+        """
         _log(
             "terminal_failure",
             delivery_id=delivery_id,
@@ -694,13 +739,12 @@ def process_batch(
                 stage=stage,
                 error=error[:240],
             )
-            return False
+            return False, True
         if allow_fallback and reply_on_error:
             if post_reply(
                 delivery_id, task_id, FALLBACK_REPLY, "fallback", recipient
             ):
-                ack(delivery_id, task_id, superseded)
-                return True
+                return True, ack(delivery_id, task_id, superseded)
             error = f"{error}; fallback_reply_failed"
         if _append_dead_letter(
             dead_letter_path,
@@ -709,8 +753,8 @@ def process_batch(
             stage=stage,
             error=error,
         ):
-            ack(delivery_id, task_id, superseded)
-        return False
+            return False, ack(delivery_id, task_id, superseded)
+        return False, False
 
     for ev in select_actionable_events(events, self_agent_id, seen):
         delivery_id = str(ev["delivery_id"])
@@ -738,7 +782,7 @@ def process_batch(
                     last_error = f"messages_rc_{rc}:{str(msg_data)[:160]}"
                 pause(attempt)
             if messages is None:
-                if terminal_failure(
+                if handle_terminal(
                     delivery_id, task_id, "messages", last_error,
                     superseded=superseded,
                 ):
@@ -747,32 +791,55 @@ def process_batch(
 
             bound, bind_error = bind_trigger_messages(ev, messages)
             if bind_error:
-                if terminal_failure(
+                if handle_terminal(
                     delivery_id, task_id, "bind_trigger", bind_error,
                     superseded=superseded,
                 ):
                     replied += 1
                 continue
 
-            trigger_sender = _message_sender(bound[-1])
-            if not trigger_sender:
-                if terminal_failure(
-                    delivery_id,
-                    task_id,
-                    "bind_trigger",
-                    "trigger_sender_missing",
-                    superseded=superseded,
-                ):
-                    replied += 1
-                continue
-            if trigger_sender.lower() == self_agent_id.strip().lower():
-                _log(
-                    "self_skip",
-                    delivery_id=delivery_id,
-                    task_id=task_id,
+            kind = str(ev.get("kind") or "").strip().lower()
+            last_sender = _message_sender(bound[-1])
+            if kind == "message":
+                # Only a message delivery is triggered by its bound
+                # message; only here may sender==self skip + ACK.
+                if not last_sender:
+                    if handle_terminal(
+                        delivery_id,
+                        task_id,
+                        "bind_trigger",
+                        "trigger_sender_missing",
+                        superseded=superseded,
+                    ):
+                        replied += 1
+                    continue
+                trigger_sender = last_sender
+                trigger_label = ""
+                if trigger_sender.lower() == self_agent_id.strip().lower():
+                    _log(
+                        "self_skip",
+                        delivery_id=delivery_id,
+                        task_id=task_id,
+                    )
+                    if ack(delivery_id, task_id, superseded):
+                        mark_seen(delivery_id, superseded)
+                    continue
+            else:
+                # Dispatch/reassign/rework etc. are triggered by the
+                # assignment itself, not by the last history message.
+                # Never self-skip because that message happens to be
+                # our own old reply; reply to the latest non-self
+                # sender, or omit recipient for the server default.
+                trigger_sender = next(
+                    (
+                        sender
+                        for message in reversed(bound)
+                        if (sender := _message_sender(message))
+                        and sender.lower() != self_agent_id.strip().lower()
+                    ),
+                    "",
                 )
-                ack(delivery_id, task_id, superseded)
-                continue
+                trigger_label = kind or "dispatch"
 
             try:
                 prompt = build_prompt(
@@ -782,9 +849,10 @@ def process_batch(
                     system_prompt=system_prompt,
                     max_history=max_history,
                     trigger_sender=trigger_sender,
+                    trigger_label=trigger_label,
                 )
             except Exception as exc:
-                if terminal_failure(
+                if handle_terminal(
                     delivery_id,
                     task_id,
                     "build_prompt",
@@ -806,7 +874,7 @@ def process_batch(
                     task_id=task_id,
                     error=str(exc)[:240],
                 )
-                if terminal_failure(
+                if handle_terminal(
                     delivery_id,
                     task_id,
                     "generate",
@@ -827,6 +895,7 @@ def process_batch(
                     chars=len(reply_text),
                 )
                 replied += 1
+                mark_seen(delivery_id, superseded)
                 continue
             if post_reply(
                 delivery_id, task_id, reply_text, "reply", trigger_sender
@@ -838,13 +907,14 @@ def process_batch(
                     chars=len(reply_text),
                 )
                 replied += 1
-                ack(delivery_id, task_id, superseded)
+                if ack(delivery_id, task_id, superseded):
+                    mark_seen(delivery_id, superseded)
             else:
                 # The reply may have been stored before an ambiguous
                 # timeout. Do not post a second fallback; the stable key
                 # makes a later redelivery safe, and dead-letter + ACK
                 # prevents a poison-delivery loop.
-                terminal_failure(
+                handle_terminal(
                     delivery_id,
                     task_id,
                     "reply",
@@ -861,7 +931,7 @@ def process_batch(
                 error=f"{type(exc).__name__}:{exc}"[:240],
             )
             try:
-                if terminal_failure(
+                if handle_terminal(
                     delivery_id,
                     task_id,
                     "event",
