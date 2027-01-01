@@ -282,7 +282,18 @@ LINE_CEILINGS = {
     "flutter-app/lib/core/quota_display_stem.dart": 932,
     "flutter-app/lib/core/quota_display_descriptive.dart": 605,
     "flutter-app/lib/core/quota_display_binding.dart": 475,
-    "flutter-app/lib/core/quota_display_tables.dart": 1223,
+    # quota tables split (2027-01-01 wuse): strip ranges verbatim
+    # to quota_display_strip.dart; generated attested blob split
+    # by generator into blob1/2/3, fold tables into facade+parts.
+    "flutter-app/lib/core/quota_display_tables.dart": 505,
+    "flutter-app/lib/core/quota_display_strip.dart": 720,
+    "flutter-app/lib/core/quota_attested_tables.dart": 47,
+    "flutter-app/lib/core/quota_attested_blob1.dart": 675,
+    "flutter-app/lib/core/quota_attested_blob2.dart": 675,
+    "flutter-app/lib/core/quota_attested_blob3.dart": 674,
+    "flutter-app/lib/core/quota_fold_tables.dart": 21,
+    "flutter-app/lib/core/quota_fold_nfkd.dart": 475,
+    "flutter-app/lib/core/quota_fold_entities.dart": 568,
     # api_client split (2026-12-31): was one 2,991-line file;
     # each piece only shrinks from here.
     "flutter-app/lib/core/api_client.dart": 80,

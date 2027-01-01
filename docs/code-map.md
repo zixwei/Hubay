@@ -221,6 +221,14 @@ gemini_bridge.py facade+parts (2027-01-01 wuse: 逐字拆 gemini_bridge_part*.py
 proxy_pool.py facade+parts (2027-01-01 wuse: 逐字拆 proxy_pool_part*.py, exec 同命名空间, 1193 -> 49 行)。
 remote_mcp.py facade+parts (2027-01-01 wuse: 逐字拆 remote_mcp_part*.py, exec 同命名空间, 1291 -> 57 行)。
 native_agents.py facade+parts (2027-01-01 wuse: 逐字拆 native_agents_part*.py, exec 同命名空间, 1381 -> 44 行)。
+quota 生成表拆分 (2027-01-01 wuse): quota_attested_blob.dart
+2018 行/215KB 由生成器 generate_quota_attested_tables.py 生成
+quota_attested_blob{1,2,3}.dart (675/675/674, 拼接 byte-identical,
+--check-blob diff=0); quota_fold_tables.dart 1039 行由生成器
+generate_quota_fold_tables.py 生成 facade 21 + quota_fold_nfkd
+475 + quota_fold_entities 568 (--check PASS, 条目逐字等价);
+quota_display_tables.dart 1223 行 _stripRanges 逐字拆
+quota_display_strip.dart 720, tables 余 505。>1000 行清零。
 更早已拆: job_queue, pool, openai_adapter, vendor_adapter。
 
 plugins 拆分: `fleet-kit/app/plugins.py` 3,029 行按域
@@ -501,7 +509,7 @@ test_size_redundancy_guard 只许降。
   (92/223/127/295/201/290/231/165/210), 新逻辑进对应 part,
   不回堆主文件。
   quota_display.dart 已拆 part 文件 (core/quota_display_fold/segment/stem/
-  descriptive/binding/tables.dart, 主文件只留公开 API 与解析门面),
+  descriptive/binding/strip/tables.dart, 主文件只留公开 API 与解析门面),
   新逻辑进对应 part, 不回堆主文件、不把共用逻辑继续堆进页面。
   main.dart / models.dart 已拆 part 文件 (lib/main_*.dart /
   core/models_*.dart), 新代码进对应 part, 不回堆主文件。

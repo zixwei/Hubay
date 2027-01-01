@@ -30,7 +30,9 @@ import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "lib" / "core" / "quota_attested_tables.dart"
-BLOB_OUT = ROOT / "lib" / "core" / "quota_attested_blob.dart"
+BLOB_OUT = ROOT / "lib" / "core" / "quota_attested_blob.dart"  # stale single-file layout
+BLOB_PARTS = [ROOT / "lib" / "core" / f"quota_attested_blob{i}.dart"
+              for i in (1, 2, 3)]
 COMMIT = "31eff7383c1e4e23e795047ee6ffa5299cc21155"
 
 
@@ -76,9 +78,12 @@ def build(words):
         "// Regenerate/audit: flutter-app/tool/generate_quota_attested_tables.py\n"
         "import 'dart:convert';\n"
         "import 'dart:io';\n\n"
-        "part 'quota_attested_blob.dart';\n\n"
+        "part 'quota_attested_blob1.dart';\n"
+        "part 'quota_attested_blob2.dart';\n"
+        "part 'quota_attested_blob3.dart';\n\n"
+        "const String _attestedBlob =\n"
+        "    _attestedBlob1 + _attestedBlob2 + _attestedBlob3;\n"
     )
-    body = "\n".join(f"    '{line}'" for line in lines)
     tail = """
 Set<String>? _attestedCache;
 
@@ -108,14 +113,26 @@ Set<String> quotaAttestedLemmas() {
   return out;
 }
 """
-    blob = "part of 'quota_attested_tables.dart';\n\nconst String _attestedBlob =\n" + body + ";\n"
-    return hdr + tail, blob
+    # Split the base64 lines into 3 generated part files so no
+    # generated file exceeds 1000 lines; concatenation of the
+    # three const strings is byte-identical to the single blob.
+    per = (len(lines) + 2) // 3
+    blobs = []
+    for i in range(3):
+        chunk = lines[i * per:(i + 1) * per]
+        body = "\n".join(f"    '{line}'" for line in chunk)
+        blobs.append(
+            "part of 'quota_attested_tables.dart';\n\n"
+            f"const String _attestedBlob{i + 1} =\n" + body + ";\n")
+    return hdr + tail, blobs
 
 
 def blob_words():
-    text = BLOB_OUT.read_text()
-    head = text.split("quotaAttestedLemmas")[0]
-    blob = "".join(re.findall(r"'([A-Za-z0-9+/=]+)'", head))
+    blob = ""
+    parts = BLOB_PARTS if all(p.exists() for p in BLOB_PARTS) else [BLOB_OUT]
+    for part in parts:
+        head = part.read_text().split("quotaAttestedLemmas")[0]
+        blob += "".join(re.findall(r"'([A-Za-z0-9+/=]+)'", head))
     raw = zlib.decompress(base64.b64decode(blob))
     words, prev, i = [], "", 0
     while i < len(raw):
@@ -130,16 +147,33 @@ def blob_words():
     return words
 
 
+def matches(text, blobs):
+    if BLOB_OUT.exists():
+        return False
+    if OUT.read_text() != text:
+        return False
+    return all(p.exists() and p.read_text() == b
+               for p, b in zip(BLOB_PARTS, blobs))
+
+
+def write_all(text, blobs):
+    OUT.write_text(text)
+    for p, b in zip(BLOB_PARTS, blobs):
+        p.write_text(b)
+    if BLOB_OUT.exists():
+        BLOB_OUT.unlink()
+
+
 if __name__ == "__main__":
     if "--check-blob" in sys.argv or "--rewrite-header" in sys.argv:
         words = blob_words()
         if not words:
             raise SystemExit("empty lemma list: refusing")
-        text, blob = build(words)
+        text, blobs = build(words)
         if "--rewrite-header" in sys.argv:
-            OUT.write_text(text); BLOB_OUT.write_text(blob)
+            write_all(text, blobs)
             print(f"rewrote header from blob lemmas={len(words)}")
-        elif OUT.read_text() != text or BLOB_OUT.read_text() != blob:
+        elif not matches(text, blobs):
             raise SystemExit("attested table diff != 0")
         else:
             print("attested table audit diff=0")
@@ -150,11 +184,11 @@ if __name__ == "__main__":
     words = lemmas(args[0])
     if not words:
         raise SystemExit("empty lemma list: refusing to wipe table")
-    text, blob = build(words)
+    text, blobs = build(words)
     if "--check" in sys.argv:
-        if OUT.read_text() != text or BLOB_OUT.read_text() != blob:
+        if not matches(text, blobs):
             raise SystemExit("attested table diff != 0")
         print("attested table audit diff=0")
     else:
-        OUT.write_text(text); BLOB_OUT.write_text(blob)
+        write_all(text, blobs)
         print(f"wrote {OUT} ({len(text)} chars)")
