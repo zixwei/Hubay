@@ -154,13 +154,13 @@ def main(argv=None) -> int:
     p.add_argument("chat_id")
     p.add_argument("--limit", type=int, default=100)
     p.set_defaults(fn=cmd_group_read)
-    p = sub.add_parser("reply", parents=[common],
-                       help="reply on a task as myself")
+    p = sub.add_parser("reply", parents=[common], help="reply on a task as myself")
     p.add_argument("task_id")
-    p.add_argument("text")
-    p.add_argument("--level", choices=("urgent", "normal", "notice"),
-                   default=None,
-                   help="wake level (default normal)")
+    p.add_argument("text", nargs="?", default=None, help="reply text (omit with --text-stdin)")
+    p.add_argument("--text-stdin", action="store_true", help="read reply text from stdin")
+    p.add_argument("--idempotency-key", default=None, help="stable retry key")
+    p.add_argument("--recipient", default=None, help="reply recipient agent id")
+    p.add_argument("--level", choices=("urgent", "normal", "notice"), default=None, help="wake level")
     p.set_defaults(fn=cmd_reply)
     p = sub.add_parser("wake-register", parents=[common],
                        help="register my wake email/webhook with the Hub")

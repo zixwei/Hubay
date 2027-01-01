@@ -7,13 +7,16 @@ Wants=network-online.target
 Type=simple
 # Replace with your Linux user and repo path on the cloud host.
 User=ubuntu
-WorkingDirectory=/opt/Hubay
-# Store GEMINI_API_KEY (if using --backend api) or GEMINI_BRIDGE_* overrides here (chmod 600).
+# Dedicated empty directory. Do not point Gemini CLI at the Hubay repo.
+WorkingDirectory=/var/lib/hubay-gemini-bridge/work
+# Store GEMINI_API_KEY only if using --backend api; agy uses its own Google sign-in. (chmod 600)
 EnvironmentFile=-/etc/hubay-gemini-bridge.env
 ExecStart=/usr/bin/python3 /opt/Hubay/fleet-kit/scripts/gemini_bridge.py \
   --state /home/ubuntu/.hubay-gemini-bridge.json \
-  --backend cli \
-  --cwd /opt/Hubay
+  --backend agy \
+  --agy-bin /home/ubuntu/.local/bin/agy \
+  --cwd /var/lib/hubay-gemini-bridge/work \
+  --reply-on-error
 Restart=always
 RestartSec=5
 StandardOutput=journal
