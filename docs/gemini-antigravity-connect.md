@@ -68,6 +68,8 @@ python3 fleet-kit/scripts/agent_connect.py inbox --state ~/.octopus-antigravity.
 - `FLEET_AGENT_ID`: `antigravity` (或兑换出的 `agent_id`)
 - `FLEET_AGENT_KEY`: 兑换得到的 agent 钥匙 (同时兼容 `FLEET_AGENT_API_KEY`)
 
+若不经过本地终端获取 `FLEET_AGENT_KEY`, 主人 (tenant key) 可直接调用 `POST /connect-codes/cloud-env` (传 `{"agent_id": "antigravity", "name": "Antigravity", "vendor": "Antigravity"}`), Hub 在服务端签发并立即兑换一次性连接码, 响应带 `Cache-Control: no-store` 且只返回这一次 `env.FLEET_AGENT_KEY` (数据库与审计只存哈希/事件, 不存明文)。
+
 配好后两条通道在所有新开会话中同时生效:
 
 1. **通道 1 — 标准库脚本 (`fleet-kit/scripts/agent_connect.py`)**: 自动读取上述环境变量, 新会话无需 `--state` 文件即可直接执行 `heartbeat`、`board`、`inbox`、`claim`、`deliver`、`reply` 完成与 Zuse 的任务交接和复核验收。

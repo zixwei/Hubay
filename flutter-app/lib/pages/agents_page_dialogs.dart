@@ -405,11 +405,9 @@ class _RegisterAgentDialogState extends ConsumerState<_RegisterAgentDialog> {
                                   copyText: instructionPack,
                                   feedback: tr('已复制完整指令包, 发给它就行'),
                                 ),
-                                ConnectCopyButton(
-                                  label: tr('只复制连接码'),
-                                  copyText: _connectString!,
-                                  feedback: tr('已复制连接码'),
-                                ),
+                                ConnectCopyButton(label: tr('只复制连接码'), copyText: _connectString!, feedback: tr('已复制连接码')),
+                                if (_registeredId != null)
+                                  CloudEnvKeyButton(agentId: _registeredId!, name: _name.text.trim(), vendor: widget.vendor ?? ''),
                               ],
                             ),
                             const SizedBox(height: AppSpacing.xs),

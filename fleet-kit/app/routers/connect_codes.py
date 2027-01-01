@@ -11,7 +11,7 @@ import re
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from app import _p0_path  # noqa: F401  (repo-root octopus package on sys.path)
@@ -137,3 +137,45 @@ def redeem_connect_code(body: ConnectRedeemIn):
             "name": row["name"], "vendor": row["vendor"],
             "product": row.get("product", ""),
             "agent_key": agent_key, "status": "Active"}
+
+
+@router.post("/connect-codes/cloud-env")
+def issue_cloud_env_key(
+    body: ConnectCodeIn,
+    response: Response,
+    auth=Depends(require_tenant_auth),
+):
+    # Owner-only one-shot issuance for remote cloud environments (e.g.
+    # Settings > Environment) where a local terminal is not involved.
+    # Mints and immediately redeems a connect code server-side so only
+    # the peppered key hash is ever persisted on the Hub.
+    if not body.agent_id.strip():
+        raise HTTPException(status_code=400, detail="invalid_agent_id")
+    minted = create_connect_code(body, auth)
+    agent_key = "oct_" + secrets.token_urlsafe(32)
+    now = datetime.now(timezone.utc)
+    outcome, row = db.redeem_connect_code(
+        identity.keyhash.hash_key(minted["code"]),
+        identity.keyhash.hash_key(agent_key, identity._pepper()),
+        now.isoformat(), now,
+        display_name=body.name.strip(), product=body.vendor.strip(),
+    )
+    if outcome != "ok":
+        raise HTTPException(status_code=409, detail=outcome)
+    audit.record(row["tenant_id"], "connect_code.cloud_env_issue",
+                 row["agent_id"], {"principal": audit.principal(auth)})
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "agent_id": row["agent_id"],
+        "tenant_id": row["tenant_id"],
+        "name": row["name"],
+        "vendor": row["vendor"],
+        "product": row.get("product", ""),
+        "agent_key": agent_key,
+        "status": "Active",
+        "env": {
+            "FLEET_AGENT_ID": row["agent_id"],
+            "FLEET_AGENT_KEY": agent_key,
+        },
+    }
+
