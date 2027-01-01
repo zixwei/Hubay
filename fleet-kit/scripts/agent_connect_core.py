@@ -237,8 +237,7 @@ def request(method: str, path: str, body: dict | None = None,
         try:
             with opener.open(req, timeout=timeout) as resp:
                 body = resp.read()
-                if (getattr(resp, "headers", None) or {}).get(
-                        "Content-Encoding") == "gzip":
+                if (getattr(resp, "headers", None) or {}).get("Content-Encoding") == "gzip":
                     body = gzip.decompress(body)
                 raw = body.decode("utf-8")
                 payload = json.loads(raw) if raw else {}
@@ -278,8 +277,10 @@ def request(method: str, path: str, body: dict | None = None,
             # 错误体读取也可能被中继掐断 (IncompleteRead 等):
             # 状态码已拿到, 读不到体就回占位 detail, 不崩 (F2c)。
             try:
-                raw = exc.read().decode("utf-8", errors="replace")
-            except (OSError, http.client.HTTPException, ValueError):
+                body = exc.read()
+                body = gzip.decompress(body) if ((getattr(exc, "headers", None) or {}).get("Content-Encoding") == "gzip" or body[:2] == b"\x1f\x8b") else body
+                raw = body.decode("utf-8", errors="replace")
+            except (OSError, http.client.HTTPException, ValueError, EOFError, zlib.error):
                 return exc.code, {"detail": f"HTTP {exc.code} (error body unreadable)"}
             try:
                 payload = json.loads(raw) if raw else {}
@@ -310,5 +311,4 @@ def request(method: str, path: str, body: dict | None = None,
 def emit(status: int, payload) -> int:
     print(json.dumps(payload, ensure_ascii=False, indent=2))
     return 0 if 200 <= status < 300 else 1
-
 
