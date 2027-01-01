@@ -286,6 +286,15 @@ rows20_38 271/rows39_50_extra 385/boundary_limitations
 前缀不被 pytest 独立收集, 90 个测试 nodeid/顺序不变;
 gate2 m01 与 a12/l15 直读改读门面+分段拼接, 断言不变);
 八文件 ceiling 进 test_size_redundancy_guard 只许降。
+`fleet-kit/tests/test_agent_connect.py` 1,958 行按域
+move-only 拆 part 文件 (门面 46 行留 docstring/imports/
+_load 共享 helper 与分段加载器, 八段 inbox_dm 210/
+skills_install 453/files 125/request_retry 126/redeem 178/
+skills_sync 154/etag_paging 222/inbox_incremental 467
+逐字 exec 进门面命名空间, 同 test_quota_sync 模式; part
+无 test_ 前缀不被 pytest 独立收集, 67 个测试 nodeid/顺序/
+parametrize 不变); 九文件 ceiling 进
+test_size_redundancy_guard 只许降。
 
 ## 2. 前端: 共用与页面隔开
 
