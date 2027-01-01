@@ -372,11 +372,15 @@ class SystemScope:
 # "METHOD /path" entries. An entry path may be a route template
 # ("/tasks/{task_id}") matching every parameterised instance, or a
 # raw exact path (kept compatible); method case and a trailing slash
-# are normalised on both sides. One endpoint can be closed on leak
+# are normalised on both sides. A "{name:path}" parameter matches
+# across segments (".+"); every other parameter form, converter
+# included, matches one segment. One endpoint can be closed on leak
 # without stopping the Hub; other endpoints keep serving.
 DISABLED_ROUTES_ENV = "OCTOPUS_DISABLED_ROUTES"
 
-_TEMPLATE_PARAM_RE = re.compile(r"\{[^}/]+(?::(path))?\}")
+# The name must stop at ":" or it swallows the converter and
+# "{name:path}" degrades to a single-segment parameter (#382).
+_TEMPLATE_PARAM_RE = re.compile(r"\{[^}/:]+(?::([^}/]+))?\}")
 
 
 def _normalise_route_path(path: str) -> str:
@@ -388,7 +392,7 @@ def _template_regex(template: str) -> re.Pattern:
     parts, pos = [], 0
     for match in _TEMPLATE_PARAM_RE.finditer(template):
         parts.append(re.escape(template[pos:match.start()]))
-        parts.append(r".+" if match.group(1) else r"[^/]+")
+        parts.append(r".+" if match.group(1) == "path" else r"[^/]+")
         pos = match.end()
     parts.append(re.escape(template[pos:]))
     return re.compile("^" + "".join(parts) + "$")
