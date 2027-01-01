@@ -232,6 +232,75 @@ class GeminiBridgeTest(unittest.TestCase):
         self.assertTrue(captured["cwd"].startswith("/tmp/empty-bridge-cwd/"))
         self.assertNotEqual(captured["cwd"], "/tmp/empty-bridge-cwd")
 
+    def test_call_antigravity_cli_prompt_on_stdin_stream_json_plan(self) -> None:
+        captured: dict = {}
+
+        def fake_run(cmd, **kwargs):
+            captured["cmd"] = cmd
+            captured["input"] = kwargs.get("input")
+            captured["cwd"] = kwargs.get("cwd")
+            stdout = "\n".join(
+                [
+                    json.dumps({"event": "init", "init": {}}),
+                    json.dumps(
+                        {
+                            "event": "result",
+                            "result": {
+                                "status": "SUCCESS",
+                                "response": "agy 回复 OK\n",
+                            },
+                        }
+                    ),
+                ]
+            )
+            return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+        os.makedirs("/tmp/empty-bridge-cwd", exist_ok=True)
+        secret_prompt = "hello hubay agy-secret-context"
+        out = gemini_bridge.call_antigravity_cli(
+            secret_prompt,
+            agy_bin="/home/ubuntu/.local/bin/agy",
+            cwd="/tmp/empty-bridge-cwd",
+            timeout=60,
+            runner=fake_run,
+        )
+        self.assertEqual(out, "agy 回复 OK")
+        self.assertNotIn(secret_prompt, captured["cmd"])
+        self.assertIn("--mode=plan", captured["cmd"])
+        self.assertIn("--sandbox", captured["cmd"])
+        self.assertIn("stream-json", captured["cmd"])
+        payload = json.loads(captured["input"])
+        self.assertEqual(payload["event"], "user")
+        self.assertIn(secret_prompt, payload["message"]["content"])
+        self.assertTrue(captured["cwd"].startswith("/tmp/empty-bridge-cwd/"))
+
+    def test_run_agent_connect_state_after_subcommand(self) -> None:
+        captured: dict = {}
+
+        def fake_run(cmd, **kwargs):
+            captured["cmd"] = cmd
+            return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+
+        rc, _data = gemini_bridge.run_agent_connect(
+            "/fake/agent_connect.py",
+            "/fake/state.json",
+            ["reply", "t-1", "--text-stdin"],
+            input_text="hi",
+            runner=fake_run,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            captured["cmd"][1:],
+            [
+                "/fake/agent_connect.py",
+                "reply",
+                "--state",
+                "/fake/state.json",
+                "t-1",
+                "--text-stdin",
+            ],
+        )
+
     def test_call_gemini_api_uses_header_key_and_parses_candidates(self) -> None:
         captured: dict = {}
 
@@ -314,7 +383,7 @@ class GeminiBridgeTest(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertIn("Trigger: message from muse", prompts[0])
         self.assertEqual(
-            [cmd[cmd.index("--state") + 2] for cmd, _ in calls],
+            [cmd[2] for cmd, _ in calls],
             ["messages", "reply", "ack"],
         )
         reply_cmd, reply_input = calls[1]
@@ -348,7 +417,7 @@ class GeminiBridgeTest(unittest.TestCase):
         )
         self.assertEqual(count, 0)
         self.assertEqual(
-            [cmd[cmd.index("--state") + 2] for cmd in calls],
+            [cmd[2] for cmd in calls],
             ["messages", "ack"],
         )
 
@@ -381,7 +450,7 @@ class GeminiBridgeTest(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertEqual(calls[1][1], gemini_bridge.FALLBACK_REPLY)
         self.assertEqual(
-            [cmd[cmd.index("--state") + 2] for cmd, _ in calls],
+            [cmd[2] for cmd, _ in calls],
             ["messages", "reply", "ack"],
         )
 
@@ -389,7 +458,7 @@ class GeminiBridgeTest(unittest.TestCase):
         commands: list[str] = []
 
         def fake_run(cmd, **kwargs):
-            command = cmd[cmd.index("--state") + 2]
+            command = cmd[2]
             commands.append(command)
             if command == "messages":
                 raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
@@ -403,7 +472,7 @@ class GeminiBridgeTest(unittest.TestCase):
         commands: list[str] = []
 
         def fake_run(cmd, **kwargs):
-            command = cmd[cmd.index("--state") + 2]
+            command = cmd[2]
             commands.append(command)
             if command == "messages":
                 body = json.dumps(
@@ -429,7 +498,7 @@ class GeminiBridgeTest(unittest.TestCase):
             dead_letter = os.path.join(tmp, "dead.jsonl")
 
             def fake_run(cmd, **kwargs):
-                command = cmd[cmd.index("--state") + 2]
+                command = cmd[2]
                 commands.append(command)
                 if command == "messages":
                     body = json.dumps(
@@ -468,7 +537,7 @@ class GeminiBridgeTest(unittest.TestCase):
             dead_letter = os.path.join(tmp, "dead.jsonl")
 
             def fake_run(cmd, **kwargs):
-                command = cmd[cmd.index("--state") + 2]
+                command = cmd[2]
                 commands.append(command)
                 if command == "messages":
                     body = json.dumps(
@@ -585,7 +654,7 @@ class GeminiBridgeSupersededDeliveryTest(unittest.TestCase):
 
         def fake_run(cmd, **kwargs):
             calls.append(cmd)
-            command = cmd[cmd.index("--state") + 2]
+            command = cmd[2]
             if command == "messages":
                 body = json.dumps(
                     {
@@ -619,7 +688,7 @@ class GeminiBridgeSupersededDeliveryTest(unittest.TestCase):
             runner=fake_run,
         )
         self.assertEqual(count, 1)
-        commands = [cmd[cmd.index("--state") + 2] for cmd in calls]
+        commands = [cmd[2] for cmd in calls]
         self.assertEqual(commands, ["messages", "reply", "ack", "ack"])
         self.assertEqual([cmd[-1] for cmd in calls[2:]], ["dlv-2", "dlv-1"])
         reply_cmd = calls[1]

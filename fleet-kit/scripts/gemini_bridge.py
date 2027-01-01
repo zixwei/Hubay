@@ -15,8 +15,10 @@ uses the delivery ``created_at`` as an upper bound, excluding concurrent
 messages that arrived after the triggering delivery.
 
 Prompt and reply bodies travel on stdin, never in process argv. The CLI
-backend also runs in Plan Mode from an empty dedicated working directory
-unless the operator explicitly supplies another directory.
+and Antigravity CLI backends also run in Plan Mode from an empty dedicated
+working directory unless the operator explicitly supplies another directory.
+Antigravity CLI is the Google AI Pro/Ultra successor surface for Gemini;
+its stream-json input keeps the full prompt off argv.
 """
 from __future__ import annotations
 
@@ -313,6 +315,83 @@ def call_gemini_cli(
     return reply
 
 
+def call_antigravity_cli(
+    prompt: str,
+    *,
+    agy_bin: str = "agy",
+    model: str = "",
+    cwd: str | None = None,
+    timeout: int = 180,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> str:
+    """Call Antigravity CLI (agy) with the prompt on stdin as stream-json.
+
+    Google AI Pro/Ultra accounts moved from Gemini CLI to Antigravity CLI.
+    Plan Mode plus the terminal sandbox keep this bridge reply-only; the
+    full Hubay prompt is in the NDJSON stdin event, never in argv.
+    """
+    cmd = [
+        agy_bin,
+        "--mode=plan",
+        "--sandbox",
+        "--disable-slash-commands",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--print-timeout",
+        f"{max(1, int(timeout))}s",
+    ]
+    if model:
+        cmd.extend(["--model", model])
+    payload = json.dumps(
+        {
+            "event": "user",
+            "message": {
+                "content": CLI_HEADLESS_INSTRUCTION + "\n\n" + prompt
+            },
+        },
+        ensure_ascii=False,
+    ) + "\n"
+    with tempfile.TemporaryDirectory(
+        prefix="hubay-gemini-bridge-", dir=cwd or None
+    ) as empty_cwd:
+        proc = runner(
+            cmd,
+            input=payload,
+            cwd=empty_cwd,
+            capture_output=True,
+            text=True,
+            timeout=timeout + 15,
+            check=False,
+        )
+    result: dict[str, Any] | None = None
+    for line in (proc.stdout or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict) and event.get("event") == "result":
+            raw_result = event.get("result")
+            if isinstance(raw_result, dict):
+                result = raw_result
+    if result is None:
+        err = (proc.stderr or proc.stdout or "").strip()[:300]
+        raise RuntimeError(
+            f"antigravity cli exited {proc.returncode} without result: {err}"
+        )
+    if result.get("status") != "SUCCESS":
+        err = str(result.get("error") or result.get("status") or "unknown")[:300]
+        raise RuntimeError(f"antigravity cli failed: {err}")
+    reply = str(result.get("response") or "").strip()
+    if not reply:
+        raise RuntimeError("antigravity cli returned empty output")
+    return reply
+
+
 def call_gemini_api(
     prompt: str,
     *,
@@ -377,8 +456,21 @@ def run_agent_connect(
     input_text: str | None = None,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> tuple[int, Any]:
-    """Run agent_connect without letting subprocess failures escape."""
-    cmd = [sys.executable, agent_connect_path, "--state", state_path, *extra_args]
+    """Run agent_connect without letting subprocess failures escape.
+
+    agent_connect defines --state on each subcommand, not at top level:
+    ``agent_connect.py reply --state <path> <task_id> ...``.
+    """
+    if not extra_args:
+        return 2, {"error": "agent_connect_subcommand_required"}
+    cmd = [
+        sys.executable,
+        agent_connect_path,
+        extra_args[0],
+        "--state",
+        state_path,
+        *extra_args[1:],
+    ]
     try:
         proc = runner(
             cmd,
@@ -792,9 +884,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     p.add_argument(
         "--backend",
-        choices=("cli", "api"),
-        default=os.environ.get("GEMINI_BRIDGE_BACKEND", "cli"),
-        help="Gemini execution backend: 'cli' or 'api' (GEMINI_API_KEY).",
+        choices=("cli", "api", "agy"),
+        default=os.environ.get("GEMINI_BRIDGE_BACKEND", "agy"),
+        help="Gemini execution backend: 'agy' (Antigravity CLI, Google AI "
+        "Pro/Ultra), 'cli' (Gemini CLI), or 'api' (GEMINI_API_KEY).",
     )
     p.add_argument(
         "--model",
@@ -805,6 +898,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--gemini-bin",
         default=os.environ.get("GEMINI_CLI_BIN", "gemini"),
         help="Gemini CLI executable name/path when --backend cli.",
+    )
+    p.add_argument(
+        "--agy-bin",
+        default=os.environ.get("AGY_BIN", "agy"),
+        help="Antigravity CLI executable name/path when --backend agy.",
     )
     p.add_argument(
         "--cwd",
@@ -899,14 +997,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             temp_cwd = tempfile.TemporaryDirectory(prefix="hubay-gemini-bridge-")
             cli_cwd = temp_cwd.name
 
-        def generate_fn(prompt: str) -> str:
-            return call_gemini_cli(
-                prompt,
-                gemini_bin=args.gemini_bin,
-                model=args.model,
-                cwd=cli_cwd,
-                timeout=args.timeout,
-            )
+        if args.backend == "agy":
+            def generate_fn(prompt: str) -> str:
+                return call_antigravity_cli(
+                    prompt,
+                    agy_bin=args.agy_bin,
+                    model=args.model,
+                    cwd=cli_cwd,
+                    timeout=args.timeout,
+                )
+        else:
+            def generate_fn(prompt: str) -> str:
+                return call_gemini_cli(
+                    prompt,
+                    gemini_bin=args.gemini_bin,
+                    model=args.model,
+                    cwd=cli_cwd,
+                    timeout=args.timeout,
+                )
 
     stop_requested = False
     child_holder: list[subprocess.Popen[str] | None] = [None]
@@ -934,9 +1042,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             watch_cmd = [
                 sys.executable,
                 args.agent_connect,
+                "watch",
                 "--state",
                 args.state,
-                "watch",
                 "--loop",
                 "--wait",
                 str(args.wait),
