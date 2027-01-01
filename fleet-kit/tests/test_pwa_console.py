@@ -33,7 +33,7 @@ def test_pwa_shell_manifest_sw_and_icon(pwa_client):
     assert r_app.status_code == 200
     assert "text/html" in r_app.headers["content-type"]
     assert "/manifest.json" in r_app.text
-    assert "/events/stream?since=" in r_app.text
+    assert "/events/stream?since=" in pwa_client.get("/app/app1.js").text + pwa_client.get("/app/app2.js").text
     assert "serviceWorker" in r_app.text
 
     r_slash = pwa_client.get("/app/")
