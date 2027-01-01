@@ -798,4 +798,9 @@ const Map<String, String> _kEnglishStrings3 = <String, String>{
   '{0} · {1} · {2} · 指令 v{3}{4}':
       '{0} · {1} · {2} · instruction v{3}{4}',
   '指令来源不明 · 指令 v{0}': 'Instruction source unknown · instruction v{0}',
+  '复制云端环境变量 Key': 'Copy cloud env key',
+  '已复制 FLEET_AGENT_KEY（仅显示一次, 粘进云端 Settings > Environment）':
+      'Copied FLEET_AGENT_KEY (shown once; paste into cloud Settings > Environment)',
+  '未返回云端环境变量 Key': 'Cloud env key missing in response',
+  '签发云端环境变量 Key 失败, 请重试': 'Failed to issue cloud env key; please retry',
 };
