@@ -58,6 +58,20 @@ LINE_CEILINGS = {
     "flutter-app/lib/pages/approvals_page_perms.dart": 220,
     "flutter-app/lib/pages/approvals_page_dialogs.dart": 279,
     "flutter-app/lib/pages/approvals_page_card.dart": 294,
+    # tasks_page split (2026-12-31): was one 2,029-line file;
+    # facade+core+build in main, domain mixins/widgets in parts,
+    # only shrink.
+    "flutter-app/lib/pages/tasks_page.dart": 354,
+    "flutter-app/lib/pages/tasks_page_load.dart": 109,
+    "flutter-app/lib/pages/tasks_page_questions.dart": 153,
+    "flutter-app/lib/pages/tasks_page_create.dart": 102,
+    "flutter-app/lib/pages/tasks_page_fleet.dart": 336,
+    "flutter-app/lib/pages/tasks_page_fleet_nav.dart": 179,
+    "flutter-app/lib/pages/tasks_page_actions.dart": 194,
+    "flutter-app/lib/pages/tasks_page_toolbar.dart": 125,
+    "flutter-app/lib/pages/tasks_page_sections.dart": 182,
+    "flutter-app/lib/pages/tasks_page_item.dart": 155,
+    "flutter-app/lib/pages/tasks_page_dialog.dart": 282,
     # quota_display split (2026-12-31): was one 4,548-line file;
     # each piece only shrinks from here.
     "flutter-app/lib/core/quota_display.dart": 334,
