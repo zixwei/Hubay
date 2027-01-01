@@ -32,6 +32,36 @@ LINE_CEILINGS = {
     "fleet-kit/app/main_wiring.py": 321,
     "fleet-kit/app/main_startup.py": 237,
     "fleet-kit/app/main_handlers.py": 203,
+    "fleet-kit/tests/connectors_batch1_comms_corpus.py": 24,
+    "fleet-kit/tests/connectors_batch1_comms_corpus_part1.py": 393,
+    "fleet-kit/tests/connectors_batch1_comms_corpus_part2.py": 443,
+    "fleet-kit/tests/connectors_batch1_comms_corpus_part3.py": 388,
+    "fleet-kit/tests/connectors_batch1_comms_corpus_part4.py": 342,
+    "fleet-kit/tests/connectors_batch1_comms_corpus_part5.py": 158,
+    "fleet-kit/tests/test_review_flow_card1.py": 28,
+    "fleet-kit/tests/review_flow_card1_test_part1.py": 362,
+    "fleet-kit/tests/review_flow_card1_test_part2.py": 343,
+    "fleet-kit/tests/review_flow_card1_test_part3.py": 342,
+    "fleet-kit/tests/review_flow_card1_test_part4.py": 344,
+    "fleet-kit/tests/review_flow_card1_test_part5.py": 226,
+    "fleet-kit/tests/connectors_batch1_comms_core.py": 33,
+    "fleet-kit/tests/connectors_batch1_comms_core_part1.py": 347,
+    "fleet-kit/tests/connectors_batch1_comms_core_part2.py": 421,
+    "fleet-kit/tests/connectors_batch1_comms_core_part3.py": 439,
+    "fleet-kit/tests/test_connectors_batch1_comms.py": 252,
+    "fleet-kit/tests/connectors_batch1_comms_test_part1.py": 973,
+    "fleet-kit/tests/test_chatgpt_codex_official_adapter.py": 30,
+    "fleet-kit/tests/chatgpt_codex_official_adapter_test_part1.py": 365,
+    "fleet-kit/tests/chatgpt_codex_official_adapter_test_part2.py": 343,
+    "fleet-kit/tests/chatgpt_codex_official_adapter_test_part3.py": 389,
+    "fleet-kit/tests/test_login_identity.py": 35,
+    "fleet-kit/tests/login_identity_test_part1.py": 347,
+    "fleet-kit/tests/login_identity_test_part2.py": 368,
+    "fleet-kit/tests/login_identity_test_part3.py": 311,
+    "fleet-kit/tests/test_yrqyzz_events_stream.py": 41,
+    "fleet-kit/tests/yrqyzz_events_stream_test_part1.py": 379,
+    "fleet-kit/tests/yrqyzz_events_stream_test_part2.py": 379,
+    "fleet-kit/tests/yrqyzz_events_stream_test_part3.py": 239,
     "fleet-kit/app/observability/metrics.py": 45,
     "fleet-kit/app/observability/metrics_part1.py": 386,
     "fleet-kit/app/observability/metrics_part2.py": 381,
@@ -183,8 +213,6 @@ LINE_CEILINGS = {
     "flutter-app/lib/core/l10n_en.dart": 14,
     # test_connectors_batch1_comms split (2026-12-31): was one
     # 7,353-line file; each piece only shrinks from here.
-    "fleet-kit/tests/test_connectors_batch1_comms.py": 1209,
-    "fleet-kit/tests/connectors_batch1_comms_core.py": 1222,
     # polarity split (2026-12-31): was one 2,730-line file;
     # facade re-exports all names, each piece only shrinks.
     "fleet-kit/tests/connectors_batch1_comms_polarity.py": 160,
@@ -194,7 +222,6 @@ LINE_CEILINGS = {
     "fleet-kit/tests/connectors_batch1_comms_polarity_clause.py": 290,
     "fleet-kit/tests/connectors_batch1_comms_polarity_classes.py": 508,
     "fleet-kit/tests/connectors_batch1_comms_validate.py": 625,
-    "fleet-kit/tests/connectors_batch1_comms_corpus.py": 1728,
     # plugins split (2026-12-31): was one 3,029-line module;
     # package facade re-exports all 123 names, each piece
     # only shrinks from here.
