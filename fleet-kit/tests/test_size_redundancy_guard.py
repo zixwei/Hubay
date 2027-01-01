@@ -304,6 +304,19 @@ LINE_CEILINGS = {
     "chrome-extension/popup-tasks.js": 129,
     "chrome-extension/popup-update.js": 151,
     "chrome-extension/popup-upload.js": 166,
+    # group_collab.py split (2026-12-31): was one 1,836-line
+    # file; facade execs group_collab_* parts in app/ (payload
+    # copies app/ recursively, .py kept), each piece only shrinks.
+    "fleet-kit/app/group_collab.py": 88,
+    "fleet-kit/app/group_collab_core.py": 97,
+    "fleet-kit/app/group_collab_context.py": 166,
+    "fleet-kit/app/group_collab_plan.py": 245,
+    "fleet-kit/app/group_collab_commander.py": 186,
+    "fleet-kit/app/group_collab_create.py": 172,
+    "fleet-kit/app/group_collab_outcomes.py": 240,
+    "fleet-kit/app/group_collab_dispatch.py": 284,
+    "fleet-kit/app/group_collab_recover.py": 125,
+    "fleet-kit/app/group_collab_reconcile.py": 261,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
