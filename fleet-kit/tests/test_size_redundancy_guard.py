@@ -317,6 +317,19 @@ LINE_CEILINGS = {
     "fleet-kit/app/group_collab_dispatch.py": 284,
     "fleet-kit/app/group_collab_recover.py": 125,
     "fleet-kit/app/group_collab_reconcile.py": 261,
+    # board.py split (2027-01-01): was one 1,661-line file;
+    # facade execs board_* mixin parts in octopus/fleet/
+    # (payload copies octopus/ recursively, .py kept), each
+    # piece only shrinks from here.
+    "octopus/fleet/board.py": 124,
+    "octopus/fleet/board_claim.py": 261,
+    "octopus/fleet/board_core.py": 162,
+    "octopus/fleet/board_lifecycle.py": 214,
+    "octopus/fleet/board_questions.py": 233,
+    "octopus/fleet/board_render.py": 54,
+    "octopus/fleet/board_review.py": 266,
+    "octopus/fleet/board_tasks.py": 180,
+    "octopus/fleet/board_validate.py": 217,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000
