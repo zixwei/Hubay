@@ -116,6 +116,10 @@ List<ConnectableAgentDef> get connectableAgentCatalog =>
         tr('Antigravity 本机工作区里配官方 MCP Servers (mcp_config.json), ') +
         tr('由 Antigravity 会话本身调用 Hubay 工具并盯收件箱, 连上即 ') +
         tr('Active。电脑关机/休眠时离线, 是本地开发环境的固有边界。\n\n') +
+        tr('跨会话持久与无感搬家: 云端远程会话每开新对话是独立 VM, 请在 ') +
+        tr('Settings > Environment 配置一次 FLEET_HUB_URL / FLEET_AGENT_ID / FLEET_AGENT_KEY, ') +
+        tr('配合仓库内置 plugins/octopus/mcp_config.json 跨全部会话自动连接; ') +
+        tr('换隧道或买正式域名搬家只需改 FLEET_HUB_URL 一处, 不用重发连接码。\n\n') +
         tr('如实标注: 连接码 redeem 的产品是自报的, Hub 没有握手验证 ') +
         tr('redeem 者真是你的 Antigravity 会话; 在普通终端里 redeem ') +
         tr('不算本体连接。你的 Antigravity 历史会话/任务还没有同步进 ') +
