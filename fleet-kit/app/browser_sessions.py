@@ -472,6 +472,7 @@ COOKIE_WRITE_MATRIX = frozenset({
     ("POST", "/billing/checkout-session"),
     ("POST", "/billing/paypal/order"),
     ("POST", "/connect-codes"),
+    ("POST", "/connect-codes/cloud-env"),
     ("POST", "/deliveries/retry-due"),
     ("POST", "/deliveries/{delivery_id}/resend"),
     ("POST", "/deliveries/{delivery_id}/reply-state"),
@@ -624,6 +625,7 @@ COOKIE_WRITE_MATRIX = frozenset({
 CREDENTIAL_MINT_WRITES = frozenset({
     ("POST", "/auth/session/rotate"),
     ("POST", "/connect-codes"),
+    ("POST", "/connect-codes/cloud-env"),
     ("POST", "/secrets"),
     ("POST", "/secrets/rotate"),
     ("POST", "/tenant-key/rotate"),

@@ -224,6 +224,7 @@
  "POST /billing/webhook/stripe",
  "POST /blackboard",
  "POST /connect-codes",
+  "POST /connect-codes/cloud-env",
  "POST /connect/redeem",
  "POST /connectors/{connector_id}/test",
  "POST /csp-report",
