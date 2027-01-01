@@ -9,8 +9,8 @@ part 'quota_display_segment.dart';
 part 'quota_display_stem.dart';
 part 'quota_display_descriptive.dart';
 part 'quota_display_binding.dart';
+part 'quota_display_strip.dart';
 part 'quota_display_tables.dart';
-
 /// 卡4 (#m3anys 段B): 成员官方额度/重置紧凑显示 (纯逻辑, 可单测)。
 ///
 /// 唯一数据源是 #303 的 GET /dispatch/quota snapshots[] (官方/授权

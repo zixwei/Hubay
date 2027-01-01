@@ -11,8 +11,12 @@
 import 'dart:convert';
 import 'dart:io';
 
-part 'quota_attested_blob.dart';
+part 'quota_attested_blob1.dart';
+part 'quota_attested_blob2.dart';
+part 'quota_attested_blob3.dart';
 
+const String _attestedBlob =
+    _attestedBlob1 + _attestedBlob2 + _attestedBlob3;
 
 Set<String>? _attestedCache;
 
