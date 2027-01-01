@@ -21,7 +21,12 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 
 # 2026-12-30 actuals; lower in split PRs, never raise.
 LINE_CEILINGS = {
-    "fleet-kit/app/storage/__init__.py": 1783,
+    # storage SCHEMA split (2027-01-01, wuse): SQL literal moved
+    # verbatim to schema_part{1,2,3}.py, __init__ 1,783 -> 582.
+    "fleet-kit/app/storage/__init__.py": 582,
+    "fleet-kit/app/storage/schema_part1.py": 406,
+    "fleet-kit/app/storage/schema_part2.py": 407,
+    "fleet-kit/app/storage/schema_part3.py": 409,
     "fleet-kit/app/storage/schema.py": 627,
     "flutter-app/lib/core/third_party_connectors.dart": 97,  # +6 store +6 verify part directives
     # agents_page split (2026-12-31): was one 2,614-line file;
