@@ -175,6 +175,13 @@ schema SQL (SCHEMA 字面量逐字拆入 storage/schema_part{1,2,3}.py
 main.py facade+parts (2027-01-01 wuse: app 组装后逐字拆
 main_middleware/wiring/startup/handlers.py, exec 同命名空间,
 main.py 1,508 -> 404 行)。
+approvals_page_stuck_test.dart facade+parts (2027-01-01 wuse: register 分片逐字, 1660 -> 614 行)。
+pages_smoke_test.dart facade+parts (2027-01-01 wuse: register 分片逐字, 1621 -> 792 行)。
+connector_sync_pipeline_test.dart facade+parts (2027-01-01 wuse: register 分片逐字, 1499 -> 120 行)。
+group_chat_test.dart facade+parts (2027-01-01 wuse: register 分片逐字, 1307 -> 519 行)。
+data_pay_probes_test.dart facade+parts (2027-01-01 wuse: register 分片逐字, 1126 -> 61 行)。
+account_profile_test.dart facade+parts (2027-01-01 wuse: register 分片逐字, 1051 -> 134 行)。
+fleet_board_views_test.dart facade+parts (2027-01-01 wuse: register 分片逐字, 1014 -> 105 行)。
 quota_display_test_matrix1.dart facade+parts (2027-01-01 wuse: register 分片逐字, 1423 -> 12 行)。
 quota_display_test_matrix2.dart facade+parts (2027-01-01 wuse: register 分片逐字, 1250 -> 12 行)。
 third_party_connectors_test_official.dart facade+parts (2027-01-01 wuse: register 分片逐字, 1405 -> 9 行)。
