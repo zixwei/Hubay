@@ -175,6 +175,11 @@ schema SQL (SCHEMA 字面量逐字拆入 storage/schema_part{1,2,3}.py
 main.py facade+parts (2027-01-01 wuse: app 组装后逐字拆
 main_middleware/wiring/startup/handlers.py, exec 同命名空间,
 main.py 1,508 -> 404 行)。
+api_adapter.py facade+parts (2027-01-01 wuse: 逐字拆 api_adapter_part*.py, exec 同命名空间, 1278 -> 70 行)。
+memory_store.py facade+parts (2027-01-01 wuse: 逐字拆 memory_store_part*.py, exec 同命名空间, 1189 -> 66 行)。
+pool.py facade+parts (2027-01-01 wuse: 逐字拆 pool_part*.py, exec 同命名空间, 1251 -> 65 行)。
+gemini_bridge.py facade+parts (2027-01-01 wuse: 逐字拆 gemini_bridge_part*.py, exec 同命名空间, 1219 -> 56 行)。
+proxy_pool.py facade+parts (2027-01-01 wuse: 逐字拆 proxy_pool_part*.py, exec 同命名空间, 1193 -> 49 行)。
 remote_mcp.py facade+parts (2027-01-01 wuse: 逐字拆 remote_mcp_part*.py, exec 同命名空间, 1291 -> 57 行)。
 native_agents.py facade+parts (2027-01-01 wuse: 逐字拆 native_agents_part*.py, exec 同命名空间, 1381 -> 44 行)。
 更早已拆: job_queue, pool, openai_adapter, vendor_adapter。
