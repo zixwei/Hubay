@@ -441,7 +441,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     p.add_argument(
         "--reply-on-error",
-        action="store_true",
+        action="store_true", default=True,
         help="Post a short fallback notice if Gemini generation fails.",
     )
     return p.parse_args(argv)
