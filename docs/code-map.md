@@ -334,6 +334,14 @@ Board 继承 mixin, 公开 API/monkeypatch 不变; 打包核查:
 build_hub_payload 递归拷贝 octopus/ 且保留 .py, 分段随门面
 进 payload); 九文件 ceiling 进 test_size_redundancy_guard
 只许降。
+`fleet-kit/app/workflows.py` 1,716 行按域 move-only 拆 part
+文件 (门面 94 行留 docstring/imports 与分段加载器, 十段
+core 78/templates 305/validate 93/helpers 200/public 136/
+create 150/advance 185/evaluate 175/review 213/control 116
+逐字 exec 进门面命名空间, 同 secret_vault 模式, 共享全局/
+monkeypatch/导入面不变; 打包核查: build_hub_payload 递归
+拷贝 fleet-kit/app 且保留 .py, 分段随门面进 payload);
+十一文件 ceiling 进 test_size_redundancy_guard 只许降。
 
 ## 2. 前端: 共用与页面隔开
 
