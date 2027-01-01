@@ -72,6 +72,19 @@ LINE_CEILINGS = {
     "flutter-app/lib/pages/tasks_page_sections.dart": 182,
     "flutter-app/lib/pages/tasks_page_item.dart": 155,
     "flutter-app/lib/pages/tasks_page_dialog.dart": 282,
+    # secrets_page split (2026-12-31): was one 1,932-line file;
+    # facade+core+build in main, domain mixins in parts,
+    # only shrink.
+    "flutter-app/lib/pages/secrets_page.dart": 192,
+    "flutter-app/lib/pages/secrets_page_load.dart": 92,
+    "flutter-app/lib/pages/secrets_page_body.dart": 223,
+    "flutter-app/lib/pages/secrets_page_smtp_card.dart": 127,
+    "flutter-app/lib/pages/secrets_page_smtp_dialog.dart": 295,
+    "flutter-app/lib/pages/secrets_page_card.dart": 201,
+    "flutter-app/lib/pages/secrets_page_dialogs.dart": 290,
+    "flutter-app/lib/pages/secrets_page_grants_actions.dart": 231,
+    "flutter-app/lib/pages/secrets_page_temp_grants.dart": 165,
+    "flutter-app/lib/pages/secrets_page_audit.dart": 210,
     # quota_display split (2026-12-31): was one 4,548-line file;
     # each piece only shrinks from here.
     "flutter-app/lib/core/quota_display.dart": 334,

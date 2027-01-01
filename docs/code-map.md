@@ -362,6 +362,12 @@ test_size_redundancy_guard 只许降。
   api_client.dart 已拆 part 文件 (core/api_client_models/core/agents/
   account/tasks/memories/fleet/groups/skills/helpers.dart; 主文件只留
   门面与公开静态常量, core 抽象类 + 域 mixin, 新接口进对应域 part)。
+  secrets_page.dart 已拆 part (2026-12-31): 主文件 192 行只留
+  门面/core 抽象/字段与生命周期/build, 状态方法按域逐字进
+  secrets_page_{load,body,smtp_card,smtp_dialog,card,dialogs,
+  grants_actions,temp_grants,audit}.dart
+  (92/223/127/295/201/290/231/165/210), 新逻辑进对应 part,
+  不回堆主文件。
   quota_display.dart 已拆 part 文件 (core/quota_display_fold/segment/stem/
   descriptive/binding/tables.dart, 主文件只留公开 API 与解析门面),
   新逻辑进对应 part, 不回堆主文件、不把共用逻辑继续堆进页面。
