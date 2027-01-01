@@ -48,6 +48,16 @@ LINE_CEILINGS = {
     "flutter-app/lib/widgets/fleet_board_pane_card.dart": 295,
     "flutter-app/lib/widgets/fleet_board_pane_template_question.dart": 218,
     "flutter-app/lib/widgets/fleet_board_pane_acks.dart": 322,
+    # approvals_page split (2026-12-31): was one 2,137-line file;
+    # facade+core+build in main, domain mixins in parts, only shrink.
+    "flutter-app/lib/pages/approvals_page.dart": 461,
+    "flutter-app/lib/pages/approvals_page_load.dart": 226,
+    "flutter-app/lib/pages/approvals_page_decide.dart": 393,
+    "flutter-app/lib/pages/approvals_page_grants.dart": 230,
+    "flutter-app/lib/pages/approvals_page_members.dart": 199,
+    "flutter-app/lib/pages/approvals_page_perms.dart": 220,
+    "flutter-app/lib/pages/approvals_page_dialogs.dart": 279,
+    "flutter-app/lib/pages/approvals_page_card.dart": 294,
     # quota_display split (2026-12-31): was one 4,548-line file;
     # each piece only shrinks from here.
     "flutter-app/lib/core/quota_display.dart": 334,
