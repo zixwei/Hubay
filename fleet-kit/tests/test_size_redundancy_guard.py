@@ -289,6 +289,21 @@ LINE_CEILINGS = {
     "flutter-app/lib/core/connector_sync_pipeline_repush.dart": 260,
     "flutter-app/lib/core/connector_sync_pipeline_no_intent.dart": 154,
     "flutter-app/lib/core/connector_sync_pipeline_veto.dart": 318,
+    # popup.js split (2026-12-31): was one 1,799-line ES module;
+    # facade keeps bind/init, domain modules share popup-core
+    # state object, each piece only shrinks from here.
+    "chrome-extension/popup.js": 208,
+    "chrome-extension/popup-agents.js": 237,
+    "chrome-extension/popup-approvals.js": 175,
+    "chrome-extension/popup-connectors.js": 44,
+    "chrome-extension/popup-conv.js": 168,
+    "chrome-extension/popup-core.js": 190,
+    "chrome-extension/popup-palette.js": 53,
+    "chrome-extension/popup-realtime.js": 167,
+    "chrome-extension/popup-settings.js": 173,
+    "chrome-extension/popup-tasks.js": 129,
+    "chrome-extension/popup-update.js": 151,
+    "chrome-extension/popup-upload.js": 166,
 }
 # main.py has its own ceiling in test_main_route_inventory.py.
 NEW_GIANT_LINE_LIMIT = 4000

@@ -309,6 +309,14 @@ build_hub_payload 递归拷贝 fleet-kit/app 且保留 .py, 分段随
 adjudicate 299/repush 260/no_intent 154/veto 318 逐字同库
 part, 公开 API 不变); 九文件 ceiling 进
 test_size_redundancy_guard 只许降。
+`chrome-extension/popup.js` 1,799 行按域 move-only 拆 ES
+模块 (popup.html 仍以 module 加载 popup.js 门面 208 行留
+bind/init; popup-core 190 留 DOM/共享 state 对象/纯 helper,
+原顶层 let 改 state.* 同一份读写; 域模块 agents 237/conv
+168/upload 166/settings 173/update 151/palette 53/
+connectors 44/tasks 129/approvals 175/realtime 167 逐字
+加 export 与跨域 import, 函数声明循环导入求值冒烟通过);
+十二文件 ceiling 进 test_size_redundancy_guard 只许降。
 
 ## 2. 前端: 共用与页面隔开
 
