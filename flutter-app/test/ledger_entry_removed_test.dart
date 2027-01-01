@@ -55,7 +55,20 @@ void main() {
   test('backend ledger pages and API paths are removed', () {
     expect(File('lib/pages/ledger_page.dart').existsSync(), isFalse);
     expect(File('lib/pages/budget_page.dart').existsSync(), isFalse);
-    final String api = File('lib/core/api_client.dart').readAsStringSync();
+    // api_client 已拆 part 文件: 源码形状断言读主文件 + 各 part 拼接。
+    final String api = <String>[
+          'lib/core/api_client.dart',
+          'lib/core/api_client_models.dart',
+          'lib/core/api_client_core.dart',
+          'lib/core/api_client_agents.dart',
+          'lib/core/api_client_account.dart',
+          'lib/core/api_client_tasks.dart',
+          'lib/core/api_client_memories.dart',
+          'lib/core/api_client_fleet.dart',
+          'lib/core/api_client_groups.dart',
+          'lib/core/api_client_skills.dart',
+          'lib/core/api_client_helpers.dart',
+        ].map((String p) => File(p).readAsStringSync()).join('\n');
     expect(api, isNot(contains('/costs')));
     expect(api, isNot(contains('/budgets')));
     expect(api, isNot(contains("get('/quota')")));

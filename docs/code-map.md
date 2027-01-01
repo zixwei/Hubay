@@ -350,6 +350,9 @@ gate2 m01 与 a12/l15 直读改读门面+分段拼接, 断言不变);
   (109/153/102/336/179/194/125/182), 列表项/新建对话框进
   tasks_page_{item,dialog}.dart (155/282), 新逻辑进对应 part,
   不回堆主文件。
+  api_client.dart 已拆 part 文件 (core/api_client_models/core/agents/
+  account/tasks/memories/fleet/groups/skills/helpers.dart; 主文件只留
+  门面与公开静态常量, core 抽象类 + 域 mixin, 新接口进对应域 part)。
   quota_display.dart 已拆 part 文件 (core/quota_display_fold/segment/stem/
   descriptive/binding/tables.dart, 主文件只留公开 API 与解析门面),
   新逻辑进对应 part, 不回堆主文件、不把共用逻辑继续堆进页面。

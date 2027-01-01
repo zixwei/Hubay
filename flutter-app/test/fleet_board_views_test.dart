@@ -660,7 +660,20 @@ void main() {
     });
 
     test('api_client ack/void 方法在 (S1b), 主人界面不代 ack', () {
-      final String src = File('lib/core/api_client.dart').readAsStringSync();
+      // api_client 已拆 part 文件: 源码形状断言读主文件 + 各 part 拼接。
+      final String src = <String>[
+            'lib/core/api_client.dart',
+            'lib/core/api_client_models.dart',
+            'lib/core/api_client_core.dart',
+            'lib/core/api_client_agents.dart',
+            'lib/core/api_client_account.dart',
+            'lib/core/api_client_tasks.dart',
+            'lib/core/api_client_memories.dart',
+            'lib/core/api_client_fleet.dart',
+            'lib/core/api_client_groups.dart',
+            'lib/core/api_client_skills.dart',
+            'lib/core/api_client_helpers.dart',
+          ].map((String p) => File(p).readAsStringSync()).join('\n');
       // S1b 接后端已有 ack/void: void 主人可, ack 只认 agent 本人,
       // 方法注释明示前端不代 ack; 抽屉无回调时仍只读 (上条用例)。
       expect(src.contains('voidNamedAck'), isTrue);

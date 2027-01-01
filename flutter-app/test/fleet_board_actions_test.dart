@@ -265,7 +265,20 @@ void main() {
   });
 
   test('api_client fleet 动作方法齐全且无编造 DELETE', () {
-    final String src = File('lib/core/api_client.dart').readAsStringSync();
+    // api_client 已拆 part 文件: 源码形状断言读主文件 + 各 part 拼接。
+    final String src = <String>[
+          'lib/core/api_client.dart',
+          'lib/core/api_client_models.dart',
+          'lib/core/api_client_core.dart',
+          'lib/core/api_client_agents.dart',
+          'lib/core/api_client_account.dart',
+          'lib/core/api_client_tasks.dart',
+          'lib/core/api_client_memories.dart',
+          'lib/core/api_client_fleet.dart',
+          'lib/core/api_client_groups.dart',
+          'lib/core/api_client_skills.dart',
+          'lib/core/api_client_helpers.dart',
+        ].map((String p) => File(p).readAsStringSync()).join('\n');
     for (final String m in <String>[
       'claimFleetTask',
       'handoffFleetTask',
