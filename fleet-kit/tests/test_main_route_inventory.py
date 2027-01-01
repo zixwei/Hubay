@@ -62,8 +62,9 @@ MAIN_PY = os.path.join(FLEET_KIT, "app", "main.py")
 # oauth move-only (rebased on main) -> 4521/75;
 # group-chats move-only (rebased on main) -> 3845/41;
 # health+bootstrap/tasks/a2a move-only (merged PR) -> 1508/0.
+# main facade+parts move-only (wuse) -> 404/0.
 # Lower in split PRs; never raise.
-MAIN_PY_LINE_CEILING = 1508
+MAIN_PY_LINE_CEILING = 404
 MAIN_PY_ROUTE_CEILING = 0
 
 _COLLECT = (

@@ -308,9 +308,13 @@ def test_b_c7_secret_switch_window(hub):
 
 def test_b_wire_routes_and_scheduler_registered():
     import pathlib
-    main = pathlib.Path("fleet-kit/app/main.py").read_text() \
+    # main.py facade+parts split (2027-01-01): read concatenation.
+    _app_dir = pathlib.Path("fleet-kit/app") \
         if pathlib.Path("fleet-kit/app/main.py").exists() else \
-        pathlib.Path("app/main.py").read_text()
+        pathlib.Path("app")
+    main = "".join((_app_dir / _n).read_text() for _n in (
+        "main.py", "main_middleware.py", "main_wiring.py",
+        "main_startup.py", "main_handlers.py"))
     # oauth routes moved to app/routers/oauth.py (main.py split);
     # the refresh scheduler stays in main.py.
     oauth_router = pathlib.Path(
