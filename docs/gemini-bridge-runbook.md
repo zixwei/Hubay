@@ -36,7 +36,7 @@ chmod 600 ~/.hubay-gemini-bridge.json
 
 ### 3. 准备 Gemini 执行后端（二选一）
 
-- **方式 A (推荐, Google AI Pro/Ultra): Antigravity CLI**。在云端宿主机安装官方 `agy`, 用 `agy login --no-browser` 完成 Google 登录。service 使用 `--backend agy --agy-bin /home/ubuntu/.local/bin/agy`。冒烟检查:
+- **方式 A (推荐, Google AI Pro/Ultra): Antigravity CLI**。在云端宿主机安装官方 `agy`, 用 `agy login --no-browser` 完成 Google 登录。service 使用 `--backend agy --agy-bin /home/ubuntu/.local/bin/agy`。无 Secret Service keyring 的无头 Linux 上, agy 只在 SSH 会话里回退到文件 OAuth token, bridge 已为 agy 子进程补 `SSH_CONNECTION` 标记, 否则 systemd 下会误报未登录。冒烟检查:
 
   ```bash
   printf '%s\n' '{"event":"user","message":{"content":"Reply with exactly: pong"}}' | \

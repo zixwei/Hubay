@@ -332,6 +332,11 @@ def call_antigravity_cli(
     stdin event, never in argv. --mode=plan is intentionally not used:
     with slash expansion disabled it has no effect, and without that flag
     it turns chat replies into implementation-plan artifacts.
+
+    SSH_CONNECTION is set for the child when absent: on a headless Linux
+    host without a Secret Service keyring, agy only falls back to its
+    file-based OAuth token in SSH sessions, so a plain systemd service
+    otherwise reports "not signed in" despite a valid login.
     """
     cmd = [
         agy_bin,
@@ -358,6 +363,8 @@ def call_antigravity_cli(
     with tempfile.TemporaryDirectory(
         prefix="hubay-gemini-bridge-", dir=cwd or None
     ) as empty_cwd:
+        child_env = dict(os.environ)
+        child_env.setdefault("SSH_CONNECTION", "hubay-gemini-bridge")
         proc = runner(
             cmd,
             input=payload,
@@ -366,6 +373,7 @@ def call_antigravity_cli(
             text=True,
             timeout=timeout + 15,
             check=False,
+            env=child_env,
         )
     result: dict[str, Any] | None = None
     for line in (proc.stdout or "").splitlines():

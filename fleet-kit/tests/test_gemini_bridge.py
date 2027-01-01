@@ -239,6 +239,7 @@ class GeminiBridgeTest(unittest.TestCase):
             captured["cmd"] = cmd
             captured["input"] = kwargs.get("input")
             captured["cwd"] = kwargs.get("cwd")
+            captured["env"] = kwargs.get("env") or {}
             stdout = "\n".join(
                 [
                     json.dumps({"event": "init", "init": {}}),
@@ -273,6 +274,7 @@ class GeminiBridgeTest(unittest.TestCase):
         self.assertEqual(payload["event"], "user")
         self.assertIn(secret_prompt, payload["message"]["content"])
         self.assertTrue(captured["cwd"].startswith("/tmp/empty-bridge-cwd/"))
+        self.assertIn("SSH_CONNECTION", captured["env"])
 
     def test_run_agent_connect_state_after_subcommand(self) -> None:
         captured: dict = {}
