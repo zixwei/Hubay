@@ -35,7 +35,7 @@ class OutboundInventoryPinTest(unittest.TestCase):
         self.assertEqual(self._sites(r"\burlopen\b"), {"outbound.py"})
 
     def test_build_opener_sites_pinned(self):
-        expected = {"outbound.py", "api_adapter.py", "backup_b2.py",
+        expected = {"outbound.py", "api_adapter_part2.py", "backup_b2.py",
                     "wake_notify.py"}
         self.assertEqual(self._sites(r"build_opener\s*\("), expected)
         self.assertEqual(self._sites(r"opener\.open\s*\("), expected)
