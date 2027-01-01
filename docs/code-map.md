@@ -214,10 +214,15 @@ now/snap/one 闭包作参数传入 register 函数): 主文件 52 行
 1,250 行)、quota_display_test_matrix3 (B13-B17/widget,
 933 行); 五文件 ceiling 进 test_size_redundancy_guard 只许降。
 `fleet-kit/tests/test_runway_midjourney_connector.py` 5,108 行
-按域 move-only 拆 (测试函数与 nodeid 留原文件不变, 2,780 行):
-runway_midjourney_doc (常量/归一化/doc pin/strict json,
-447 行), runway_midjourney_scan (strong-form/显式绑定扫描
-引擎, 1,958 行, 只依赖 doc 模块); 三文件 ceiling 进
+按域 move-only 拆: runway_midjourney_doc (常量/归一化/doc
+pin/strict json, 447 行), runway_midjourney_scan (strong-form/
+显式绑定扫描引擎, 1,958 行, 只依赖 doc 模块); 二拆
+(2027-01-01) 测试体按 attempt 域逐字 exec 进门面命名空间
+(nodeid 不变, 同 test_agent_connect 模式): 门面 109 行
+(docstring/imports/分段加载器), runway_connector_test_
+templates 237、matrix 342、attempt47 284、attempt48_49
+405、attempt50_51 266、attempt52 310、attempt53_54 473、
+split_pins 379 行; 十一文件 ceiling 进
 test_size_redundancy_guard 只许降。
 `flutter-app/lib/core/third_party_connectors_store.dart`
 2,835 行按域 move-only 拆 part 文件 (单类方法逐字搬移,
