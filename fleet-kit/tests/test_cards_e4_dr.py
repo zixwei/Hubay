@@ -178,7 +178,11 @@ class TestWuseB1B4(unittest.TestCase):
         main_py = next(c for c in (here / "main.py",
                                    here.parent / "app" / "main.py")
                        if c.exists())
-        src = main_py.read_text()
+        # main.py facade+parts split (2027-01-01): read concatenation,
+        # assertions unchanged.
+        src = "".join((main_py.parent / _n).read_text() for _n in (
+            "main.py", "main_middleware.py", "main_wiring.py",
+            "main_startup.py", "main_handlers.py"))
         app_dir = main_py.parent
         health_src = (app_dir / "routers" / "health.py").read_text()
         health = health_src[health_src.index('@router.get("/health")'):]
