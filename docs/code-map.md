@@ -325,6 +325,15 @@ bind/init; popup-core 190 留 DOM/共享 state 对象/纯 helper,
 connectors 44/tasks 129/approvals 175/realtime 167 逐字
 加 export 与跨域 import, 函数声明循环导入求值冒烟通过);
 十二文件 ceiling 进 test_size_redundancy_guard 只许降。
+`octopus/fleet/board.py` 1,661 行按域 move-only 拆 part
+文件 (门面 124 行留 imports/纯 helper 与分段加载器, Board
+方法按域逐字进 mixin part core 162/validate 217/tasks 180/
+claim 261/review 266/lifecycle 214/questions 233, 渲染函数
+render 54, 逐字 exec 进门面命名空间, 同 secret_vault 模式,
+Board 继承 mixin, 公开 API/monkeypatch 不变; 打包核查:
+build_hub_payload 递归拷贝 octopus/ 且保留 .py, 分段随门面
+进 payload); 九文件 ceiling 进 test_size_redundancy_guard
+只许降。
 
 ## 2. 前端: 共用与页面隔开
 
