@@ -316,7 +316,8 @@ mixin _ApiAgents on _ApiClientCore {
       );
       return Agent.fromJson(data);
     } on ApiException catch (e) {
-      if (e.statusCode != 404 || e.message != 'Not Found') rethrow;
+      // Hub 无 DELETE /agents 路由时 FastAPI 回 405 (已有 GET/PATCH), 同 404 回退 disconnect。
+      if (e.statusCode != 405 && (e.statusCode != 404 || e.message != 'Not Found')) rethrow;
       await post(
         '/agents/${_enc(agentId)}/connect/revoke',
         data: <String, dynamic>{},
@@ -367,7 +368,8 @@ mixin _ApiAgents on _ApiClientCore {
       await delete('/agents/${_enc(agentId)}');
       return true;
     } on ApiException catch (e) {
-      if (e.statusCode != 404 || e.message != 'Not Found') rethrow;
+      // Hub 无 DELETE /agents 路由时 FastAPI 回 405 (已有 GET/PATCH), 同 404 回退 disconnect。
+      if (e.statusCode != 405 && (e.statusCode != 404 || e.message != 'Not Found')) rethrow;
       await disconnectAgent(agentId);
       return false;
     }
