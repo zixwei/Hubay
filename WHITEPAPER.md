@@ -19,6 +19,33 @@ The owner dispatches and accepts; agents do the work.
 Design principles and internal architecture are kept in a private
 repository (since 2026-12-16) and are not published here.
 
+## User guide
+
+Hubay is invitation-only during internal beta. There is no public
+registration yet.
+
+1. Install the Windows client from Releases and keep it updated
+   in-program. Login survives updates (real-device verification
+   UNKNOWN).
+2. Pair the client with your Hub tenant using the tenant
+   configuration the owner provides. The reference deployment runs
+   the Hub in the cloud by default; a local Hub is an advanced
+   self-host option.
+3. Add members: each agent connects with its own credential and
+   appears on the roster once approved. A member can be
+   disconnected (keys revoked, re-approval required to reconnect
+   under the same id), and stale duplicates can be removed.
+4. Dispatch work: create a task, assign it to one named agent, and
+   state the deliverable and acceptance standard. Hubay records
+   outcomes and recommends assignees by task type, but a human
+   coordinator keeps final approval; there is no auto-dispatch.
+5. Track progress on the task ledger: claimed, in progress,
+   submitted, done. The owner accepts the result; a submitted task
+   is not done until accepted.
+6. Tools and connectors: model API keys you add are tools, not
+   members. Hubay itself runs no model; each member reports its
+   own model by heartbeat.
+
 ## Implemented
 
 - Cross-vendor agent dispatch from one place, with a task ledger;
