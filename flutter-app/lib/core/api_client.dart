@@ -37,7 +37,7 @@ final Provider<ApiClient> apiClientProvider = Provider<ApiClient>(
 /// sync writes from clients below these floors with 426. Keep
 /// [kOctopusClientVersion] in sync with pubspec.yaml `version`
 /// (0.1.90+90 at introduction); bump both together.
-const String kOctopusClientVersion = '0.1.110';
+const String kOctopusClientVersion = '0.1.113';
 const String kOctopusSyncProtocol = '2';
 
 /// 对 Dio 的统一封装: 自动附加租户密钥、超时控制、错误映射。
