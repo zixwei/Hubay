@@ -74,17 +74,6 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
   /// 的客户端对应面)。
   int _loadSeq = 0;
 
-  final TextEditingController _dispatchCtrl = TextEditingController();
-
-  /// 派活对象 agentId; 空 = 总协调分派 (后端 assignee 空)。
-  String _assignee = '';
-  bool _dispatching = false;
-
-  /// 派活幂等键与 payload 绑定: 同一派活重试复用同 key
-  /// 不建第二张卡, 改了内容才换新 key。
-  String? _dispatchKey;
-  String? _dispatchSignature;
-
   final Set<String> _reviewing = <String>{};
 
   @override
@@ -102,11 +91,6 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
   }
 
   @override
-  void dispose() {
-    _dispatchCtrl.dispose();
-    super.dispose();
-  }
-
   Future<void> _load({bool silent = false}) async {
     final int seq = ++_loadSeq;
     if (!silent && mounted) {
@@ -163,43 +147,6 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
   String _newKey(String prefix) =>
       '$prefix-${DateTime.now().microsecondsSinceEpoch}-'
       '${math.Random().nextInt(1 << 30)}';
-
-  Future<void> _dispatch() async {
-    final String text = _dispatchCtrl.text.trim();
-    if (text.isEmpty || _dispatching) return;
-    final String signature = '$_assignee\n$text';
-    if (_dispatchSignature != signature) {
-      _dispatchSignature = signature;
-      _dispatchKey = _newKey('home-dispatch');
-    }
-    setState(() => _dispatching = true);
-    try {
-      final HomeTaskItem created =
-          await ref.read(apiClientProvider).dispatchHomeTask(
-                text: text,
-                assignee: _assignee.isEmpty ? null : _assignee,
-                idempotencyKey: _dispatchKey!,
-              );
-      if (!mounted) return;
-      _dispatchCtrl.clear();
-      _dispatchKey = null;
-      _dispatchSignature = null;
-      setState(() {
-        _items = <HomeTaskItem>[
-          created,
-          ..._items.where((HomeTaskItem i) => i.taskId != created.taskId),
-        ];
-      });
-      _toast(tr('已派活, 总协调会分派跟进'));
-      _load(silent: true);
-    } catch (e) {
-      if (!mounted) return;
-      // key 保留: 弱网重试同一派活不重复建卡。
-      _toast(e is ApiException ? e.message : tr('派活失败, 请重试'));
-    } finally {
-      if (mounted) setState(() => _dispatching = false);
-    }
-  }
 
   Future<void> _review(
     HomeTaskItem item,
