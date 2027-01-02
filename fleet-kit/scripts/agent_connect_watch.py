@@ -93,10 +93,37 @@ _TRANSIENT_WATCH_STATUSES = frozenset({0, 408, 429, 500, 502, 503, 504})
 HEARTBEAT_INTERVAL_SECONDS = 30
 
 
-def _watch_sleep(seconds: float) -> None:
+def _watch_sleep(seconds: float, floor: bool = False) -> None:
     # Full jitter: fleet clients reconnecting after a Hub stall must
     # not retry in lockstep and re-saturate the pool (2026-12-19).
-    time.sleep(seconds * random.uniform(0.5, 1.0))
+    # floor=True (a server Retry-After is in force): jitter only
+    # upward -- sleeping 0.5x of Retry-After is an early retry,
+    # the exact hammering #jty691 is killing (wuse self-check:
+    # watch second-layer backoff never read Retry-After).
+    if floor:
+        time.sleep(seconds * random.uniform(1.0, 1.2))
+    else:
+        time.sleep(seconds * random.uniform(0.5, 1.0))
+
+
+def _watch_retry_wait(data, backoff: float):
+    """(wait, floor) for one transient watch failure: the wait is
+    max(local exponential backoff, server retry_after_seconds),
+    uncapped; floor=True when Retry-After binds so the sleep
+    never lands below it. Garbage retry_after values (bool,
+    str, NaN, inf, <=0, non-dict payload) fall back to local
+    backoff alone."""
+    wait = None
+    if isinstance(data, dict):
+        raw = data.get("retry_after_seconds")
+        if (isinstance(raw, (int, float))
+                and not isinstance(raw, bool)
+                and raw == raw and raw != float("inf")
+                and raw > 0):
+            wait = float(raw)
+    if wait is None:
+        return backoff, False
+    return max(backoff, wait), True
 
 
 _STATUS_FILE_STATUSES = frozenset({"working", "blocked", "idle", "done"})
@@ -278,12 +305,13 @@ def cmd_watch(args) -> int:
                         >= HEARTBEAT_INTERVAL_SECONDS)):
                     flush_heartbeats()
                     disconnected_since = time.monotonic()
+                wait, floor = _watch_retry_wait(data, backoff)
                 print(
                     json.dumps(
                         {
                             "reconnecting": True,
                             "status": status,
-                            "retry_in_seconds": backoff,
+                            "retry_in_seconds": wait,
                             "detail": data,
                         },
                         ensure_ascii=False,
@@ -291,7 +319,10 @@ def cmd_watch(args) -> int:
                     file=sys.stderr,
                     flush=True,
                 )
-                _watch_sleep(backoff)
+                if floor:
+                    _watch_sleep(wait, floor=True)
+                else:
+                    _watch_sleep(wait)
                 backoff = min(backoff * 2.0, 30.0)
                 continue
             return emit(status, data)
@@ -341,7 +372,11 @@ def cmd_watch(args) -> int:
                     return emit(a_status, a_data)
                 acked.append(event.get("delivery_id"))
             if ack_transient_failed:
-                _watch_sleep(backoff)
+                wait, floor = _watch_retry_wait(a_data, backoff)
+                if floor:
+                    _watch_sleep(wait, floor=True)
+                else:
+                    _watch_sleep(wait)
                 backoff = min(backoff * 2.0, 30.0)
                 continue
             data = {**data, "acked_deliveries": acked}

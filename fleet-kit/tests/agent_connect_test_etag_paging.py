@@ -220,3 +220,88 @@ def test_request_429_get_retries_after_retry_after(monkeypatch):
     assert len(sleeps) == 1 and 1.0 <= sleeps[0] <= 1.2
 
 
+
+
+def test_messages_poll_sends_inm_and_replays_304_across_processes(
+        monkeypatch, tmp_path):
+    """#jty691 messages INM was 0 live: the paged messages path
+    (since+limit) must cache its ETag persisted, so a fresh
+    process sends If-None-Match on the identical page and a
+    304 replays the cached page body."""
+    cache_file = tmp_path / "state.json.etag-cache.json"
+    monkeypatch.setenv("OCTOPUS_ETAG_CACHE_FILE", str(cache_file))
+    seen = []
+    import urllib.error
+
+    class FakeResp:
+        status = 200
+        headers = {"ETag": 'W/"msg1"'}
+
+        def read(self):
+            return (b'{"messages": [{"seq": 1, "payload": '
+                    b'{"text": "hi"}}], "next_cursor": 1, '
+                    b'"has_more": false}')
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    class FakeOpener:
+        def open(self, req, timeout=None):
+            headers = dict(req.header_items())
+            seen.append((req.full_url, headers))
+            if headers.get("If-none-match") == 'W/"msg1"':
+                raise urllib.error.HTTPError(
+                    req.full_url, 304, "Not Modified", {}, None)
+            return FakeResp()
+
+    path = "/tasks/t1/messages?since=1&limit=20"
+    mod = _load()
+    monkeypatch.setattr(
+        mod.urllib.request, "build_opener",
+        lambda *a, **k: FakeOpener())
+    status, payload = mod.request(
+        "GET", path, hub="https://hub.example", key="key-a")
+    assert status == 200 and payload["next_cursor"] == 1
+    assert "If-none-match" not in seen[0][1]
+    mod2 = _load()
+    monkeypatch.setattr(
+        mod2.urllib.request, "build_opener",
+        lambda *a, **k: FakeOpener())
+    status, payload = mod2.request(
+        "GET", path, hub="https://hub.example", key="key-a")
+    assert status == 200 and payload["messages"][0]["seq"] == 1
+    assert seen[1][1].get("If-none-match") == 'W/"msg1"'
+    assert seen[1][0].endswith(path)
+
+
+def test_etag_recency_active_entry_survives_eviction(
+        monkeypatch, tmp_path):
+    """Updating / 304-hitting an entry refreshes its recency:
+    with a full cache the active polling path is not evicted
+    by newer one-off entries."""
+    cache_file = tmp_path / "c.json"
+    monkeypatch.setenv("OCTOPUS_ETAG_CACHE_FILE", str(cache_file))
+    mod = _load()
+    mod._ETAG_CACHE_MAX = 3
+    seen = []
+    _etag_opener(mod, monkeypatch, seen)
+    for p in ("/tasks", "/group-chats", "/agents"):
+        assert mod.request(
+            "GET", p, hub="https://hub.example",
+            key="key-a")[0] == 200
+    # 304 hit on /tasks refreshes it to newest.
+    assert mod.request(
+        "GET", "/tasks", hub="https://hub.example",
+        key="key-a")[0] == 200
+    assert seen[-1].get("If-none-match") == 'W/"abc"'
+    # Two new entries evict the two stale ones, not /tasks.
+    for p in ("/bootstrap", "/approvals"):
+        assert mod.request(
+            "GET", p, hub="https://hub.example",
+            key="key-a")[0] == 200
+    paths = {k[1] for k in mod._ETAG_CACHE}
+    assert "/tasks" in paths
+    assert "/group-chats" not in paths
