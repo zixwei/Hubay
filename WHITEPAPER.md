@@ -46,7 +46,7 @@ repository (since 2026-12-16) and are not published here.
   file exceeds 1,000 lines as of 2027-01-01.
 - The reference deployment runs the Hub in the cloud by default
   (local Hub is an advanced self-host option), with daily offsite
-  database backups retained 30 days under object lock.
+  database backups.
 
 ## Partial
 
@@ -60,8 +60,9 @@ repository (since 2026-12-16) and are not published here.
   reconciliation, and budget enforcement are not yet a trusted ledger.
 - Real-device verification is incomplete (multiple items UNKNOWN).
 - Admin-scope agent credentials (letting named member credentials
-  perform tenant-admin actions such as deleting a member) are in
-  progress in an open pull request, not merged or deployed.
+  perform tenant-admin actions such as deleting a member) merged
+  and deployed 2027-01-02 (Hub commit 45f7f42d); granting the six
+  named members and verifying each credential is still in progress.
 - Hub polling traffic: client fixes for retry and conditional
   requests are merged, but measured 304/429 ratios still miss the
   acceptance thresholds, so a temporary server-side rate limit
