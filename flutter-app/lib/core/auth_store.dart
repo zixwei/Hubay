@@ -105,7 +105,17 @@ class AuthStore {
 
   Future<String?> readTenantKey() async {
     if (_isEmbedded) return _embedded!.credentials?.tenantKey;
-    return _storage.read(key: _keyTenantKey);
+    String? key;
+    try { key = await _storage.read(key: _keyTenantKey); }
+    catch (_swE, _swSt) { logSwallowed('auth_store.dart', _swE, _swSt); }
+    if (key != null && key.trim().isNotEmpty) return key;
+    // Update lost secure storage: DPAPI mirror in APPDATA survives.
+    key = await _readKeyMirror();
+    if (key != null) {
+      try { await _storage.write(key: _keyTenantKey, value: key); }
+      catch (_swE, _swSt) { logSwallowed('auth_store.dart', _swE, _swSt); }
+    }
+    return key;
   }
 
   Future<String?> readTenantId() async {
@@ -150,6 +160,58 @@ class AuthStore {
     } catch (_swE, _swSt) { logSwallowed('auth_store.dart', _swE, _swSt); /* best effort; secure snapshot remains */ }
   }
 
+  String? get _keyMirrorPath {
+    final String? path = _mirrorFilePath;
+    if (path == null) return null;
+    return path.replaceAll('hub-connection.json', 'tenant-key.dpapi');
+  }
+
+  /// DPAPI (CurrentUser) encrypt/decrypt via PowerShell ProtectedData.
+  /// Input/output base64 over stdin/stdout, never argv/log.
+  Future<String?> _dpapi(bool protect, String base64Input) async {
+    if (!Platform.isWindows) return null;
+    final String script = protect
+        ? r"Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($b,$null,'CurrentUser'))"
+        : r"Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect($b,$null,'CurrentUser'))";
+    try {
+      final Process proc = await Process.start(
+          'powershell', <String>['-NoProfile', '-NonInteractive', '-Command', script]);
+      proc.stdin.write(base64Input);
+      await proc.stdin.close();
+      final String out = await proc.stdout.transform(utf8.decoder).join();
+      if (await proc.exitCode != 0) return null;
+      final String v = out.trim();
+      return v.isEmpty ? null : v;
+    } catch (_swE, _swSt) { logSwallowed('auth_store.dart', _swE, _swSt); return null; }
+  }
+
+  Future<void> _writeKeyMirror(String tenantKey) async {
+    final String? path = _keyMirrorPath;
+    if (path == null) return;
+    final String? enc = await _dpapi(true, base64Encode(utf8.encode(tenantKey)));
+    if (enc == null) return;
+    try {
+      final File f = File(path);
+      await f.parent.create(recursive: true);
+      final File tmp = File('$path.tmp');
+      await tmp.writeAsString(enc, flush: true);
+      await tmp.rename(path);
+    } catch (_swE, _swSt) { logSwallowed('auth_store.dart', _swE, _swSt); }
+  }
+
+  Future<String?> _readKeyMirror() async {
+    final String? path = _keyMirrorPath;
+    if (path == null) return null;
+    try {
+      final File f = File(path);
+      if (!await f.exists()) return null;
+      final String? dec = await _dpapi(false, (await f.readAsString()).trim());
+      if (dec == null) return null;
+      final String key = utf8.decode(base64Decode(dec));
+      return key.trim().isEmpty ? null : key;
+    } catch (_swE, _swSt) { logSwallowed('auth_store.dart', _swE, _swSt); return null; }
+  }
+
   Future<void> _snapshotCurrent(HubMode mode) async {
     String? url; String? tenantId;
     if (mode == HubMode.remote) {
@@ -188,6 +250,7 @@ class AuthStore {
       tenantId = await _storage.read(key: _keyTenantId);
       snap = HubConnectionSnapshot.tryDecode(
           await _storage.read(key: _keySnapshot)) ?? mirror;
+      if (key == null || key.trim().isEmpty) key = await _readKeyMirror();
     } catch (_swE, _swSt) { logSwallowed('auth_store.dart', _swE, _swSt);
       storageError = true;
       snap = mirror;
@@ -305,6 +368,7 @@ class AuthStore {
     String? tenantId,
   }) async {
     await _storage.write(key: _keyTenantKey, value: tenantKey);
+    await _writeKeyMirror(tenantKey);
     await _storage.write(key: _keyHubUrl, value: hubUrl);
     if (tenantId != null && tenantId.isNotEmpty) {
       await _storage.write(key: _keyTenantId, value: tenantId);
@@ -397,6 +461,10 @@ class AuthStore {
     final String? path = _mirrorFilePath;
     if (path != null) {
       try { await File(path).delete(); } catch (_swE, _swSt) { logSwallowed('auth_store.dart', _swE, _swSt); /* already gone */ }
+    }
+    final String? keyPath = _keyMirrorPath;
+    if (keyPath != null) {
+      try { await File(keyPath).delete(); } catch (_swE, _swSt) { logSwallowed('auth_store.dart', _swE, _swSt); }
     }
   }
 }
