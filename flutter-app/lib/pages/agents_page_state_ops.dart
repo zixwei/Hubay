@@ -71,6 +71,7 @@ mixin _AgentsOpsMixin on _AgentsPageStateCore {
               ),
             ),
             actions: <Widget>[
+              CloudEnvKeyButton(agentId: agent.agentId, name: agent.displayName, vendor: agent.product),
               TextButton(
                 onPressed: () async {
                   await Clipboard.setData(ClipboardData(text: pack));
@@ -78,10 +79,7 @@ mixin _AgentsOpsMixin on _AgentsPageStateCore {
                 },
                 child: Text(tr('复制指令包')),
               ),
-              FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: Text(tr('知道了')),
-              ),
+              FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(tr('知道了'))),
             ],
           ),
         );
