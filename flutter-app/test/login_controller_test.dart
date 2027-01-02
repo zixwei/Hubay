@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -75,6 +76,7 @@ Future<void> signInOk(LoginController c, FakeFlow flow) async {
 }
 
 void main() {
+  mirrorTests();
   group('helpers', () {
     test('account_ref_hash is SHA-256(sub), 64 lowercase hex', () {
       expect(accountRefHashOf(kSub), kHash);
@@ -494,5 +496,20 @@ void main() {
       expect(r.bound, 1);
       expect(r.aborted, isTrue);
     });
+  });
+}
+
+void mirrorTests() {
+  test('login mirror survives secure storage loss across update', () async {
+    final Directory dir = await Directory.systemTemp.createTemp('login_mirror');
+    addTearDown(() => dir.delete(recursive: true));
+    final String path = '${dir.path}/login-store.json';
+    final SecureLoginStorage a = SecureLoginStorage(mirrorFilePath: path);
+    await a.write('login_identity_v1', '{"vendor":"google"}');
+    // Simulate update: secure storage empty, mirror file remains.
+    final SecureLoginStorage b = SecureLoginStorage(mirrorFilePath: path);
+    expect(await b.read('login_identity_v1'), '{"vendor":"google"}');
+    await b.delete('login_identity_v1');
+    expect(await b.read('login_identity_v1'), isNull);
   });
 }

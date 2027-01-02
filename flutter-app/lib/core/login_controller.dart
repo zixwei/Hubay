@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -195,20 +196,86 @@ abstract class LoginStorage {
   Future<void> delete(String key);
 }
 
+/// 登录记录双写: 安全存储 + %APPDATA%\\Octopus\\login-store.json 镜像。
+/// 记录里没有 token (只有 vendor/SHA256(sub)/打码邮箱/头像), 镜像
+/// 明文可接受; 程序内更新后安全存储读不到时靠镜像恢复登录态,
+/// 不再每次发新版都要重新登录 (主人 2027-01-02 报)。读到镜像
+/// 时顺手回填安全存储自愈。
 class SecureLoginStorage implements LoginStorage {
-  SecureLoginStorage({FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage();
+  SecureLoginStorage({FlutterSecureStorage? storage, String? mirrorFilePath,
+      Map<String, String>? environment})
+      : _storage = storage ?? const FlutterSecureStorage(),
+        _mirrorFilePath = mirrorFilePath ?? _defaultMirrorPath(environment);
 
   final FlutterSecureStorage _storage;
+  final String? _mirrorFilePath;
+
+  static String? _defaultMirrorPath(Map<String, String>? environment) {
+    final String? appData =
+        (environment ?? Platform.environment)['APPDATA']?.trim();
+    if (appData == null || appData.isEmpty) return null;
+    return appData + r'\Octopus\login-store.json';
+  }
+
+  Future<Map<String, String>> _readMirror() async {
+    final String? path = _mirrorFilePath;
+    if (path == null) return <String, String>{};
+    try {
+      final File f = File(path);
+      if (!await f.exists()) return <String, String>{};
+      final Object? d = jsonDecode(await f.readAsString());
+      if (d is! Map) return <String, String>{};
+      return d.map((Object? k, Object? v) =>
+          MapEntry<String, String>(k.toString(), v.toString()));
+    } catch (_swE, _swSt) { logSwallowed('login_controller.dart', _swE, _swSt);
+      return <String, String>{};
+    }
+  }
+
+  Future<void> _writeMirror(Map<String, String> values) async {
+    final String? path = _mirrorFilePath;
+    if (path == null) return;
+    try {
+      final File f = File(path);
+      await f.parent.create(recursive: true);
+      final File tmp = File('$path.tmp');
+      await tmp.writeAsString(jsonEncode(values), flush: true);
+      await tmp.rename(path);
+    } catch (_swE, _swSt) { logSwallowed('login_controller.dart', _swE, _swSt); }
+  }
 
   @override
-  Future<String?> read(String key) => _storage.read(key: key);
+  Future<String?> read(String key) async {
+    String? value;
+    try {
+      value = await _storage.read(key: key);
+    } catch (_swE, _swSt) { logSwallowed('login_controller.dart', _swE, _swSt); }
+    if (value != null) return value;
+    final String? mirrored = (await _readMirror())[key];
+    if (mirrored != null) {
+      try { await _storage.write(key: key, value: mirrored); }
+      catch (_swE, _swSt) { logSwallowed('login_controller.dart', _swE, _swSt); }
+    }
+    return mirrored;
+  }
 
   @override
-  Future<void> write(String key, String value) => _storage.write(key: key, value: value);
+  Future<void> write(String key, String value) async {
+    final Map<String, String> mirror = await _readMirror();
+    mirror[key] = value;
+    await _writeMirror(mirror);
+    try { await _storage.write(key: key, value: value); }
+    catch (_swE, _swSt) { logSwallowed('login_controller.dart', _swE, _swSt); }
+  }
 
   @override
-  Future<void> delete(String key) => _storage.delete(key: key);
+  Future<void> delete(String key) async {
+    final Map<String, String> mirror = await _readMirror();
+    mirror.remove(key);
+    await _writeMirror(mirror);
+    try { await _storage.delete(key: key); }
+    catch (_swE, _swSt) { logSwallowed('login_controller.dart', _swE, _swSt); }
+  }
 }
 
 class MemoryLoginStorage implements LoginStorage {
