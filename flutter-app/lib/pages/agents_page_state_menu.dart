@@ -40,7 +40,8 @@ mixin _AgentsMenuMixin on _AgentsPageStateCore {
             child: Text(_archivedIds.contains(agent.agentId)
                 ? tr('取消归档')
                 : tr('归档成员'))),
-        PopupMenuItem<String>(value: 'admin', child: Text(tr('设为管理员 / 取消管理员'))),
+        PopupMenuItem<String>(
+            value: 'admin', child: Text(tr('设为管理员 / 取消管理员'))),
         PopupMenuItem<String>(value: 'delete', child: Text(tr('删除成员'))),
       ],
     );
@@ -57,9 +58,13 @@ mixin _AgentsMenuMixin on _AgentsPageStateCore {
     }
     if (choice == 'admin' && mounted) {
       final api = ref.read(apiClientProvider);
-      final bool isAdmin = (await api.agentScopes(agent.agentId)).contains('admin');
+      final bool isAdmin =
+          (await api.agentScopes(agent.agentId)).contains('admin');
       await api.setAgentAdmin(agent.agentId, !isAdmin);
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(!isAdmin ? tr('已设为管理员') : tr('已取消管理员'))));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(!isAdmin ? tr('已设为管理员') : tr('已取消管理员'))));
+      }
     }
     if (choice == 'delete' && mounted) await _deleteMember(agent);
     if (choice == 'batch' && mounted) {
