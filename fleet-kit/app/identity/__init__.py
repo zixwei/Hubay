@@ -641,14 +641,25 @@ def require_agent_auth(request: Request, x_api_key: str | None = Header(default=
 
 # Surfaces an admin-scope agent credential never reaches, even though
 # it is tenant-admin-equivalent elsewhere: tenant destruction/export,
-# tenant-key rotation (also tenant-kind-only in its handler), and the
-# secret-vault admin surfaces. Those stay with the tenant key /
-# tenant_admin session (the human owner), so a compromised fleet
-# credential cannot exfiltrate or destroy the tenant.
+# tenant-key rotation (also tenant-kind-only in its handler), the
+# secret-vault admin surfaces, browser-session minting/exchange (a
+# minted tenant_admin session would bypass every agent exclusion),
+# and approval batch-decide / standing-grant writes (an agent never
+# self-approves). Those stay with the tenant key / tenant_admin
+# session (the human owner), so a compromised fleet credential
+# cannot exfiltrate or destroy the tenant, become the owner, or
+# approve its own requests. One table, checked in the single
+# require_tenant_auth pipeline: a new owner-only surface is added
+# here, never as a per-handler check.
 AGENT_ADMIN_EXCLUDED_TEMPLATES = frozenset({
     ("DELETE", "/tenants/me"),
     ("GET", "/tenants/me/export"),
     ("POST", "/tenant-key/rotate"),
+    ("POST", "/auth/session"),
+    ("POST", "/auth/session/exchange"),
+    ("POST", "/approvals/batch-decide"),
+    ("POST", "/approval-grants"),
+    ("PATCH", "/approval-grants/{grant_id}"),
 })
 
 

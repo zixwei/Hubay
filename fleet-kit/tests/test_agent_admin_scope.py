@@ -16,7 +16,8 @@ from fastapi.testclient import TestClient
 from app import config, mcp_policy, storage
 from app.identity.keyhash import hash_key_map
 from app.routers import agents as agents_router
-from app.routers import audit_s3_perms, secrets as secrets_router
+from app.routers import audit_s3_perms, auth as auth_router
+from app.routers import secrets as secrets_router
 from app.routers import tenants as tenants_router
 
 TENANT = "tenant-a"
@@ -65,6 +66,7 @@ def client(tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(agents_router.router)
     app.include_router(audit_s3_perms.router)
+    app.include_router(auth_router.router)
     app.include_router(secrets_router.router)
     app.include_router(tenants_router.router)
     return TestClient(app)
@@ -141,3 +143,60 @@ def test_delete_member_guards_and_cleanup(client):
     # Second delete is 404, not a silent success.
     assert client.delete("/agents/old-gemini",
                          headers=ADMIN_AGENT).status_code == 404
+
+
+# B1/B2 (#719 fix): owner-only surfaces an admin agent must not reach.
+# Matrix: admin / plain / legacy agents 403 on every surface, the
+# owner still reaches each one. Design clause -> test mapping is in
+# the PR body.
+OWNER_ONLY_CALLS = [
+    ("POST", "/auth/session", None),
+    ("POST", "/auth/session/exchange", None),
+    ("POST", "/approvals/batch-decide",
+     {"approval_ids": ["no-such-approval"], "granted": True}),
+    ("POST", "/approval-grants",
+     {"requested_by": "fleet-1", "operation": "rest.send_task"}),
+    ("PATCH", "/approval-grants/no-such-grant", {"paused": True}),
+]
+
+
+def test_owner_only_surfaces_refuse_every_agent(client):
+    for method, path, body in OWNER_ONLY_CALLS:
+        for headers in (ADMIN_AGENT, PLAIN_AGENT, LEGACY_AGENT):
+            r = client.request(method, path, json=body, headers=headers)
+            assert r.status_code == 403, (method, path, r.text)
+            # No session cookie is minted for an agent principal.
+            assert "set-cookie" not in r.headers, (method, path)
+
+
+def test_owner_still_reaches_owner_only_surfaces(client):
+    # Batch-decide reaches the service (unknown id: decided 0).
+    r = client.post("/approvals/batch-decide", headers=OWNER,
+                    json={"approval_ids": ["no-such-approval"],
+                          "granted": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["decided"] == 0
+    # Standing grant create + patch.
+    r = client.post("/approval-grants", headers=OWNER,
+                    json={"requested_by": "fleet-1",
+                          "operation": "rest.send_task"})
+    assert r.status_code == 200, r.text
+    grant_id = r.json()["grant"]["grant_id"]
+    r = client.patch(f"/approval-grants/{grant_id}", headers=OWNER,
+                     json={"paused": True})
+    assert r.status_code == 200, r.text
+    # Session minting stays owner-only but works for the owner.
+    # (Session-cookie replay needs the cookie middleware, absent in
+    # this bare-router harness; covered by the session test suites.)
+    r = client.post("/auth/session", headers=OWNER)
+    assert r.status_code == 200, r.text
+    assert "set-cookie" in r.headers
+    assert r.json()["role"] == "tenant_admin"
+
+
+def test_owner_exchange_still_works(client):
+    # Exchange mints a session and tombstones the tenant key; it must
+    # keep working for the owner while agents are refused above.
+    r = client.post("/auth/session/exchange", headers=OWNER)
+    assert r.status_code == 200, r.text
+    assert "set-cookie" in r.headers
