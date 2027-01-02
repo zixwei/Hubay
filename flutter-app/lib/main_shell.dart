@@ -15,11 +15,6 @@ class _MainShellState extends ConsumerState<MainShell> {
   static const int _approvalsNavIndex = 2;
   static List<_NavEntry> get _entries => <_NavEntry>[
     _NavEntry(
-        id: 'agents',
-        pageIndex: 0,
-        label: tr('队员'),
-        icon: Icons.forum_outlined),
-    _NavEntry(
         id: 'tasks',
         pageIndex: 1,
         label: tr('任务'),
@@ -182,8 +177,7 @@ class _MainShellState extends ConsumerState<MainShell> {
             initialTab: _assetsInitialTab,
             visitGeneration: _visitGenerations[3]),
 () => AdminHubPage(visitGeneration: _visitGenerations[4]),
-        () => HomeWorkbenchPage(
-            visitGeneration: _visitGenerations[5]),
+        () => AgentsPage(topBanner: _updateBanner()),
       ],
     );
     // 快捷键切页: Ctrl+1..5 按可见导航序, Ctrl+Tab/Shift+Tab
