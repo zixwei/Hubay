@@ -16,9 +16,6 @@ The owner dispatches and accepts; agents do the work.
 - Windows client with in-program updates; see Releases.
 - License: see LICENSE in this repository.
 
-Design principles and internal architecture are kept in a private
-repository (since 2026-12-16) and are not published here.
-
 ## User guide
 
 Hubay is invitation-only during internal beta. There is no public
