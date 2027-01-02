@@ -546,3 +546,4 @@ core/vendor_store.dart, 两者由 vendor_logos re-export)。资产在 `flutter-a
 巨文件行数 ceiling 只许降不许升, 新文件超 4000 行拦截;
 logo 资产表/文件/pubspec 三处一致, 每资产登记恰一次,
 无同字节重复拷贝, 单资产不超 256KB。
+契约清单: docs/contract-inventory.md (G-40 两张表之二, 每契约单源/消费方/守卫/重复风险一行, 改契约同 PR 改表)。
