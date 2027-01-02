@@ -2,9 +2,8 @@
 # namespace in order -- not importable standalone. Split
 # move-only 2026-12-31; body below is verbatim original.
 def cmd_inbox(args) -> int:
-    # #jty691 错峰: 全队 patrol 同一分钟齐发 inbox 会叠成突发
-    # 打满 token bucket。启动随机错开 0-1s (env
-    # OCTOPUS_INBOX_JITTER_MAX 可调, 0 关闭)。
+    # #jty691 错峰: 启动随机错开 0-1s 防齐发打满 bucket
+    # (env OCTOPUS_INBOX_JITTER_MAX 可调, 0 关闭)。
     try:
         jitter_max = float(os.environ.get(
             "OCTOPUS_INBOX_JITTER_MAX", "1.0"))
@@ -22,9 +21,8 @@ def cmd_inbox(args) -> int:
     for t in tasks:
         if t.get("status") not in OPEN_STATUSES:
             continue
-        # Assigned to me -> inbox; created by me -> sent, so the sender
-        # can read the reply. A task that is both (self-DM) appears
-        # once, in open_tasks.
+        # Assigned -> inbox; created by me -> sent (read reply);
+        # self-DM appears once, in open_tasks.
         if t.get("agent_id") == AGENT_ID:
             bucket = mine
         elif t.get("created_by_agent_id") == AGENT_ID:
@@ -35,9 +33,7 @@ def cmd_inbox(args) -> int:
             continue
         seen.add(t.get("task_id"))
         # Per-task degradation: one task's messages failing
-        # (truncation, 403, 5xx) must not fail the whole inbox;
-        # the entry carries cached/partial messages and the
-        # failure is recorded under degraded[] + stderr.
+        # must not fail the whole inbox; see degraded[].
         m_status, entry = _task_with_messages(t, incremental=True)
         if m_status != 200:
             degraded.append({
@@ -53,11 +49,8 @@ def cmd_inbox(args) -> int:
             degraded.append(entry["messages_error"])
         bucket.append(entry)
     acked = []
-    # B-ACK-ON-DEGRADED: if any task's messages failed to load,
-    # its pending delivery was never read -- acking would swallow
-    # the wake/retry. Skip ack entirely while degraded is
-    # non-empty (old fail-fast returned before ack); the next
-    # clean run acks. ack_skipped_degraded makes it explicit.
+    # B-ACK-ON-DEGRADED: degraded non-empty -> skip ack
+    # entirely (acking would swallow the wake/retry).
     ack_skipped = bool(getattr(args, "ack", False) and degraded)
     if getattr(args, "ack", False) and not degraded:
         acked, error = _ack_pending_deliveries()
@@ -126,9 +119,8 @@ def _read_status_file(path, max_age_seconds, now=None):
     if not isinstance(data, dict):
         return None
     status = data.get("status")
-    # Normalization layer: non-str (list/dict/int/bool/null) must not
-    # reach the frozenset membership test (unhashable -> TypeError
-    # would kill the watch loop and keepalive with it).
+    # Non-str must not reach the frozenset test (unhashable
+    # would kill the watch loop and keepalive).
     if not isinstance(status, str) or status not in _STATUS_FILE_STATUSES:
         return None
     stamp = data.get("updated_at")
@@ -278,12 +270,13 @@ def cmd_watch(args) -> int:
                         >= HEARTBEAT_INTERVAL_SECONDS)):
                     flush_heartbeats()
                     disconnected_since = time.monotonic()
+                wait, floor = _watch_retry_wait(data, backoff)
                 print(
                     json.dumps(
                         {
                             "reconnecting": True,
                             "status": status,
-                            "retry_in_seconds": backoff,
+                            "retry_in_seconds": wait,
                             "detail": data,
                         },
                         ensure_ascii=False,
@@ -291,7 +284,10 @@ def cmd_watch(args) -> int:
                     file=sys.stderr,
                     flush=True,
                 )
-                _watch_sleep(backoff)
+                if floor:
+                    _watch_sleep(wait, floor=True)
+                else:
+                    _watch_sleep(wait)
                 backoff = min(backoff * 2.0, 30.0)
                 continue
             return emit(status, data)
@@ -341,7 +337,11 @@ def cmd_watch(args) -> int:
                     return emit(a_status, a_data)
                 acked.append(event.get("delivery_id"))
             if ack_transient_failed:
-                _watch_sleep(backoff)
+                wait, floor = _watch_retry_wait(a_data, backoff)
+                if floor:
+                    _watch_sleep(wait, floor=True)
+                else:
+                    _watch_sleep(wait)
                 backoff = min(backoff * 2.0, 30.0)
                 continue
             data = {**data, "acked_deliveries": acked}

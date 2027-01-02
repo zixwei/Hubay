@@ -29,20 +29,12 @@ def save_state(path, state):
     os.chmod(path, 0o600)
 
 
-# #jty691 INM0 fix: ETag cache for polling GETs, persisted across
-# processes. Script pollers that never send If-None-Match
-# re-download full bodies every cycle and drown the Hub 304
-# accounting; the first cut kept the cache in a process-local
-# dict, but inbox runs as a one-shot process, so every run
-# started empty and INM stayed 0 (2026-12-29 root cause). The
-# cache now lives beside the state file (<state>.etag-cache.json,
-# 0600, atomic replace), keyed by hub + path + credential hash,
-# so a cached body can only be replayed inside the identity
-# scope that fetched it; the raw key is never stored. Bounded;
-# oldest entry evicted first. Every disk touch is fail-open: a
-# missing/corrupt/unwritable cache file degrades to the old
-# process-local behaviour, never a crash. The same file holds
-# inbox message cursors (see _task_with_messages).
+# #jty691 INM0 fix: ETag cache for polling GETs, persisted
+# across processes beside the state file (0600, atomic),
+# keyed hub+path+credential hash (raw key never stored);
+# one-shot inbox processes reuse it, so INM is sent from the
+# first GET. Bounded, oldest evicted, disk fail-open. Same
+# file holds inbox cursors (see _task_with_messages).
 _ETAG_CACHE: dict[tuple, tuple[str, object]] = {}
 _ETAG_CACHE_MAX = 256
 _ETAG_ENTRY_MAX_BYTES = 512 * 1024
@@ -122,7 +114,12 @@ def _persist_cache() -> None:
                     cursors = old["inbox_cursors"]
         except (OSError, ValueError):
             pass
-        merged.update(_ETAG_CACHE)
+        # Recency: re-insert in-memory entries newest-last so
+        # the 256 cap evicts stale disk entries, not active
+        # polling paths (messages churn evicted INM entries).
+        for cache_key, entry in _ETAG_CACHE.items():
+            merged.pop(cache_key, None)
+            merged[cache_key] = entry
         # B-CURSOR-CAP-RESURRECT: a scope present in memory is
         # authoritative -- replace the disk copy wholesale so
         # 256-cap evictions actually land instead of being merged
@@ -178,19 +175,18 @@ def _retry_sleep(delay: float) -> None:
     time.sleep(delay * random.uniform(0.6, 1.4))
 
 
-# #jty691 429 fix: Hub 应用层 token bucket 只扣非 304 的 200,
-# 429 带 Retry-After。GET 幂等: 按 Retry-After 退避重试至多
-# 3 次 (上限 60s, 加小抖动防全队同秒重试); 无头时指数退避
-# 1/2/4s。写请求不重试, 429 原样回调用方。
+# #jty691 429: GET 退避 = max(Retry-After, 本地指数), 不设
+# 上限, 抖动只向上 (uncapped redefinition in retry sibling).
+# Retry-After 超内联阈值不干等: 返回, 熔断器持有全程。
 _RATE_LIMIT_MAX_RETRIES = 3
-_RATE_LIMIT_MAX_WAIT = 60.0
+_RATE_LIMIT_INLINE_WAIT = 60.0
 
 
 def _rate_limit_wait(exc, attempt: int) -> float:
     # _auth_backoff_wait lives in the auth_backoff sibling part
     # (loaded after core, resolved at call time).
-    wait = _auth_backoff_wait(exc) or float(2 ** attempt)
-    return min(wait, _RATE_LIMIT_MAX_WAIT) * random.uniform(1.0, 1.2)
+    wait = max(_auth_backoff_wait(exc), float(2 ** attempt))
+    return wait * random.uniform(1.0, 1.2)
 
 
 def request(method: str, path: str, body: dict | None = None,
@@ -248,6 +244,7 @@ def request(method: str, path: str, body: dict | None = None,
                         while (len(_ETAG_CACHE) >= _ETAG_CACHE_MAX
                                and cache_key not in _ETAG_CACHE):
                             _ETAG_CACHE.pop(next(iter(_ETAG_CACHE)))
+                        _ETAG_CACHE.pop(cache_key, None)
                         _ETAG_CACHE[cache_key] = (etag, payload)
                         _persist_cache()
                     else:
@@ -260,17 +257,17 @@ def request(method: str, path: str, body: dict | None = None,
             # urllib raises for 304: replay the cached body the
             # ETag we sent guards, as a plain 200 to callers.
             if exc.code == 304 and cache_key is not None:
-                cached = _ETAG_CACHE.get(cache_key)
+                cached = _ETAG_CACHE.pop(cache_key, None)
                 if cached is not None:
+                    # Refresh recency (see _persist_cache).
+                    _ETAG_CACHE[cache_key] = cached
                     return 200, cached[1]
-            # A Retry-After past the sleep cap (identity auth
-            # backoff runs to 300s) is never retried early: the
-            # 429 returns now and the auth circuit breaker in
-            # the sibling part holds the full wait.
+            # Retry-After past inline threshold: never retried
+            # early/capped; circuit breaker holds full wait.
             if (exc.code == 429 and method == "GET"
                     and rate_attempt < _RATE_LIMIT_MAX_RETRIES
                     and _auth_backoff_wait(exc)
-                    <= _RATE_LIMIT_MAX_WAIT):
+                    <= _RATE_LIMIT_INLINE_WAIT):
                 time.sleep(_rate_limit_wait(exc, rate_attempt))
                 rate_attempt += 1
                 continue
