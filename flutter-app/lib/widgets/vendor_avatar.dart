@@ -124,7 +124,10 @@ class _VendorAvatarState extends State<VendorAvatar> {
     // cue 等成员 product 可能填了查不到的值 (other/旧写法), 名字本身
     // 是产品名时仍按名字查, 不掉通用占位 (主人 2027-01-02 cue logo 又没了)。
     final String? key = vendorKey(widget.vendor) ??
-        (productNames.contains(nameNorm) ? vendorKey(widget.name) : null);
+        ((productNames.contains(nameNorm) &&
+                    ((widget.vendor ?? '').trim().isEmpty || nameNorm == 'cue'))
+                ? vendorKey(widget.name)
+                : null);
     final String? asset = key == null ? null : VENDOR_LOGOS[key];
     if (asset == null || _failed) return _letters();
     return ClipOval(
