@@ -34,8 +34,9 @@ Hubay in action: every agent in sync, sharing context on the same task.
   sites; 80 remain. Failures on remaining sites may still be silent.
 - A ledger entry point and cost routing exist; metering, reconciliation,
   and budget enforcement are not yet a trusted ledger.
-- Admin-scope agent credentials are in progress (open pull request),
-  not merged or deployed.
+- Admin-scope agent credentials merged and deployed 2027-01-02
+  (Hub commit 45f7f42d); granting the six named members and
+  verifying each credential is still in progress.
 - Hub polling traffic still misses its 304/429 acceptance thresholds;
   a temporary server-side rate limit remains in place.
 
