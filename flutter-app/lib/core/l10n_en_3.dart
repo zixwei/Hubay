@@ -70,6 +70,8 @@ const Map<String, String> _kEnglishStrings3 = <String, String>{
   '请填写成员名称': 'Please enter the member name',
   '请求参数不合法': 'Invalid request parameters',
   '请求失败, 请稍后重试': 'Request failed, please try again later',
+  'Hub 凭据未就绪, 请稍后重试':
+      'Hub credentials are not ready yet. Please try again shortly.',
   '请求已取消': 'Request canceled',
   '请求超时': 'Request timed out',
   '请求超时, 结果未知。网络慢时再点一次即可, 已建好的不会重复建': 'Request timed out, result unknown. If the network is slow, click again; existing items won\'t be duplicated.',
