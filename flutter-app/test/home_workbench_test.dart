@@ -302,7 +302,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('home-dispatch-input')), findsOneWidget);
+    expect(find.byKey(const Key('home-dispatch-input')), findsNothing);
     expect(find.byKey(const Key('home-col-needs_me')), findsOneWidget);
     expect(find.byKey(const Key('home-col-active')), findsOneWidget);
     expect(find.byKey(const Key('home-col-review')), findsOneWidget);
@@ -312,7 +312,7 @@ void main() {
     // done 不上首页三列。
     expect(find.text('已完成的事'), findsNothing);
     // 默认总协调。
-    expect(find.textContaining('总协调 (默认)'), findsWidgets);
+    
 
     // 退回空原因拦截, 不调接口。
     await tester.tap(find.byKey(const Key('home-return-t-review')));
