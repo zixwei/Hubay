@@ -90,7 +90,6 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
     }
   }
 
-  @override
   Future<void> _load({bool silent = false}) async {
     final int seq = ++_loadSeq;
     if (!silent && mounted) {
