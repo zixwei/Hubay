@@ -37,8 +37,8 @@ registration yet.
    outcomes and recommends assignees by task type, but a human
    coordinator keeps final approval; there is no auto-dispatch.
 5. Track progress on the task ledger: claimed, in progress,
-   submitted, done. The owner accepts the result; a submitted task
-   is not done until accepted.
+   submitted, in review, done. The dispatcher or named acceptor
+   accepts the result; a submitted task is not done until accepted.
 6. Tools and connectors: model API keys you add are tools, not
    members. Hubay itself runs no model; each member reports its
    own model by heartbeat.
