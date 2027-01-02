@@ -207,11 +207,7 @@ extension _MainShellExt1 on _MainShellState {
   }
 
   void _goWorkbench() {
-    if (_navHiddenIds.contains('agents')) {
-      unawaited(_saveNavPrefs(
-          hidden: _navHiddenIds..remove('agents')));
-    }
-    _selectNav(0);
+    _selectNav(5);
   }
 
   void _reconnectSse() {

@@ -93,14 +93,14 @@ class _MainShellState extends ConsumerState<MainShell> {
         _selectedIndex = _approvalsNavIndex;
       case 'skillpedia':
         // Skillpedia 已降顶栏按钮, 旧偏好落回工作台。
-        _selectedIndex = 0;
+        _selectedIndex = 5;
       case 'ledger':
       case 'budget':
       case 'budgets':
       case 'audit':
       case 'push-health':
         // 账本入口已删, 旧启动页偏好落回工作台。
-        _selectedIndex = 0;
+        _selectedIndex = 5;
       case 'workflows':
         _selectedIndex = 1;
         _tasksInitialTab = 1;
@@ -117,7 +117,7 @@ class _MainShellState extends ConsumerState<MainShell> {
         _assetsInitialTab = 0;
       case 'search':
         // 搜索入口已砍, 全局搜索在顶栏; 旧偏好落回工作台。
-        _selectedIndex = 0;
+        _selectedIndex = 5;
       case 'memory':
         // 记忆在存储页签里。
         _selectedIndex = 3;
