@@ -12,6 +12,13 @@
   `DELETE /tenants/me`、`GET /tenants/me/export`、
   `POST /tenant-key/rotate`、`/secrets/*` 管理面。
   审批决定 (approvals decide) 不变: agent 不能自批。
+- 主人专属面统一收在 `identity.AGENT_ADMIN_EXCLUDED_TEMPLATES`
+  一张表、单管线检查, 含铸 session 的
+  `POST /auth/session`、`POST /auth/session/exchange`
+  (铸出的 tenant_admin session 会绕过全部 agent 排除面),
+  与自批面 `POST /approvals/batch-decide`、
+  `POST /approval-grants`、`PATCH /approval-grants/{grant_id}`。
+  新增主人专属面只往这张表加, 不逐 handler 打补丁。
 - 授予/撤销 admin 只能主人做: `PATCH /agents/{id}/scopes` 时,
   agent principal 碰 admin (新 scopes 含 admin, 或目标现 scopes
   含 admin) 一律 403 `admin_scope_grant_forbidden`, 防自传播。
