@@ -159,14 +159,16 @@ def test_7_agent_scopes_get_patch(client):
     r = client.get("/agents/agent-1/scopes", headers=ADMIN)
     assert r.status_code == 200, r.text
     assert r.json()["scopes"] == ["list", "read", "write"]
-    assert "admin" not in r.json()["all_scopes"]
+    assert "admin" in r.json()["all_scopes"]
     r = client.patch("/agents/agent-1/scopes", headers=ADMIN,
                      json={"scopes": ["read"]})
     assert r.status_code == 200 and r.json()["keys_updated"] == 1
     assert client.get("/agents/agent-1/scopes",
                       headers=ADMIN).json()["scopes"] == ["read"]
-    assert client.patch("/agents/agent-1/scopes", headers=ADMIN,
-                        json={"scopes": ["admin"]}).status_code == 400
+    # Owner (non-agent tenant admin) may grant admin scope.
+    r = client.patch("/agents/agent-1/scopes", headers=ADMIN,
+                     json={"scopes": ["read", "admin"]})
+    assert r.status_code == 200, r.text
     assert client.patch("/agents/agent-1/scopes", headers=ADMIN,
                         json={"scopes": ["root"]}).status_code == 400
     assert client.get("/agents/nope/scopes",

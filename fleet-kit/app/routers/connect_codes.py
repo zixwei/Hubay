@@ -92,6 +92,11 @@ def create_connect_code(body: ConnectCodeIn, auth=Depends(require_tenant_auth)):
                   else tenant_isolation.DEFAULT_AGENT_SCOPES)
     except ValueError:
         raise HTTPException(status_code=400, detail="invalid_scope")
+    if auth.get("auth_kind") == "agent" and "admin" in scopes:
+        # Admin scope is owner-granted only; an admin agent must not
+        # mint a connect code that propagates it to a new key.
+        raise HTTPException(status_code=403,
+                            detail="admin_scope_grant_forbidden")
     code = secrets.token_urlsafe(32)
     now = datetime.now(timezone.utc)
     expires = now + timedelta(minutes=body.ttl_minutes)

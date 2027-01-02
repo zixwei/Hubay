@@ -639,16 +639,58 @@ def require_agent_auth(request: Request, x_api_key: str | None = Header(default=
     return _enforce_agent_scope(request, auth)
 
 
-def require_tenant_auth(request: Request, x_api_key: str | None = Header(default=None)):
-    """Tenant/admin key only. Agent keys cannot approve/suspend/register."""
-    auth = _resolve(request, x_api_key)
-    if auth.get("agent_id") is not None:
-        raise HTTPException(status_code=403, detail="tenant admin credential required")
-    # A browser session carrying a non-admin role (e.g. a legacy
-    # tenant_member) is not admin-equivalent. API-key/operator auth
-    # carries no role and is unaffected.
+# Surfaces an admin-scope agent credential never reaches, even though
+# it is tenant-admin-equivalent elsewhere: tenant destruction/export,
+# tenant-key rotation (also tenant-kind-only in its handler), and the
+# secret-vault admin surfaces. Those stay with the tenant key /
+# tenant_admin session (the human owner), so a compromised fleet
+# credential cannot exfiltrate or destroy the tenant.
+AGENT_ADMIN_EXCLUDED_TEMPLATES = frozenset({
+    ("DELETE", "/tenants/me"),
+    ("GET", "/tenants/me/export"),
+    ("POST", "/tenant-key/rotate"),
+})
+
+
+def is_tenant_admin(auth: dict) -> bool:
+    """True when the principal may perform tenant-admin actions.
+
+    Tenant key and tenant_admin session qualify as before. An agent
+    credential qualifies only with an EXPLICIT "admin" in its stored
+    scopes: legacy keys (scopes=None, bound to the default set that
+    excludes admin) and default-scoped keys never qualify. The agent
+    identity stays in the auth dict, so audit principal attribution
+    names the acting agent, never an anonymous tenant admin.
+    """
+    if not auth:
+        return False
+    if auth.get("auth_kind") == "agent":
+        scopes = auth.get("scopes")
+        return isinstance(scopes, (list, tuple, set, frozenset)) \
+            and "admin" in scopes
     role = auth.get("role")
-    if role is not None and role != "tenant_admin":
+    if role is not None:
+        return role == "tenant_admin"
+    return auth.get("agent_id") is None
+
+
+def require_tenant_auth(request: Request, x_api_key: str | None = Header(default=None)):
+    """Tenant-admin actions: tenant key / tenant_admin session, or an
+    agent credential explicitly granted the admin scope (fleet
+    credentials acting as tenant admin; see is_tenant_admin).
+    Catastrophic surfaces stay owner-only for agent principals."""
+    auth = _resolve(request, x_api_key)
+    if auth.get("auth_kind") == "agent":
+        route = request.scope.get("route")
+        template = getattr(route, "path", None) or request.url.path
+        if (request.method.upper(), template) \
+                in AGENT_ADMIN_EXCLUDED_TEMPLATES \
+                or template == "/secrets" \
+                or template.startswith("/secrets/"):
+            raise HTTPException(
+                status_code=403,
+                detail="tenant admin credential required")
+    if not is_tenant_admin(auth):
         raise HTTPException(status_code=403, detail="tenant admin credential required")
     return auth
 

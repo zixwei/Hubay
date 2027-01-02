@@ -252,7 +252,8 @@ READ_STATIC_GET_TEMPLATES = frozenset({
 # Tenant-admin surfaces with no more specific scope: admin. (Surfaces
 # with a specific scope -- secrets/files/audit/delete/export -- keep
 # it; require_tenant_auth still refuses every agent key there, admin
-# scope or not, so an agent key can never become tenant admin.)
+# scope or not; an explicit admin scope is the one deliberate
+# exception -- see identity.is_tenant_admin.)
 ADMIN_ROUTE_TEMPLATES = frozenset({
     ("POST", "/agents"),
     ("PATCH", "/agents/{agent_id}"),
@@ -263,6 +264,9 @@ ADMIN_ROUTE_TEMPLATES = frozenset({
     ("POST", "/agents/{agent_id}/connect/cancel"),
     ("POST", "/agents/{agent_id}/connect/revoke"),
     ("POST", "/agents/{agent_id}/identity/release"),
+    ("DELETE", "/agents/{agent_id}"),
+    ("GET", "/agents/{agent_id}/scopes"),
+    ("PATCH", "/agents/{agent_id}/scopes"),
     ("POST", "/connect-codes"),
     ("POST", "/deliveries/retry-due"),
     ("POST", "/deliveries/{delivery_id}/resend"),
