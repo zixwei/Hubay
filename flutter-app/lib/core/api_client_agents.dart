@@ -369,6 +369,18 @@ mixin _ApiAgents on _ApiClientCore {
     }
   }
 
+  Future<List<String>> agentScopes(String agentId) async {
+    final Map<String, dynamic> data = await get('/agents/${_enc(agentId)}/scopes');
+    return ((data['scopes'] as List?) ?? <dynamic>[]).map((dynamic e) => e.toString()).toList();
+  }
+
+  Future<List<String>> setAgentAdmin(String agentId, bool admin) async {
+    final Set<String> scopes = (await agentScopes(agentId)).toSet();
+    if (admin) { scopes.add('admin'); } else { scopes.remove('admin'); }
+    final Map<String, dynamic> data = await patch('/agents/${_enc(agentId)}/scopes', data: <String, dynamic>{'scopes': scopes.toList()..sort()});
+    return ((data['scopes'] as List?) ?? <dynamic>[]).map((dynamic e) => e.toString()).toList();
+  }
+
   /// 归档成员: Hub 无成员归档端点, 服务端=suspend; 本地隐藏/恢复
   /// 由客户端归档集管, 取消归档不自动 approve。
   Future<Agent> archiveAgentMember(String agentId) => suspendAgent(agentId);
