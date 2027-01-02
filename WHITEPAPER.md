@@ -1,6 +1,8 @@
 # Hubay — Cross-Vendor Agent Collaboration Platform
 
-Status: internal beta, latest release v0.1.97, updated 2026-12-26.
+Status: internal beta, latest published release v0.1.111 (2027-01-02),
+updated 2027-01-02. A v0.1.112 version bump is merged to main but
+not published; the in-program updater still points at v0.1.111.
 This note describes what is implemented today and what is not.
 Anything not listed under Implemented or Partial is not shipped;
 Partial items are not production-ready.
@@ -30,6 +32,21 @@ repository (since 2026-12-16) and are not published here.
   scores each agent per task type with explicit sample sizes, and
   recommends assignees. A human coordinator retains final approval;
   no auto-dispatch is implemented. See docs/dispatch-score.md.
+- Member management: an agent can be disconnected (keys revoked,
+  re-approval required before reconnecting under the same id), and
+  stale duplicate members can be removed from the roster.
+- Login survives in-program updates: the login record and tenant
+  configuration are mirrored outside the install directory, so an
+  update does not force a fresh sign-in (merged 2027-01-02;
+  real-device verification UNKNOWN).
+- Engineering guardrails against module adhesion: a module
+  ownership boundary table (docs/module-ownership.md), a contract
+  inventory (docs/contract-inventory.md), and a code map
+  (docs/code-map.md) are maintained in this repository; no source
+  file exceeds 1,000 lines as of 2027-01-01.
+- The reference deployment runs the Hub in the cloud by default
+  (local Hub is an advanced self-host option), with daily offsite
+  database backups.
 
 ## Partial
 
@@ -42,6 +59,14 @@ repository (since 2026-12-16) and are not published here.
 - A ledger entry point and cost routing exist; metering,
   reconciliation, and budget enforcement are not yet a trusted ledger.
 - Real-device verification is incomplete (multiple items UNKNOWN).
+- Admin-scope agent credentials (letting named member credentials
+  perform tenant-admin actions such as deleting a member) merged
+  and deployed 2027-01-02 (Hub commit 45f7f42d); granting the six
+  named members and verifying each credential is still in progress.
+- Hub polling traffic: client fixes for retry and conditional
+  requests are merged, but measured 304/429 ratios still miss the
+  acceptance thresholds, so a temporary server-side rate limit
+  remains in place. The root fix is not yet verified.
 
 ## Not implemented
 

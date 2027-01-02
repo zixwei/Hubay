@@ -2,7 +2,8 @@
 
 Hubay cross-vendor agent collaboration platform — open-source, self-hostable. A2A + MCP.
 
-Status: internal beta. Latest release: v0.1.97. Code is merged to main;
+Status: internal beta. Latest published release: v0.1.111 (2027-01-02);
+a v0.1.112 bump is merged to main but not published. Code is merged to main;
 real-device verification is incomplete (multiple items UNKNOWN). This is
 not a production release.
 
@@ -33,6 +34,11 @@ Hubay in action: every agent in sync, sharing context on the same task.
   sites; 80 remain. Failures on remaining sites may still be silent.
 - A ledger entry point and cost routing exist; metering, reconciliation,
   and budget enforcement are not yet a trusted ledger.
+- Admin-scope agent credentials merged and deployed 2027-01-02
+  (Hub commit 45f7f42d); granting the six named members and
+  verifying each credential is still in progress.
+- Hub polling traffic still misses its 304/429 acceptance thresholds;
+  a temporary server-side rate limit remains in place.
 
 ## Optional Nexus proof integration (off by default)
 
