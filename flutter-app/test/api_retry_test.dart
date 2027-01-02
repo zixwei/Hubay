@@ -50,6 +50,24 @@ class _FakeAuthStore extends AuthStore {
   Future<String?> readTenantKey() async => 'test-key';
 }
 
+/// 凭据瞬时读空 (安全存储抖动/模式未稳): 前 emptyReads 次
+/// tenant key 读空, 之后正常。2027-01-02 真机重发连接码
+/// 反复"请求已取消"即此形态。
+class _FlakyAuthStore extends AuthStore {
+  _FlakyAuthStore(this.emptyReads);
+  final int emptyReads;
+  int reads = 0;
+
+  @override
+  Future<String> readHubUrl() async => 'https://hub.example';
+
+  @override
+  Future<String?> readTenantKey() async {
+    reads++;
+    return reads <= emptyReads ? null : 'test-key';
+  }
+}
+
 ApiClient _client(_FlakyAdapter adapter) {
   final Dio dio = Dio()..httpClientAdapter = adapter;
   return ApiClient(
@@ -120,5 +138,43 @@ void main() {
         await _client(adapter).createConnectCode(agentId: 'muse');
     expect(data['ok'], isTrue);
     expect(adapter.calls, 2);
+  });
+
+  test('凭据瞬时读空: 重发连接码两步都自愈, 不报请求已取消', () async {
+    final _FlakyAdapter adapter =
+        _FlakyAdapter(failures: 0, type: DioExceptionType.cancel);
+    final Dio dio = Dio()..httpClientAdapter = adapter;
+    final ApiClient client = ApiClient(
+      authStore: _FlakyAuthStore(2),
+      dio: dio,
+      retryDelays: const <Duration>[Duration.zero, Duration.zero],
+    );
+    await client.revokeConnectKeys('gemini');
+    final Map<String, dynamic> data =
+        await client.createConnectCode(agentId: 'gemini');
+    expect(data['ok'], isTrue);
+    expect(adapter.calls, 2);
+  });
+
+  test('凭据一直读空: 明确报凭据未就绪, 请求不发出去', () async {
+    final _FlakyAdapter adapter =
+        _FlakyAdapter(failures: 0, type: DioExceptionType.cancel);
+    final Dio dio = Dio()..httpClientAdapter = adapter;
+    final ApiClient client = ApiClient(
+      authStore: _FlakyAuthStore(99),
+      dio: dio,
+      retryDelays: const <Duration>[Duration.zero, Duration.zero],
+    );
+    await expectLater(
+      client.createConnectCode(agentId: 'gemini'),
+      throwsA(
+        isA<ApiException>().having(
+          (ApiException e) => e.message,
+          'message',
+          contains('凭据未就绪'),
+        ),
+      ),
+    );
+    expect(adapter.calls, 0);
   });
 }

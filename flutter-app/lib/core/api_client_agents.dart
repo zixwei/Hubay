@@ -351,6 +351,9 @@ mixin _ApiAgents on _ApiClientCore {
     final Map<String, dynamic> data = await post(
       '/agents/${_enc(agentId)}/connect/revoke',
       data: <String, dynamic>{},
+      // 吊销全部 key 幂等 (再调 revoked=0): 重发连接码第一步
+      // 不能因链路抖动/凭据瞬时读空就整条失败。
+      retryable: true,
     );
     return (data['revoked'] as num?)?.toInt() ?? 0;
   }

@@ -90,6 +90,7 @@ abstract class _ApiClientCore {
   /// B2-R3d: (hubUrl, tenantKey) 只捕获一次, 经 Options.extra 传给
   /// _onRequest, 组键与发请求用同一快照。组键后切档案, 请求仍按
   /// 捕获时的档案发, 响应按同档案的键落地, 不毒化异档案作用域。
+  static const String _kHubNotReady = 'hub not ready for active profile';
   static const String _kSnapshotHubUrl = 'octopus.snapshot.hubUrl';
   static const String _kSnapshotTenantKey = 'octopus.snapshot.tenantKey';
 
@@ -223,20 +224,36 @@ abstract class _ApiClientCore {
     final Map<String, dynamic> extra = options.extra;
     final bool hasSnapshot = extra.containsKey(_kSnapshotHubUrl) &&
         extra.containsKey(_kSnapshotTenantKey);
-    final String hubUrl = hasSnapshot
+    String hubUrl = hasSnapshot
         ? (extra[_kSnapshotHubUrl] as String? ?? '')
         : await _authStore.readHubUrl();
-    final String? tenantKey = hasSnapshot
+    String? tenantKey = hasSnapshot
         ? extra[_kSnapshotTenantKey] as String?
         : await _authStore.readTenantKey();
+    // 无快照的写请求现读凭据: 安全存储瞬时读空 / 模式未稳时
+    // 按退避重读, 不把一次读空变成用户动作永久失败 (2027-01-02
+    // 真机重发连接码反复"请求已取消")。带快照的 GET 不重读,
+    // 免得切档案后把新凭据落到旧快照的缓存键上 (B2-R3d)。
+    for (int i = 0;
+        !hasSnapshot &&
+            (hubUrl.trim().isEmpty ||
+                tenantKey == null ||
+                tenantKey.isEmpty) &&
+            i < _retryDelays.length;
+        i++) {
+      await Future<void>.delayed(_retryDelays[i]);
+      hubUrl = await _authStore.readHubUrl();
+      tenantKey = await _authStore.readTenantKey();
+    }
     if (hubUrl.trim().isEmpty || tenantKey == null || tenantKey.isEmpty) {
       // F1: Hub 未就绪或正切账号 (凭据被档案 gate 扣住) 时
       // 不发请求, 免得新账号流量落到上一个账号的 Hub。
-      // cancel 类型不进自动重试, 界面按网络错误提示即可。
+      // cancel + 标记: retryable 请求在 _request 里再退避重试,
+      // 界面文案说清是凭据未就绪, 不误报"请求已取消"。
       handler.reject(DioException(
         requestOptions: options,
         type: DioExceptionType.cancel,
-        error: 'hub not ready for active profile',
+        error: _kHubNotReady,
       ));
       return;
     }
@@ -450,6 +467,10 @@ abstract class _ApiClientCore {
                 (retryReceiveTimeout &&
                     error.type == DioExceptionType.receiveTimeout) ||
                 error.type == DioExceptionType.connectionError ||
+                // F1 gate 的凭据未就绪 cancel: 请求没发出去,
+                // 幂等请求退避后重读凭据再发是安全的。
+                (error.type == DioExceptionType.cancel &&
+                    error.error == _kHubNotReady) ||
                 error.type == DioExceptionType.unknown);
         final bool rateLimited = retryable && error.response?.statusCode == 429;
         if ((!retryable || !transient) && !rateLimited ||
@@ -488,7 +509,12 @@ abstract class _ApiClientCore {
           traceId: traceId,
         );
       case DioExceptionType.cancel:
-        return ApiException.network(message: tr('请求已取消'), traceId: traceId);
+        return ApiException.network(
+          message: error.error == _kHubNotReady
+              ? tr('Hub 凭据未就绪, 请稍后重试')
+              : tr('请求已取消'),
+          traceId: traceId,
+        );
       case DioExceptionType.badResponse:
         final int statusCode = error.response?.statusCode ?? 0;
         // 下载类请求 responseType=bytes, 错误体也是字节: 先解码再读
