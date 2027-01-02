@@ -34,7 +34,6 @@ import 'core/tunnel.dart';
 import 'core/window_bounds.dart';
 import 'core/time_format.dart';
 import 'pages/agents_page.dart';
-import 'pages/home_workbench_page.dart';
 import 'pages/approvals_page.dart';
 import 'pages/login_page.dart';
 import 'pages/search_page.dart';

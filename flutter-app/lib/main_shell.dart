@@ -15,11 +15,6 @@ class _MainShellState extends ConsumerState<MainShell> {
   static const int _approvalsNavIndex = 2;
   static List<_NavEntry> get _entries => <_NavEntry>[
     _NavEntry(
-        id: 'agents',
-        pageIndex: 0,
-        label: tr('工作台'),
-        icon: Icons.forum_outlined),
-    _NavEntry(
         id: 'tasks',
         pageIndex: 1,
         label: tr('任务'),
@@ -87,7 +82,7 @@ class _MainShellState extends ConsumerState<MainShell> {
     super.initState();
     _embeddedHubUrl = embeddedHub.credentials?.hubUrl;
     embeddedHub.addListener(_onEmbeddedHubChanged);
-    final String start = appPrefs.value['startPage'] as String? ?? 'agents';
+    final String start = appPrefs.value['startPage'] as String? ?? 'home';
     switch (start) {
       case 'home':
         _selectedIndex = 5;
@@ -128,7 +123,7 @@ class _MainShellState extends ConsumerState<MainShell> {
         _selectedIndex = 3;
         _assetsInitialTab = 2;
       default:
-        _selectedIndex = 0;
+        _selectedIndex = 5;
     }
     notificationNavTarget.addListener(_onNotificationNav);
     badgeRefreshSignal.addListener(_onBadgeRefreshRequested);
@@ -182,8 +177,7 @@ class _MainShellState extends ConsumerState<MainShell> {
             initialTab: _assetsInitialTab,
             visitGeneration: _visitGenerations[3]),
 () => AdminHubPage(visitGeneration: _visitGenerations[4]),
-        () => HomeWorkbenchPage(
-            visitGeneration: _visitGenerations[5]),
+        () => AgentsPage(topBanner: _updateBanner()),
       ],
     );
     // 快捷键切页: Ctrl+1..5 按可见导航序, Ctrl+Tab/Shift+Tab

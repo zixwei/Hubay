@@ -23,7 +23,7 @@ void main() {
     expect(main, isNot(contains('ledger_page.dart')));
     expect(main, isNot(contains('receipt_long_outlined')));
     // 6 个一级入口: 原 5 个顺序不变 + 首页工作台追加 (#518)。
-    for (final String label in <String>['工作台', '任务', '权限', '存储', '连接器', '首页']) {
+    for (final String label in <String>['任务', '权限', '存储', '连接器', '首页']) {
       expect(main, contains("tr('$label')"), reason: label);
     }
     expect(main, contains('List<int>.filled(6, 0)'));
@@ -48,7 +48,6 @@ void main() {
     expect(main, contains('_selectNav(3);'));
     expect(main, contains('visitGeneration: _visitGenerations[4]'));
     // 首页追加 pageIndex 5, 既有索引不动。
-    expect(main, contains('visitGeneration: _visitGenerations[5]'));
     expect(main, contains('pageIndex: 5'));
   });
 

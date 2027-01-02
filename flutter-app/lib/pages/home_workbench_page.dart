@@ -74,17 +74,6 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
   /// 的客户端对应面)。
   int _loadSeq = 0;
 
-  final TextEditingController _dispatchCtrl = TextEditingController();
-
-  /// 派活对象 agentId; 空 = 总协调分派 (后端 assignee 空)。
-  String _assignee = '';
-  bool _dispatching = false;
-
-  /// 派活幂等键与 payload 绑定: 同一派活重试复用同 key
-  /// 不建第二张卡, 改了内容才换新 key。
-  String? _dispatchKey;
-  String? _dispatchSignature;
-
   final Set<String> _reviewing = <String>{};
 
   @override
@@ -99,12 +88,6 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
     if (oldWidget.visitGeneration != widget.visitGeneration) {
       _load(silent: true);
     }
-  }
-
-  @override
-  void dispose() {
-    _dispatchCtrl.dispose();
-    super.dispose();
   }
 
   Future<void> _load({bool silent = false}) async {
@@ -163,43 +146,6 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
   String _newKey(String prefix) =>
       '$prefix-${DateTime.now().microsecondsSinceEpoch}-'
       '${math.Random().nextInt(1 << 30)}';
-
-  Future<void> _dispatch() async {
-    final String text = _dispatchCtrl.text.trim();
-    if (text.isEmpty || _dispatching) return;
-    final String signature = '$_assignee\n$text';
-    if (_dispatchSignature != signature) {
-      _dispatchSignature = signature;
-      _dispatchKey = _newKey('home-dispatch');
-    }
-    setState(() => _dispatching = true);
-    try {
-      final HomeTaskItem created =
-          await ref.read(apiClientProvider).dispatchHomeTask(
-                text: text,
-                assignee: _assignee.isEmpty ? null : _assignee,
-                idempotencyKey: _dispatchKey!,
-              );
-      if (!mounted) return;
-      _dispatchCtrl.clear();
-      _dispatchKey = null;
-      _dispatchSignature = null;
-      setState(() {
-        _items = <HomeTaskItem>[
-          created,
-          ..._items.where((HomeTaskItem i) => i.taskId != created.taskId),
-        ];
-      });
-      _toast(tr('已派活, 总协调会分派跟进'));
-      _load(silent: true);
-    } catch (e) {
-      if (!mounted) return;
-      // key 保留: 弱网重试同一派活不重复建卡。
-      _toast(e is ApiException ? e.message : tr('派活失败, 请重试'));
-    } finally {
-      if (mounted) setState(() => _dispatching = false);
-    }
-  }
 
   Future<void> _review(
     HomeTaskItem item,
@@ -343,8 +289,6 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          _dispatchBar(theme),
-          const SizedBox(height: AppSpacing.md),
           _memberStrip(theme),
           const SizedBox(height: AppSpacing.md),
           if (_refreshFailed) ...<Widget>[
@@ -401,71 +345,6 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
             const SizedBox(height: AppSpacing.md),
           ],
           Expanded(child: _body(theme, cols)),
-        ],
-      ),
-    );
-  }
-
-  Widget _dispatchBar(ThemeData theme) {
-    return Container(
-      key: const Key('home-dispatch-bar'),
-      padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(
-        color: AppColors.glassFill(context),
-        border: Border.all(color: AppColors.glassBorder(context)),
-        borderRadius: BorderRadius.circular(AppRadius.large),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Image.asset(AppColors.logoAsset(context), width: 36, height: 36),
-          const SizedBox(width: AppSpacing.md),
-          Expanded(
-            child: TextField(
-              key: const Key('home-dispatch-input'),
-              controller: _dispatchCtrl,
-              minLines: 2,
-              maxLines: 4,
-              decoration: InputDecoration(
-                hintText: tr('说一句要做什么, 剩下的交给总协调分派、跟进、验收'),
-                border: InputBorder.none,
-              ),
-              onSubmitted: (_) => _dispatch(),
-            ),
-          ),
-          const SizedBox(width: AppSpacing.md),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: <Widget>[
-              DropdownButton<String>(
-                key: const Key('home-dispatch-assignee'),
-                value: _assignee,
-                underline: const SizedBox.shrink(),
-                items: <DropdownMenuItem<String>>[
-                  DropdownMenuItem<String>(
-                    value: '',
-                    child: Text(tr('muse · 总协调 (默认)')),
-                  ),
-                  for (final Agent a in _agents)
-                    if (a.agentId != 'muse')
-                      DropdownMenuItem<String>(
-                        value: a.agentId,
-                        child: Text(
-                          a.role.isEmpty
-                              ? a.displayName
-                              : '${a.displayName} · ${a.role}',
-                        ),
-                      ),
-                ],
-                onChanged: (String? v) => setState(() => _assignee = v ?? ''),
-              ),
-              FilledButton(
-                key: const Key('home-dispatch-submit'),
-                onPressed: _dispatching ? null : _dispatch,
-                child: Text(_dispatching ? tr('派活中…') : tr('派活')),
-              ),
-            ],
-          ),
         ],
       ),
     );
