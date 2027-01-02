@@ -24,11 +24,12 @@ mixin _AgentsMenuMixin on _AgentsPageStateCore {
               value: 'reconnect', child: Text(tr('去连接 / 重连'))),
         if (canResendConnectCode(agent))
           PopupMenuItem<String>(value: 'code', child: Text(tr('重发连接码'))),
+        if (canResendConnectCode(agent))
+          PopupMenuItem<String>(value: 'cloud-env-key', child: Text(tr('复制云端环境变量 Key'))),
         PopupMenuItem<String>(value: 'nudge', child: Text(tr('催办'))),
         // #j7xnag: 连接中/待批准可取消连接 (后端作废旧码/待批准)。
         if (canCancelAgentConnection(agent))
-          PopupMenuItem<String>(
-              value: 'cancel-connect', child: Text(tr('取消连接'))),
+          PopupMenuItem<String>(value: 'cancel-connect', child: Text(tr('取消连接'))),
         // #jwwcpv: 已连接成员可断开 (二次确认在 _disconnectMember)。
         if (agent.status.toLowerCase() == 'active')
           PopupMenuItem<String>(value: 'disconnect', child: Text(tr('断开连接'))),
@@ -42,15 +43,12 @@ mixin _AgentsMenuMixin on _AgentsPageStateCore {
         PopupMenuItem<String>(value: 'delete', child: Text(tr('删除成员'))),
       ],
     );
-    if (choice == 'cancel-connect' && mounted) {
-      await _cancelConnectionMember(agent);
-    }
+    if (choice == 'cancel-connect' && mounted) await _cancelConnectionMember(agent);
     if (choice == 'disconnect' && mounted) await _disconnectMember(agent);
     if (choice == 'pin' && mounted) await _togglePinMember(agent);
-    if (choice == 'reconnect' && mounted) {
-      await _reconnectNonActive(agent);
-    }
+    if (choice == 'reconnect' && mounted) await _reconnectNonActive(agent);
     if (choice == 'code' && mounted) await _resendConnectCode(agent);
+    if (choice == 'cloud-env-key' && mounted) await issueAndCopyCloudEnvKey(ref: ref, messenger: ScaffoldMessenger.of(context), agentId: agent.agentId, name: agent.displayName, vendor: agent.product, isMounted: () => mounted);
     if (choice == 'nudge' && mounted) await _nudgeMember(agent);
     if (choice == 'archive' && mounted) {
       await _archiveMember(agent,
