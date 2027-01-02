@@ -180,7 +180,7 @@ def agent_scopes(agent_id: str, auth=Depends(require_tenant_auth)):
                 current = []
     return {"agent_id": agent_id, "scopes": current, "legacy": legacy,
             "live_keys": len(keys),
-            "all_scopes": sorted(tenant_isolation.SCOPES - {"admin"}),
+            "all_scopes": sorted(tenant_isolation.SCOPES),
             "default_scopes": sorted(tenant_isolation.DEFAULT_AGENT_SCOPES)}
 
 
@@ -193,15 +193,31 @@ def patch_agent_scopes(agent_id: str, body: dict = Body(...),
         scopes = tenant_isolation.validate_scopes(body.get("scopes"))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    if "admin" in scopes:
-        raise HTTPException(status_code=400,
-                            detail="admin_scope_not_for_agents")
+    # Admin scope makes an agent credential tenant-admin-equivalent
+    # (identity.is_tenant_admin). Only a non-agent tenant admin (the
+    # owner session / tenant key) may grant or revoke it: an
+    # admin-scope agent can manage ordinary scopes but can never
+    # propagate admin to another agent or demote an admin agent.
+    if auth.get("auth_kind") == "agent":
+        current = set()
+        for key in db.list_agent_key_scopes(_tenant(auth), agent_id):
+            raw = key.get("scopes")
+            if raw:
+                try:
+                    current |= set(json.loads(raw))
+                except (TypeError, ValueError):
+                    pass
+        if "admin" in scopes or "admin" in current:
+            raise HTTPException(
+                status_code=403,
+                detail="admin_scope_grant_forbidden")
     updated = db.update_agent_key_scopes(
         _tenant(auth), agent_id, json.dumps(sorted(scopes)))
     if updated == 0:
         raise HTTPException(status_code=409, detail="no_live_keys")
     audit.record(_tenant(auth), "agent.scopes_updated", agent_id,
-                 {"scopes": sorted(scopes), "keys": updated})
+                 {"scopes": sorted(scopes), "keys": updated,
+                  "principal": audit.principal(auth)})
     return {"agent_id": agent_id, "scopes": sorted(scopes),
             "keys_updated": updated}
 

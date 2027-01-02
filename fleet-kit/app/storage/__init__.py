@@ -575,7 +575,7 @@ from app.storage.connect_codes import (  # noqa: F401,E402
     count_recent_dispatches,
     register_nexus_proof,
     latest_nexus_proof,
-    disconnect_agent,
+    disconnect_agent, delete_agent,
     cancel_pending_connection,
     revoke_issued_agent_keys,
     redeem_connect_code,

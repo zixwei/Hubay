@@ -1,6 +1,6 @@
 # Hubay 文档地图
 
-docs/ 全部 87 篇 Markdown 的分类索引。按读者任务分类, 状态以各篇原文状态行为准; 本图只标已知过期/待核项, 不替原文改状态。
+docs/ 全部 88 篇 Markdown 的分类索引。按读者任务分类, 状态以各篇原文状态行为准; 本图只标已知过期/待核项, 不替原文改状态。
 
 入口外链: [WHITEPAPER.md](../WHITEPAPER.md) 总览 · [fleet-kit-docs/](../fleet-kit-docs/README.md) Fleet Kit 1.0 详解 (01-09) · [fleet-kit/README.md](../fleet-kit/README.md) 快速上手 · [fleet-kit/DEPLOY.md](../fleet-kit/DEPLOY.md) 部署 · [plugins/octopus/README.md](../plugins/octopus/README.md) 插件包。
 
@@ -30,6 +30,7 @@ docs/ 全部 87 篇 Markdown 的分类索引。按读者任务分类, 状态以�
 | [aws-quick-connect.md](aws-quick-connect.md) | AWS Quick 官方适配 | — |
 | [gemini-antigravity-connect.md](gemini-antigravity-connect.md) | Gemini 与 Antigravity 接入 Hubay | — |
 | [gemini-bridge-runbook.md](gemini-bridge-runbook.md) | Hubay 云端 24/7 Gemini 桥接部署手册 | — |
+| [agent-admin-scope.md](agent-admin-scope.md) | Agent admin scope: 舰队凭证执行租户管理员动作 | — |
 | [deepseek-connect.md](deepseek-connect.md) | DeepSeek Harness 接入判定与 dsh 本体引导 | — |
 | [hark-connect.md](hark-connect.md) | hark 接入 Hubay (远程 MCP) | — |
 | [cue-connect.md](cue-connect.md) | Cue 与 Manus 接入 Hubay | — |

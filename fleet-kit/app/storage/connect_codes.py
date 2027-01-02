@@ -186,6 +186,43 @@ def disconnect_agent(tenant_id, agent_id, now_iso):
 
 
 
+def delete_agent(tenant_id, agent_id, now_iso):
+    """Hard-delete a member profile (tenant-admin action).
+
+    One transaction: revoke issued keys + unspent connect codes,
+    drop runners and secret grants for the agent, then delete the
+    agents row. History (tasks/messages/audit) keeps the agent_id
+    string; nothing else is purged. Returns {previous_status,
+    revoked_keys} or None when the agent is not in this tenant.
+    Refusing self-delete / admin-scope targets is the router's job
+    (it knows the acting principal and live scopes)."""
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT status FROM agents WHERE agent_id=? AND tenant_id=?",
+            (agent_id, tenant_id)).fetchone()
+        if row is None:
+            conn.rollback()
+            return None
+        previous = row["status"]
+        cur = conn.execute(
+            "UPDATE issued_agent_keys SET revoked_at=? WHERE tenant_id=?"
+            " AND agent_id=? AND revoked_at IS NULL",
+            (now_iso, tenant_id, agent_id))
+        revoked = cur.rowcount
+        _revoke_unused_connect_codes(conn, tenant_id, agent_id, now_iso)
+        for table in ("agent_runners", "secret_grants"):
+            conn.execute(
+                f"DELETE FROM {table} WHERE tenant_id=?"
+                " AND agent_id=?", (tenant_id, agent_id))
+        conn.execute(
+            "DELETE FROM agents WHERE agent_id=? AND tenant_id=?",
+            (agent_id, tenant_id))
+        conn.commit()
+    return {"previous_status": previous, "revoked_keys": revoked}
+
+
+
 def cancel_pending_connection(tenant_id, agent_id, now_iso, decided_by):
     """#j7xnag: cancel a mid-connection (Pending) member atomically.
 

@@ -33,7 +33,8 @@ from app import observability as audit
 from app import registry
 from app import storage as db
 from app import wake_notify
-from app.identity import require_agent_auth, require_api_key, require_tenant_auth
+from app.identity import (is_tenant_admin, require_agent_auth,
+                          require_api_key, require_tenant_auth)
 from app.iso_time import _parse_iso_ts
 from app.routers.fleet import _fleet_call
 from app.routers.identity_bindings import ACCOUNT_REF_HASH_PATTERN, _check_identity_ref
@@ -188,6 +189,48 @@ def disconnect_agent(agent_id: str, auth=Depends(require_tenant_auth)):
     agent["disconnected"] = True
     agent["revoked_keys"] = outcome["revoked_keys"]
     return agent
+
+
+
+@router.delete("/agents/{agent_id}")
+def delete_agent_member(agent_id: str, auth=Depends(require_tenant_auth)):
+    """Hard-delete a member profile (tenant-admin action; an
+    admin-scope fleet credential qualifies). Irreversible: issued
+    keys/codes are revoked and the profile row is removed; history
+    keeps the agent_id string. An agent principal can never delete
+    itself, and an admin-scope member must be demoted by the owner
+    before anyone deletes it."""
+    tenant_id = auth["tenant_id"]
+    if auth.get("agent_id") == agent_id:
+        raise HTTPException(status_code=403, detail="cannot_delete_self")
+    _agent_in_tenant_or_404(agent_id, tenant_id)
+    for key in db.list_agent_key_scopes(tenant_id, agent_id):
+        raw = key.get("scopes")
+        if raw:
+            try:
+                import json as _json
+                if "admin" in _json.loads(raw):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="admin_agent_must_be_demoted_first")
+            except (TypeError, ValueError):
+                raise HTTPException(
+                    status_code=409,
+                    detail="admin_agent_must_be_demoted_first")
+    now = datetime.now(timezone.utc).isoformat()
+    outcome = db.delete_agent(tenant_id, agent_id, now)
+    if outcome is None:
+        raise HTTPException(status_code=404, detail="agent not found")
+    audit.record(tenant_id, "agent.delete", agent_id, {
+        "agent_id": agent_id,
+        "deleted_at": now,
+        "previous_status": outcome["previous_status"],
+        "revoked_keys": outcome["revoked_keys"],
+        "principal": audit.principal(auth),
+    })
+    return {"agent_id": agent_id, "deleted": True,
+            "previous_status": outcome["previous_status"],
+            "revoked_keys": outcome["revoked_keys"]}
 
 
 
@@ -528,7 +571,7 @@ def get_agent_subscription(agent_id: str, auth=Depends(require_api_key)):
     """#c98gun: tenant key, or the member's own agent key. No record is
     200 with subscription null, not 404. The row shown is the one the
     status is derived from (ruling 2)."""
-    if auth.get("agent_id") is not None and auth["agent_id"] != agent_id:
+    if not is_tenant_admin(auth) and auth.get("agent_id") != agent_id:
         raise HTTPException(status_code=403, detail="tenant admin credential required")
     tenant_id = auth["tenant_id"]
     _agent_in_tenant_or_404(agent_id, tenant_id)
@@ -592,7 +635,7 @@ def bind_agent_identity(agent_id: str, body: IdentityBindIn,
 def get_agent_identity(agent_id: str, auth=Depends(require_api_key)):
     """Tenant key, or the member's own agent key (same rule as GET
     /agents/{id}/subscription). No binding is 200 with binding null."""
-    if auth.get("agent_id") is not None and auth["agent_id"] != agent_id:
+    if not is_tenant_admin(auth) and auth.get("agent_id") != agent_id:
         raise HTTPException(status_code=403, detail="tenant admin credential required")
     tenant_id = auth["tenant_id"]
     _agent_in_tenant_or_404(agent_id, tenant_id)

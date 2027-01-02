@@ -2,8 +2,7 @@ part of 'api_client.dart';
 
 mixin _ApiAgents on _ApiClientCore {
 
-  /// GET /bootstrap: 首屏四分区一次拿齐; 分区为 null/形状不对
-  /// 时该分区返回 null, 调用方回退单端点, 不整包失败。
+  /// GET /bootstrap: 首屏四分区一次拿齐; 分区坏时回退单端点。
   Future<BootstrapSnapshot> fetchBootstrap() async {
     final dynamic raw = await _cachedGetData(
       '/bootstrap',
@@ -58,12 +57,9 @@ mixin _ApiAgents on _ApiClientCore {
     );
   }
 
-  /// Agents 首屏加载 (B4-R3): bootstrap 探针与 listApprovals
-  /// 并入同一 Future.wait 并发, 探针失败/超时只让分区为 null,
-  /// agents/tasks 再逐区回退单端点 (两区回退彼此并发)。
-  /// [probeTimeout] 是探针的等待上限: 到期即按 null 分区回退,
-  /// 不等底层请求; 底层单次短超时请求晚到只回填缓存 (代数与
-  /// 作用域校验照常), 晚到错误已被 onError 吞掉不外抛。
+  /// Agents 首屏加载 (B4-R3): 探针与 listApprovals 并发,
+  /// 失败分区为 null 并逐区回退单端点。
+  /// [probeTimeout] 探针等待上限: 到期按 null 回退。
   Future<AgentsHomeData> loadAgentsHome({
     Duration probeTimeout = ApiClient.bootstrapProbeTimeout,
   }) async {
@@ -316,8 +312,8 @@ mixin _ApiAgents on _ApiClientCore {
       );
       return Agent.fromJson(data);
     } on ApiException catch (e) {
-      // Hub 无 DELETE /agents 路由时 FastAPI 回 405 (已有 GET/PATCH), 同 404 回退 disconnect。
-      if (e.statusCode != 405 && (e.statusCode != 404 || e.message != 'Not Found')) rethrow;
+      if (e.statusCode != 405 &&
+          (e.statusCode != 404 || e.message != 'Not Found')) rethrow;
       await post(
         '/agents/${_enc(agentId)}/connect/revoke',
         data: <String, dynamic>{},
@@ -359,17 +355,15 @@ mixin _ApiAgents on _ApiClientCore {
     return (data['revoked'] as num?)?.toInt() ?? 0;
   }
 
-  /// 删除成员: Hub 现无 DELETE /agents/{id} (2026-12-27 查
-  /// fleet-kit main.py, 只有 disconnect/suspend/connect/revoke)。
-  /// 先试真删除 (新 Hub 上线自动用上); 路由不存在回退 disconnect,
-  /// 调用方本地隐藏。true=Hub 真删, false=回退断开。
+  /// 删除成员: 先试真删除 DELETE /agents/{id}; 旧 Hub 路由不存在
+  /// (404/405) 回退 disconnect。true=Hub 真删, false=回退断开。
   Future<bool> deleteAgentMember(String agentId) async {
     try {
       await delete('/agents/${_enc(agentId)}');
       return true;
     } on ApiException catch (e) {
-      // Hub 无 DELETE /agents 路由时 FastAPI 回 405 (已有 GET/PATCH), 同 404 回退 disconnect。
-      if (e.statusCode != 405 && (e.statusCode != 404 || e.message != 'Not Found')) rethrow;
+      if (e.statusCode != 405 &&
+          (e.statusCode != 404 || e.message != 'Not Found')) rethrow;
       await disconnectAgent(agentId);
       return false;
     }
