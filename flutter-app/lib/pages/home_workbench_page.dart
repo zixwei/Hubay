@@ -343,8 +343,6 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          _dispatchBar(theme),
-          const SizedBox(height: AppSpacing.md),
           _memberStrip(theme),
           const SizedBox(height: AppSpacing.md),
           if (_refreshFailed) ...<Widget>[
@@ -401,71 +399,6 @@ class _HomeWorkbenchPageState extends ConsumerState<HomeWorkbenchPage> {
             const SizedBox(height: AppSpacing.md),
           ],
           Expanded(child: _body(theme, cols)),
-        ],
-      ),
-    );
-  }
-
-  Widget _dispatchBar(ThemeData theme) {
-    return Container(
-      key: const Key('home-dispatch-bar'),
-      padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(
-        color: AppColors.glassFill(context),
-        border: Border.all(color: AppColors.glassBorder(context)),
-        borderRadius: BorderRadius.circular(AppRadius.large),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Image.asset(AppColors.logoAsset(context), width: 36, height: 36),
-          const SizedBox(width: AppSpacing.md),
-          Expanded(
-            child: TextField(
-              key: const Key('home-dispatch-input'),
-              controller: _dispatchCtrl,
-              minLines: 2,
-              maxLines: 4,
-              decoration: InputDecoration(
-                hintText: tr('说一句要做什么, 剩下的交给总协调分派、跟进、验收'),
-                border: InputBorder.none,
-              ),
-              onSubmitted: (_) => _dispatch(),
-            ),
-          ),
-          const SizedBox(width: AppSpacing.md),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: <Widget>[
-              DropdownButton<String>(
-                key: const Key('home-dispatch-assignee'),
-                value: _assignee,
-                underline: const SizedBox.shrink(),
-                items: <DropdownMenuItem<String>>[
-                  DropdownMenuItem<String>(
-                    value: '',
-                    child: Text(tr('muse · 总协调 (默认)')),
-                  ),
-                  for (final Agent a in _agents)
-                    if (a.agentId != 'muse')
-                      DropdownMenuItem<String>(
-                        value: a.agentId,
-                        child: Text(
-                          a.role.isEmpty
-                              ? a.displayName
-                              : '${a.displayName} · ${a.role}',
-                        ),
-                      ),
-                ],
-                onChanged: (String? v) => setState(() => _assignee = v ?? ''),
-              ),
-              FilledButton(
-                key: const Key('home-dispatch-submit'),
-                onPressed: _dispatching ? null : _dispatch,
-                child: Text(_dispatching ? tr('派活中…') : tr('派活')),
-              ),
-            ],
-          ),
         ],
       ),
     );
