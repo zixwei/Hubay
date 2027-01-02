@@ -1,7 +1,7 @@
 {
-  "notes": "0.1.110: includes #555 #557 main-split. Reconnect cloud Hub after update.",
-  "version": "0.1.110",
-  "windows_sha256": "265758bced0260190940ab55a5351f943a79ec52958ea3b1bd7d278d2b459edc",
-  "windows_size_mb": 53.0,
-  "windows_url": "https://github.com/zixwei/Hubay/releases/download/v0.1.110/hubay-setup-0.1.110.exe"
+  "notes": "0.1.111: includes #710 #711 #712 #713. Reconnect cloud Hub after update.",
+  "version": "0.1.111",
+  "windows_sha256": "e585df5b467569b39a856b465cdaf801c527506cb5c50a8c176631497c5c1c0a",
+  "windows_size_mb": 45.9,
+  "windows_url": "https://github.com/zixwei/Hubay/releases/download/v0.1.111/hubay-setup-0.1.111.exe"
 }
