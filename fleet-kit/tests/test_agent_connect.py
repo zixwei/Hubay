@@ -25,8 +25,7 @@ def _load():
 # like Dart part files (same pattern as test_quota_sync.py): the
 # shared _load helper, parametrize marks and every test nodeid
 # under test_agent_connect.py are unchanged. Part files carry no
-# test_ prefix and no _test.py suffix, so pytest never collects
-# them standalone; not importable alone.
+# test_ prefix/_test.py suffix, so pytest never collects them.
 _PART_FILES = (
     "agent_connect_test_inbox_dm.py",
     "agent_connect_test_skills_install.py",
@@ -37,6 +36,7 @@ _PART_FILES = (
     "agent_connect_test_etag_paging.py",
     "agent_connect_test_inbox_incremental.py",
     "agent_connect_test_auth_backoff.py",
+    "agent_connect_test_retry.py",
 )
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _part_name in _PART_FILES:

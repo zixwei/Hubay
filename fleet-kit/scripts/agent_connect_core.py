@@ -29,20 +29,12 @@ def save_state(path, state):
     os.chmod(path, 0o600)
 
 
-# #jty691 INM0 fix: ETag cache for polling GETs, persisted across
-# processes. Script pollers that never send If-None-Match
-# re-download full bodies every cycle and drown the Hub 304
-# accounting; the first cut kept the cache in a process-local
-# dict, but inbox runs as a one-shot process, so every run
-# started empty and INM stayed 0 (2026-12-29 root cause). The
-# cache now lives beside the state file (<state>.etag-cache.json,
-# 0600, atomic replace), keyed by hub + path + credential hash,
-# so a cached body can only be replayed inside the identity
-# scope that fetched it; the raw key is never stored. Bounded;
-# oldest entry evicted first. Every disk touch is fail-open: a
-# missing/corrupt/unwritable cache file degrades to the old
-# process-local behaviour, never a crash. The same file holds
-# inbox message cursors (see _task_with_messages).
+# #jty691 INM0 fix: ETag cache for polling GETs, persisted
+# across processes beside the state file (0600, atomic),
+# keyed hub+path+credential hash (raw key never stored);
+# one-shot inbox processes reuse it, so INM is sent from the
+# first GET. Bounded, oldest evicted, disk fail-open. Same
+# file holds inbox cursors (see _task_with_messages).
 _ETAG_CACHE: dict[tuple, tuple[str, object]] = {}
 _ETAG_CACHE_MAX = 256
 _ETAG_ENTRY_MAX_BYTES = 512 * 1024
@@ -122,11 +114,9 @@ def _persist_cache() -> None:
                     cursors = old["inbox_cursors"]
         except (OSError, ValueError):
             pass
-        # Recency: in-memory entries are the ones this process
-        # just used; re-insert them newest-last so the 256 cap
-        # evicts stale disk entries, not active polling paths
-        # (messages pages churned the cache and evicted the
-        # very entries that would have sent If-None-Match).
+        # Recency: re-insert in-memory entries newest-last so
+        # the 256 cap evicts stale disk entries, not active
+        # polling paths (messages churn evicted INM entries).
         for cache_key, entry in _ETAG_CACHE.items():
             merged.pop(cache_key, None)
             merged[cache_key] = entry
@@ -185,14 +175,9 @@ def _retry_sleep(delay: float) -> None:
     time.sleep(delay * random.uniform(0.6, 1.4))
 
 
-# #jty691 429 fix: Hub 应用层 token bucket 只扣非 304 的 200,
-# 429 带 Retry-After。GET 幂等: 退避 = max(Retry-After, 本地
-# 指数退避 1/2/4s), 不设上限 (wuse 自查: 60s cap 会在
-# Retry-After=300 时提前重试), 抖动只向上加防全队同秒重试,
-# 绝不睡得比 Retry-After 短。Retry-After 超过内联阈值时不
-# 在进程内干等: 立即返回, 由 auth_backoff 兄弟件的熔断器
-# 持有全程等待 (同样不设上限)。写请求不重试, 429 原样回
-# 调用方并开熔断。
+# #jty691 429: GET 退避 = max(Retry-After, 本地指数), 不设
+# 上限, 抖动只向上 (uncapped redefinition in retry sibling).
+# Retry-After 超内联阈值不干等: 返回, 熔断器持有全程。
 _RATE_LIMIT_MAX_RETRIES = 3
 _RATE_LIMIT_INLINE_WAIT = 60.0
 
@@ -274,15 +259,11 @@ def request(method: str, path: str, body: dict | None = None,
             if exc.code == 304 and cache_key is not None:
                 cached = _ETAG_CACHE.pop(cache_key, None)
                 if cached is not None:
-                    # Refresh recency: an actively polling path
-                    # must not be the next eviction victim.
+                    # Refresh recency (see _persist_cache).
                     _ETAG_CACHE[cache_key] = cached
                     return 200, cached[1]
-            # A Retry-After past the inline threshold (identity
-            # auth backoff runs to 300s) is never retried early
-            # and never capped: the 429 returns now and the
-            # circuit breaker in the sibling part holds the
-            # full wait.
+            # Retry-After past inline threshold: never retried
+            # early/capped; circuit breaker holds full wait.
             if (exc.code == 429 and method == "GET"
                     and rate_attempt < _RATE_LIMIT_MAX_RETRIES
                     and _auth_backoff_wait(exc)

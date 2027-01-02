@@ -2,9 +2,8 @@
 # namespace in order -- not importable standalone. Split
 # move-only 2026-12-31; body below is verbatim original.
 def cmd_inbox(args) -> int:
-    # #jty691 错峰: 全队 patrol 同一分钟齐发 inbox 会叠成突发
-    # 打满 token bucket。启动随机错开 0-1s (env
-    # OCTOPUS_INBOX_JITTER_MAX 可调, 0 关闭)。
+    # #jty691 错峰: 启动随机错开 0-1s 防齐发打满 bucket
+    # (env OCTOPUS_INBOX_JITTER_MAX 可调, 0 关闭)。
     try:
         jitter_max = float(os.environ.get(
             "OCTOPUS_INBOX_JITTER_MAX", "1.0"))
@@ -22,9 +21,8 @@ def cmd_inbox(args) -> int:
     for t in tasks:
         if t.get("status") not in OPEN_STATUSES:
             continue
-        # Assigned to me -> inbox; created by me -> sent, so the sender
-        # can read the reply. A task that is both (self-DM) appears
-        # once, in open_tasks.
+        # Assigned -> inbox; created by me -> sent (read reply);
+        # self-DM appears once, in open_tasks.
         if t.get("agent_id") == AGENT_ID:
             bucket = mine
         elif t.get("created_by_agent_id") == AGENT_ID:
@@ -35,9 +33,7 @@ def cmd_inbox(args) -> int:
             continue
         seen.add(t.get("task_id"))
         # Per-task degradation: one task's messages failing
-        # (truncation, 403, 5xx) must not fail the whole inbox;
-        # the entry carries cached/partial messages and the
-        # failure is recorded under degraded[] + stderr.
+        # must not fail the whole inbox; see degraded[].
         m_status, entry = _task_with_messages(t, incremental=True)
         if m_status != 200:
             degraded.append({
@@ -53,11 +49,8 @@ def cmd_inbox(args) -> int:
             degraded.append(entry["messages_error"])
         bucket.append(entry)
     acked = []
-    # B-ACK-ON-DEGRADED: if any task's messages failed to load,
-    # its pending delivery was never read -- acking would swallow
-    # the wake/retry. Skip ack entirely while degraded is
-    # non-empty (old fail-fast returned before ack); the next
-    # clean run acks. ack_skipped_degraded makes it explicit.
+    # B-ACK-ON-DEGRADED: degraded non-empty -> skip ack
+    # entirely (acking would swallow the wake/retry).
     ack_skipped = bool(getattr(args, "ack", False) and degraded)
     if getattr(args, "ack", False) and not degraded:
         acked, error = _ack_pending_deliveries()
@@ -93,37 +86,10 @@ _TRANSIENT_WATCH_STATUSES = frozenset({0, 408, 429, 500, 502, 503, 504})
 HEARTBEAT_INTERVAL_SECONDS = 30
 
 
-def _watch_sleep(seconds: float, floor: bool = False) -> None:
+def _watch_sleep(seconds: float) -> None:
     # Full jitter: fleet clients reconnecting after a Hub stall must
     # not retry in lockstep and re-saturate the pool (2026-12-19).
-    # floor=True (a server Retry-After is in force): jitter only
-    # upward -- sleeping 0.5x of Retry-After is an early retry,
-    # the exact hammering #jty691 is killing (wuse self-check:
-    # watch second-layer backoff never read Retry-After).
-    if floor:
-        time.sleep(seconds * random.uniform(1.0, 1.2))
-    else:
-        time.sleep(seconds * random.uniform(0.5, 1.0))
-
-
-def _watch_retry_wait(data, backoff: float):
-    """(wait, floor) for one transient watch failure: the wait is
-    max(local exponential backoff, server retry_after_seconds),
-    uncapped; floor=True when Retry-After binds so the sleep
-    never lands below it. Garbage retry_after values (bool,
-    str, NaN, inf, <=0, non-dict payload) fall back to local
-    backoff alone."""
-    wait = None
-    if isinstance(data, dict):
-        raw = data.get("retry_after_seconds")
-        if (isinstance(raw, (int, float))
-                and not isinstance(raw, bool)
-                and raw == raw and raw != float("inf")
-                and raw > 0):
-            wait = float(raw)
-    if wait is None:
-        return backoff, False
-    return max(backoff, wait), True
+    time.sleep(seconds * random.uniform(0.5, 1.0))
 
 
 _STATUS_FILE_STATUSES = frozenset({"working", "blocked", "idle", "done"})
@@ -153,9 +119,8 @@ def _read_status_file(path, max_age_seconds, now=None):
     if not isinstance(data, dict):
         return None
     status = data.get("status")
-    # Normalization layer: non-str (list/dict/int/bool/null) must not
-    # reach the frozenset membership test (unhashable -> TypeError
-    # would kill the watch loop and keepalive with it).
+    # Non-str must not reach the frozenset test (unhashable
+    # would kill the watch loop and keepalive).
     if not isinstance(status, str) or status not in _STATUS_FILE_STATUSES:
         return None
     stamp = data.get("updated_at")

@@ -214,8 +214,7 @@ DEFAULT_SKILLS_DIR = os.path.expanduser("~/workspace/custom-skills")
 # unchanged. Packaging check: build_hub_payload.ps1 ships only
 # scripts/gen_keys.py, NOT this script -- it is member-side, fetched
 # from the repo; the connect instruction pack now tells members to
-# download agent_connect.py together with its agent_connect_*.py
-# parts into one directory. Part files are not importable alone.
+# download agent_connect.py + parts into one directory.
 _PART_FILES = (
     "agent_connect_core.py",
     "agent_connect_auth_backoff.py",
@@ -226,6 +225,7 @@ _PART_FILES = (
     "agent_connect_memory.py",
     "agent_connect_skills.py",
     "agent_connect_cli.py",
+    "agent_connect_retry.py",
 )
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _part_name in _PART_FILES:

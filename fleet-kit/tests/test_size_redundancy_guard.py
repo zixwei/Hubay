@@ -388,7 +388,7 @@ LINE_CEILINGS = {
     # namespace (shared globals/monkeypatch/entry path kept),
     # each piece only shrinks from here.
     "fleet-kit/scripts/agent_connect.py": 238,
-    "fleet-kit/scripts/agent_connect_core.py": 314,
+    "fleet-kit/scripts/agent_connect_core.py": 311,
     # auth_backoff sibling (#jty691): pure addition, existing
     # parts keep ceilings; watch shrank 464 -> 460 delegating
     # cmd_messages to the sibling's paged pull.
@@ -400,6 +400,9 @@ LINE_CEILINGS = {
     "fleet-kit/scripts/agent_connect_memory.py": 123,
     "fleet-kit/scripts/agent_connect_skills.py": 365,
     "fleet-kit/scripts/agent_connect_cli.py": 362,
+    # retry sibling (#jty691): uncapped Retry-After/escalation,
+    # pure addition, existing parts keep ceilings.
+    "fleet-kit/scripts/agent_connect_retry.py": 204,
     # test_quota_sync split (2026-12-31): was one 2,475-line
     # file; facade execs quota_sync_* parts (no test_ prefix,
     # nodeids unchanged), each piece only shrinks from here.
@@ -477,6 +480,7 @@ LINE_CEILINGS = {
     "fleet-kit/tests/agent_connect_test_etag_paging.py": 222,
     "fleet-kit/tests/agent_connect_test_inbox_incremental.py": 467,
     "fleet-kit/tests/agent_connect_test_auth_backoff.py": 176,
+    "fleet-kit/tests/agent_connect_test_retry.py": 241,
     # test_mcp_approval_tiers_regressions split (2027-01-01):
     # was one 1,697-line file; facade execs
     # mcp_approval_tiers_test_* parts (no test_ prefix, nodeids
