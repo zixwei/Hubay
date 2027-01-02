@@ -241,7 +241,12 @@ abstract class _ApiClientCore {
                 tenantKey.isEmpty) &&
             i < _retryDelays.length;
         i++) {
-      await Future<void>.delayed(_retryDelays[i]);
+      // 短等即可: 长退避会拖住无关的云同步/界面流程。
+      await Future<void>.delayed(
+        _retryDelays[i] > const Duration(milliseconds: 150)
+            ? const Duration(milliseconds: 150)
+            : _retryDelays[i],
+      );
       hubUrl = await _authStore.readHubUrl();
       tenantKey = await _authStore.readTenantKey();
     }
@@ -485,6 +490,13 @@ abstract class _ApiClientCore {
           final int capped = math.min(secs, 30);
           await Future<void>.delayed(Duration(
               seconds: capped, milliseconds: math.Random().nextInt(500)));
+        } else if (error.type == DioExceptionType.cancel) {
+          // gate-cancel 短等重读凭据, 不吃满链路退避。
+          await Future<void>.delayed(
+            _retryDelays[attempt] > const Duration(milliseconds: 150)
+                ? const Duration(milliseconds: 150)
+                : _retryDelays[attempt],
+          );
         } else {
           await Future<void>.delayed(_retryDelays[attempt]);
         }
